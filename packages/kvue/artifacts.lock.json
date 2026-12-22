@@ -1,0 +1,38 @@
+{
+  "com.icecreamqaq.kvue:kvue-codegen-core:0.0.2:jar": {
+    "dir": "ksp",
+    "sha256": "79eb0cd22cca66d109e0d216aceb42176e55a4b061c602573033ce1b3dd27e28"
+  },
+  "com.icecreamqaq.kvue:kvue-compiler-plugin:0.0.2:jar": {
+    "dir": "compiler",
+    "sha256": "e2602ff15dc0275d9174fd8bdab69c5567b4f60efc3f884527201ad5795eebaf"
+  },
+  "com.icecreamqaq.kvue:kvue-diagnostics-core-jvm:0.0.2:jar": {
+    "dir": "shared",
+    "sha256": "81f2ce61202e1708205ab916b5013721ba3c163c672dca6ad1636607e352878f"
+  },
+  "com.icecreamqaq.kvue:kvue-ksp:0.0.2:jar": {
+    "dir": "ksp",
+    "sha256": "b68322944348ba0a2559efe41e80be6861fbc2887f51a901c81f6f683e37c4ce"
+  },
+  "com.icecreamqaq.kvue:kvue-runtime-js:0.0.2:klib": {
+    "dir": "klib",
+    "sha256": "c2aaf2923e87311e1546ac2c932d05b36b6e29a1a73c9a97a0133f0a3bc6b39c"
+  },
+  "com.icecreamqaq.kvue:kvui-js:0.0.2:klib": {
+    "dir": "klib",
+    "sha256": "6d827f72fc83c603a917b740602c91f70fa23f655d5f74e218fe31fe1e47090b"
+  },
+  "com.squareup:kotlinpoet-jvm:2.4.0:jar": {
+    "dir": "ksp",
+    "sha256": "e953c425aa2887b54dfa29b474915f7a50bf9f5d8cd243209dc9a039a8ab3af0"
+  },
+  "com.squareup:kotlinpoet-ksp:2.4.0:jar": {
+    "dir": "ksp",
+    "sha256": "e0d616e024d0afe39137b941f472800c144f9ae7502d862bb2d147a074b36989"
+  },
+  "org.jetbrains.kotlin:kotlin-dom-api-compat:2.5.0:klib": {
+    "dir": "klib",
+    "sha256": "b8f7e8f9a74abbab294188c4af40569449f640d8b15f58217b08f1dfac812f97"
+  }
+}

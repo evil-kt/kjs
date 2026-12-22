@@ -1,0 +1,62 @@
+{
+  "versions": {
+    "kotlin": "2.5.0",
+    "ksp": "2.3.15",
+    "runtime": 21
+  },
+  "runtimes": {
+    "darwin-arm64": {
+      "url": "https://cdn.azul.com/zulu/bin/zulu21.54.201-ca-jre21.0.13.1-macosx_aarch64.tar.gz",
+      "sha256": "2fe02aa720d3b3e4ed5f87f013a5ebd9e5a26159380192d01d7a908591e0b04d"
+    },
+    "darwin-x64": {
+      "url": "https://cdn.azul.com/zulu/bin/zulu21.54.201-ca-jre21.0.13.1-macosx_x64.tar.gz",
+      "sha256": "e6b4c7cd15ace6ae2a1e6f724c41e444b1f7ce4831f5b0cf10f26727556d8ee5"
+    },
+    "linux-arm64": {
+      "url": "https://cdn.azul.com/zulu/bin/zulu21.54.201-ca-jre21.0.13.1-linux_aarch64.tar.gz",
+      "sha256": "b57818391fb10a7afe5f636fac1bc8644cdd998230bf3d94538456d7e781493b"
+    },
+    "linux-x64": {
+      "url": "https://cdn.azul.com/zulu/bin/zulu21.54.201-ca-jre21.0.13.1-linux_x64.tar.gz",
+      "sha256": "f38eaca721b30cf779c745999b8320aa4ac5660c261a6b87bd7b953d1b59f63b"
+    }
+  },
+  "artifacts": {
+    "com.google.devtools.ksp:symbol-processing-aa-embeddable:2.3.15:jar": "3136b474bce369e8ce582850ba1564f4bb69be7e484f84f6edf22f93c9fe6b6c",
+    "com.google.devtools.ksp:symbol-processing-api:2.3.15:jar": "e163d606d942a37347c1dd9a9ccc65e6aeedbbc3de52c19e2cd93a394b94ca02",
+    "com.google.devtools.ksp:symbol-processing-common-deps:2.3.15:jar": "ed4cdfa6a9f0f4bbcc83e9c2e1156472118ad2caee095464fab3b2fbdf351f87",
+    "org.jetbrains.kotlin:kotlin-reflect:1.6.10:jar": "3277ac102ae17aad10a55abec75ff5696c8d109790396434b496e75087854203",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.8.0:jar": "9860906a1937490bf5f3b06d2f0e10ef451e65b95b269f22daf68a3d1f5065c5",
+    "org.jetbrains:annotations:13.0:jar": "ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"
+  },
+  "compilers": {
+    "2.5.0": {
+      "dom": {
+        "id": "org.jetbrains.kotlin:kotlin-dom-api-compat:2.5.0:klib",
+        "sha256": "b8f7e8f9a74abbab294188c4af40569449f640d8b15f58217b08f1dfac812f97"
+      },
+      "artifacts": {
+        "org.jetbrains.kotlin:kotlin-build-tools-api:2.5.0:jar": "68077e48da6fe8ebcaf03371eb7e0b0103e75256e8a37f57b60fd8e48d3e6b7a",
+        "org.jetbrains.kotlin:kotlin-compiler-embeddable:2.5.0:jar": "16f389272d6bfd2a02dde9b2f5b99048de8a55ffa03877accb45ec46fba15b81",
+        "org.jetbrains.kotlin:kotlin-daemon-embeddable:2.5.0:jar": "68e7b6065b9270e64143b73156898182f9c167c4922ad921d5c1791872a52f8d",
+        "org.jetbrains.kotlin:kotlin-stdlib-js:2.5.0:klib": "8eef6b8db25b52b8d0f75f668d47c51aabcab9d2f931eb63e8b9b6e25e4e1e67",
+        "org.jetbrains.kotlin:kotlin-stdlib:2.5.0:jar": "6163cdd7e635d01bf9f0329f9b4e7f67bb46454497c235e82d129fee470183a7"
+      }
+    },
+    "2.4.21": {
+      "dom": {
+        "id": "org.jetbrains.kotlin:kotlin-dom-api-compat:2.4.21:klib",
+        "sha256": "3d49afe6919e33e33fdbdb5b58438a891cc8db27f10f542ee631ad4492601cfb"
+      },
+      "artifacts": {
+        "org.jetbrains.kotlin:kotlin-build-tools-api:2.4.21:jar": "c5cd6a49bd072b529ae10809111c16a7aa0f92147e95d288354017fd65799461",
+        "org.jetbrains.kotlin:kotlin-compiler-embeddable:2.4.21:jar": "ef19419c765e7ac8404465fa026ca8fc4dbb8a822de0fc79aa53c8dce29f1d02",
+        "org.jetbrains.kotlin:kotlin-daemon-embeddable:2.4.21:jar": "7b3ef24674e5bcffcadfc4e43202ea314194939ecbcdd90a4770b2f1b04e0d07",
+        "org.jetbrains.kotlin:kotlin-script-runtime:2.4.21:jar": "a658cf5902a1525a06c264a5e42b437e97a6679ddeef8ca641246f270cf6a013",
+        "org.jetbrains.kotlin:kotlin-stdlib-js:2.4.21:klib": "1c2181c291848fdc00161dce3ab6f886a04a6085fa7beb27e4e436f301e8075c",
+        "org.jetbrains.kotlin:kotlin-stdlib:2.4.21:jar": "bd8250210584cb659847dce9cda660f8e9906e5def7fbebcea93dc6dcb6a88a3"
+      }
+    }
+  }
+}

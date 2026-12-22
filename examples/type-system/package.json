@@ -1,0 +1,9 @@
+{
+  "name": "@kjs/type-system",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "kjs compile", "demo": "npm run build && node run.mjs" },
+  "dependencies": { "vue": "3.5.44" },
+  "devDependencies": { "kjs": "file:../.." }
+}

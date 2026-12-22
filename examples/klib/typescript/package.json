@@ -1,0 +1,16 @@
+{
+  "name": "typescript-consumer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc",
+    "demo": "npm run build && node dist/main.js"
+  },
+  "dependencies": {
+    "@kjs-example/records": "file:../consumer/vendor/kjs-example-records-1.0.0.tgz",
+    "@kjs-example/lookup": "file:../consumer/vendor/kjs-example-lookup-1.0.0.tgz"
+  },
+  "devDependencies": { "typescript": "6.0.3" }
+}

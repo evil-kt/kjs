@@ -1,0 +1,6 @@
+.kjs/
+.kjs-idea/
+.idea/
+*.iml
+dist/
+node_modules/

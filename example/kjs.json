@@ -1,0 +1,9 @@
+{
+  "module": "parity",
+  "kotlinPackage": "demo",
+  "bindings": {
+    "odd.ts": "demo.ts",
+    "labels.js": "demo.labels",
+    "profile.ts": "demo.profile"
+  }
+}

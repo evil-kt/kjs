@@ -1,0 +1,304 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "kjs Kotlin/JS environments",
+  "definitions": {
+    "strings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "refs": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      ]
+    },
+    "bindings": {
+      "type": "object",
+      "properties": {
+        "globals": {
+          "$ref": "#/definitions/strings"
+        },
+        "modules": {
+          "$ref": "#/definitions/strings"
+        }
+      },
+      "additionalProperties": false
+    },
+    "compiler": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "languageVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "apiVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "main": {
+          "enum": [
+            "call",
+            "noCall"
+          ]
+        },
+        "moduleKind": {
+          "enum": [
+            "es",
+            "plain",
+            "commonjs",
+            "amd",
+            "umd"
+          ]
+        },
+        "target": {
+          "enum": [
+            "es5",
+            "es2015",
+            "es2020"
+          ]
+        },
+        "sourceMap": {
+          "type": "boolean"
+        },
+        "generateDts": {
+          "type": "boolean"
+        },
+        "optIn": {
+          "$ref": "#/definitions/strings"
+        },
+        "freeCompilerArgs": {
+          "$ref": "#/definitions/strings"
+        }
+      },
+      "additionalProperties": false
+    },
+    "environment": {
+      "type": "object",
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$"
+        },
+        "extends": {
+          "$ref": "#/definitions/refs"
+        },
+        "platform": {
+          "$ref": "#/definitions/refs"
+        },
+        "include": {
+          "$ref": "#/definitions/strings"
+        },
+        "exclude": {
+          "$ref": "#/definitions/strings"
+        },
+        "dependsOn": {
+          "$ref": "#/definitions/strings"
+        },
+        "friends": {
+          "$ref": "#/definitions/strings"
+        },
+        "dependencies": {
+          "$ref": "#/definitions/strings"
+        },
+        "ksp": {
+          "$ref": "#/definitions/strings"
+        },
+        "compilerPlugins": {
+          "$ref": "#/definitions/strings"
+        },
+        "trustedPlugins": {
+          "$ref": "#/definitions/strings"
+        },
+        "kspOptions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "compilerPluginOptions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "runtime": {
+          "enum": [
+            "managed",
+            "system"
+          ]
+        },
+        "compilerOptions": {
+          "$ref": "#/definitions/compiler"
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$"
+            },
+            "type": {
+              "enum": [
+                "klib",
+                "library",
+                "application",
+                "check"
+              ]
+            },
+            "dir": {
+              "type": "string",
+              "minLength": 1
+            },
+            "includeKlib": {
+              "type": "boolean",
+              "description": "Copy the KLIB alongside linked JavaScript and declarations for dual Kotlin and JS packages."
+            }
+          },
+          "additionalProperties": false
+        },
+        "typescript": {
+          "type": "object",
+          "properties": {
+            "fallback": {
+              "enum": ["typescript", "dynamic", "error"],
+              "default": "typescript",
+              "description": "Policy for expressions the JVM cannot decide. Definite errors are always reported."
+            },
+            "config": {
+              "type": "string",
+              "minLength": 1
+            },
+            "types": {
+              "$ref": "#/definitions/strings"
+            },
+            "files": {
+              "$ref": "#/definitions/strings"
+            },
+            "api": {
+              "type": "string",
+              "minLength": 1
+            },
+            "npm": {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/strings"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "package": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "exports": {
+                        "$ref": "#/definitions/strings"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "package"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "bindings": {
+          "$ref": "#/definitions/bindings"
+        },
+        "api": {
+          "type": "string",
+          "minLength": 1
+        },
+        "npm": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/strings"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "package": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "exports": {
+                    "$ref": "#/definitions/strings"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "package"
+                ]
+              }
+            ]
+          }
+        },
+        "libraries": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/definitions/environment"
+    },
+    {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/definitions/environment"
+          },
+          {
+            "type": "object",
+            "required": [
+              "name",
+              "include"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

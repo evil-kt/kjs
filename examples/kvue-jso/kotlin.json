@@ -1,0 +1,8 @@
+{
+  "$schema": "../../schemas/kotlin.schema.json",
+  "name": "objects",
+  "platform": "browser",
+  "ksp": [],
+  "compilerPlugins": ["kjs"],
+  "output": { "type": "library", "dir": "dist" }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "klib-consumer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "kjs compile", "demo": "npm run build && node run.mjs" },
+  "dependencies": {
+    "@kjs-example/records": "file:./vendor/kjs-example-records-1.0.0.tgz",
+    "@kjs-example/lookup": "file:./vendor/kjs-example-lookup-1.0.0.tgz"
+  },
+  "devDependencies": { "kjs": "file:../../.." }
+}

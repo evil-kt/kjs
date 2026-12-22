@@ -1,0 +1,6 @@
+{
+  "name": "host",
+  "extends": "es",
+  "types": ["./host.d.ts"],
+  "bindings": { "globals": ["hostInfo"] }
+}

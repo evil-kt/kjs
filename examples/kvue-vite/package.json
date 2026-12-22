@@ -1,0 +1,22 @@
+{
+  "name": "@kjs/kvue-vite",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "kjs dev",
+    "build": "kjs build",
+    "preview": "kjs preview",
+    "check": "kjs check",
+    "setup": "kjs setup"
+  },
+  "dependencies": {
+    "@icecreamqaq/kvue": "file:vendor/icecreamqaq-kvue-0.0.2.tgz",
+    "vue": "3.5.44"
+  },
+  "devDependencies": {
+    "kjs": "file:../..",
+    "typescript": "6.0.3",
+    "vite": "8.4.4"
+  }
+}

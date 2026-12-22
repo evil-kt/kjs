@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vue 导出覆盖率 · kjs</title>
+<style>
+:root{
+  --paper:#f6f7fa;--ink:#142438;--quiet:#52657b;--line:#dbe2e9;--deep:#11263e;
+  --local:#007258;--partial:#166d83;--prepared:#2861a5;--localDynamic:#4c6683;--ts:#8253b0;--dynamic:#a75309;--projection:#924923;
+  --unsupported:#b7344a;--lost:#843745;--value:#266bab;--missing:#52657b;
+  font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  background:var(--paper);color:var(--ink)
+}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+header{background:var(--deep);color:white}
+.shell{max-width:1220px;margin:0 auto;padding:0 36px}
+.hero{padding-block:27px 31px}
+.brand,.toolbar,.line,.split,.legend,.tabs,.summary{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+.brand{justify-content:space-between;font:12px ui-monospace,monospace;color:#beccde;letter-spacing:.035em}
+.brand strong{font-size:19px;color:white;letter-spacing:-.03em}
+.brand strong b{color:#58dfac}
+h1{font-size:30px;line-height:1.3;margin:21px 0 10px;letter-spacing:.015em}
+header p{color:#d4e2f3}
+.summary{gap:26px;margin-top:19px;align-items:baseline;font-weight:500;color:#ddedff}
+.summary b{font:600 27px/1.2 ui-monospace,monospace;color:white;letter-spacing:-.04em;padding-right:5px}
+.summary span:first-child b{color:#79edbf}
+main{padding-top:23px;padding-bottom:40px}
+button,input,select{font:inherit;border-radius:6px;color:inherit;max-width:100%}
+button{cursor:pointer;background:none;border:none;padding:0}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #5085c8;outline-offset:3px}
+[hidden]{display:none!important}
+.tabs{gap:22px;border-bottom:1px solid #c7d0dd}
+.tabs button{border-radius:0;padding:11px 1px;border-bottom:3px solid transparent;color:#55687b;font-weight:600}
+.tabs button[aria-pressed=true]{border-color:var(--local);color:var(--local)}
+.tabs span{margin-left:6px;font-size:13px;font-family:ui-monospace,monospace}
+.card{background:white;border:1px solid var(--line);border-radius:12px;padding:21px 23px;margin:18px 0}
+.card p,#count,.note,footer{color:var(--quiet);font-size:13px}
+h2{font-size:18px}
+#bar{display:flex;gap:2px;overflow:hidden;border-radius:5px;height:16px;margin:15px 0 11px}
+#bar button{background:var(--color);border-radius:0}
+.legend{gap:6px;margin:6px -7px 10px}
+.legend button{padding:5px 7px;font-size:14px;border:1px solid transparent}
+.legend button[aria-pressed=true],.legend button:hover{border-color:var(--color);background:#f6f9fc}
+.legend i,.pill:before{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--color);margin-right:6px;content:""}
+.legend b{margin-left:6px;font:600 15px ui-monospace,monospace}
+.legend small{margin-left:6px;color:var(--quiet)}
+.toolbar{gap:10px;margin:22px 0 14px}
+.toolbar input[type=search],select{background:white;border:1px solid #c4cfdd;padding:8px 13px;min-height:40px;font-size:14px}
+.toolbar input[type=search]{flex:1 1 265px;min-width:120px}
+label{font-size:13px;cursor:pointer}
+input[type=checkbox]{accent-color:var(--local);vertical-align:middle}
+#reset{font-size:14px;color:var(--local);padding:4px 6px}
+.split{justify-content:space-between;margin-bottom:8px}
+.table{background:#fff;border:1px solid var(--line);overflow:hidden;border-radius:10px}
+.row{display:grid;grid-template-columns:30% 18% minmax(0,1fr) 14% 15px;gap:10px;align-items:center;text-align:left;width:100%;padding:13px 18px;border-radius:0}
+.table .row:not(.heading):hover,.row[aria-expanded=true]{background:#eff6fb}
+.entry{border-top:1px solid #e3e8ef}
+.heading{color:#496078;font-size:12px;background:#ebf0f6;letter-spacing:.06em}
+.pill{font-size:13px;color:var(--color);font-weight:600;display:inline-flex;align-items:center}
+.pill:before{flex:0 0 8px;width:8px;height:8px}
+.mono,code,pre{font-family:ui-monospace,"SFMono-Regular",Consolas,monospace;overflow-wrap:anywhere}
+.mono{font-size:13px;font-weight:600}
+.tag{display:inline-block;font-size:10px;font-weight:500;color:#546781;background:#eef2f7;border-radius:3px;padding:1px 5px;margin:3px 3px 0 0}
+.info{font-size:13px;overflow-wrap:anywhere}
+.pkg{color:var(--quiet);font:12px ui-monospace,monospace;overflow-wrap:anywhere}
+.chevron{color:#5b718c;font-size:20px;text-align:center}
+.panel{padding:19px 24px 22px;background:#f8fbfe;border-top:1px dashed var(--line);font-size:13px}
+.panel dl{display:grid;grid-template-columns:125px minmax(0,1fr);margin:0;gap:10px 15px}
+dt{color:var(--quiet)}
+dd{margin:0;overflow-wrap:anywhere}
+pre{font-size:12px;max-height:240px;overflow:auto;white-space:pre-wrap;margin:6px 0;background:#eaf0f7;padding:10px;border-radius:5px}
+details{margin:12px 0 0}
+summary{cursor:pointer;color:var(--local)}
+ul{padding-left:17px}
+li{margin:7px 0}
+#empty{padding:35px;text-align:center;color:var(--quiet)}
+footer{padding:21px 0}
+@media(max-width:790px){
+  .shell{padding-inline:16px}
+  .tabs{gap:12px}
+  .tabs button{font-size:14px}
+  .tabs span{margin-left:3px}
+  .hero{padding-block:20px}
+  .card{padding:15px}
+  h1{font-size:24px}
+  .summary{gap:14px}
+  .summary b{font-size:22px}
+  .row{grid-template-columns:minmax(0,1fr) minmax(100px,auto) 14px;padding:12px;gap:5px 8px}
+  .row .info{grid-column:1/3;color:var(--quiet)}
+  .row .pkg,.heading .info{display:none}
+  .chevron{grid-column:3;grid-row:1}
+  .panel{padding:15px}
+  .panel dl{grid-template-columns:1fr;gap:4px}
+  dd{margin-bottom:9px}
+  .legend{gap:3px}
+  .legend button{font-size:12px}
+  .legend small{font-size:10px}
+  .toolbar select{flex:1}
+}
+</style>
+</head>
+<body>
+<header><div class="shell hero">
+  <div class="brand"><strong>kjs <b>×</b> Vue</strong><span id="version"></span></div>
+  <h1>Vue 主入口的类型覆盖率</h1>
+  <p id="migration"></p>
+  <div class="summary">
+    <span><b id="offline"></b>断开 TS 后编译通过</span>
+    <span><b id="recovered"></b>上轮回退中现可离线</span>
+    <span><b id="requests"></b>需要 TS 的函数</span>
+    <span><b id="direct"></b>类型有 JVM 视图，含部分投影</span>
+  </div>
+</div></header>
+<div class="shell"><main>
+  <nav class="tabs" id="tabs" aria-label="导出类别"></nav>
+  <section class="card" aria-label="路线占比">
+    <h2 id="title"></h2>
+    <div id="bar"></div>
+    <div id="legend" class="legend"></div>
+    <p id="caption"></p>
+  </section>
+  <div class="toolbar">
+    <input type="search" id="search" placeholder="按名称、原因或调用表达式搜索" aria-label="搜索">
+    <select id="filter" aria-label="求值路线"></select>
+    <select id="origin" aria-label="声明来源"></select>
+    <label id="browserLabel"><input type="checkbox" id="browser"> 浏览器实际导出</label>
+    <label id="typeLabel" hidden><input type="checkbox" id="typeOnly"> 仅纯类型</label>
+    <button id="reset">清除筛选</button>
+  </div>
+  <div class="split"><span id="count" role="status"></span><span class="note">选择一行查看实参、签名与原始诊断</span></div>
+  <div class="table">
+    <div class="row heading"><span>导出名称</span><span>结果</span><span class="info">判定依据</span><span class="pkg">来源</span><span></span></div>
+    <div id="rows"></div>
+    <div id="empty" hidden>没有符合条件的导出。</div>
+  </div>
+  <footer>
+    <strong>统计口径</strong>　<span id="catalog"></span>
+    <details><summary>怎样理解这些结果</summary>
+      <ul>
+        <li id="proof"></li>
+        <li id="remote"></li>
+        <li>类型页通过虚拟返回类型提取实际声明，关闭固定结果捷径，测量求值器能否处理该表达式。这不代表支持直接写 Kotlin 类型导入。成功的根视图也可能包含延迟成员。</li>
+        <li id="limits"></li>
+      </ul>
+    </details>
+  </footer>
+</main></div>
+<script>
+const study = /*DATA*/
+const byId = id => document.getElementById(id)
+const labels = study.labels
+const el=(tag,text,cls)=>{
+  const n=document.createElement(tag)
+  if(text!==undefined)n.textContent=text
+  if(cls)n.className=cls
+  return n
+}
+byId("version").textContent="kjs "+study.version+"   ·   Vue "+study.vue+"   ·   TS "+study.ts
+const {apiRows,typeRows,valueRows,extraRows,totals}=study
+const {api,types,values,offline,typed,accepted,strict,requests}=totals
+const remote=totals.remote
+byId("migration").textContent=`相对 ${study.migration.version}，${apiRows.length} 个代表调用中有 ${study.migration.changed} 个出现差异。逐项比较 FIR 路径、类型视图、诊断和离线结果。`
+const only=typeRows.filter(t=>!t.dual).length
+const browser=[...apiRows,...valueRows,...extraRows].filter(t=>t.browser).length
+byId("offline").textContent=offline+" / "+apiRows.length
+byId("recovered").textContent=totals.recovered+" / "+totals.previous
+byId("requests").textContent=remote
+byId("direct").textContent=types.local+types.partial+" / "+typeRows.length
+byId("catalog").textContent=`${apiRows.length+valueRows.length+only} 个 TS 名字包括 ${apiRows.length} 个函数、${valueRows.length} 个其他值和 ${only} 个纯类型。另有 ${typeRows.length-only} 个值同时有类型身份。浏览器包导出 ${browser} 个值，其中 ${extraRows.length} 个没有对应的 TS 值声明。`
+byId("proof").textContent=`关闭 TS 进程后，默认快照下有 ${offline} 个调用编成 KLIB，其中 ${typed} 个首层视图不含 dynamic。将同组样本改为 fallback = "error" 后，${strict} 个通过。`
+byId("remote").textContent=`${remote} 个函数共发出 ${requests} 次 TS 查询。${api.ts||0} 个得到非动态视图，${api.dynamic||0} 个含 dynamic，${api.unsupported||0} 个无法生成根视图。另有 ${api.projection||0} 个在本地报告投影失败。全部 ${accepted} 个前端通过的样例已在一起生成 KLIB。`
+byId("limits").textContent=`主样本覆盖 ${apiRows.length} 个函数名，未穷尽 ${apiRows.reduce((n,r)=>n+r.overloads,0)} 个签名的全部参数组合。统计编译期分析，SFC 宏和需要宿主环境的 API 未在运行时逐一执行。`
+const sections=[
+ ["函数",apiRows,"每个函数的代表调用",`${api.local} 个由 JVM 求值，${api.prepared} 个命中预计算，另有 ${api.localDynamic||0} 个可离线通过但含 dynamic。${remote} 个需要访问 TS，${api.projection||0} 个在本地报告投影失败。离线调用中 ${totals.partial} 个仍带待展开成员。`],
+ ["类型",typeRows,typeRows.length+" 个类型实例的根视图",`${types.local} 个由 JVM 直接求得，其中 ${totals.empty} 个是空接口。保留 npm 公开类型名后，另有 ${types.partial} 个可先投影部分成员。${types.localDynamic} 个本地结果含 dynamic。其余需要 TS 参与，${types.ts} 个得到类型、${types.dynamic} 个含 dynamic、${types.unsupported} 个无法投影。`],
+ ["其他值",valueRows,"非函数值的静态绑定",`${values.value} 个有非 dynamic 的顶层声明，${values.dynamic} 个直接绑定为 dynamic。内部字段仍可能是动态类型。构造器未作为函数调用。`],
+ ["仅 JS",study.extraRows,"浏览器实际导出、TS 没有对应值声明","从 Vue 浏览器 ESM 入口分析得出。这里的名字不计入 TS 导出名，也没有直接纳入函数求值测试。"]
+]
+let tab=0
+const pill=(key)=>{
+  const n=el("span",labels[key],"pill");n.style.setProperty("--color","var(--"+key+")");return n
+}
+const extra=(target,title,content)=>{
+  if(!content)return
+  target.append(el("dt",title))
+  const d=el("dd")
+  if(content instanceof Node)d.append(content)
+  else d.textContent=content
+  target.append(d)
+}
+function panel(r) {
+  const section=el("div",undefined,"panel")
+  const d=el("dl")
+  extra(d,"声明位置",el("code",r.source))
+  extra(d,"样本",r.expr&&el("code",r.expr))
+  extra(d,"Kotlin 调用",r.code&&el("code",r.code))
+  extra(d,"参数来源",r.input)
+  extra(d,"0.14 回退首因",r.history&&el("code",r.history))
+  extra(d,"0.14 实验结论",r.experiment)
+  if(r.raw)extra(d,"去掉预计算后",r.raw==="local"?"可直接计算":r.raw==="dynamic"?"本地含 dynamic":"需要 TS 参与")
+  if(tab===0)extra(d,"禁用回退",r.strict?"通过":r.strictIssue||(r.remote?"默认策略下已需 TS":"本地已有投影错误"))
+  extra(d,"首个阻塞点",r.detail&&el("code",r.detail))
+  extra(d,"类型视图",r.view&&el("pre",r.view))
+  extra(d,"原始诊断",r.diagnostic&&el("pre",r.diagnostic))
+  extra(d,"KLIB 构建",r.phase)
+  extra(d,"迁移对照",r.migration)
+  extra(d,"虚拟改键名",r.remap)
+  extra(d,"与 TS 对照",r.mismatch)
+  extra(d,"仅导入类型对照",r.importOnly)
+  extra(d,"TS 首层视图",r.tsView&&el("pre",r.tsView))
+  section.append(d)
+  if(r.variants?.length){
+    const more=el("details")
+    more.append(el("summary","其他输入 · "+r.variants.length))
+    const ul=el("ul")
+    for(const v of r.variants){
+      const li=el("li");li.append(pill(v.status),el("code","  "+v.expr+(v.context?"  [回调输入]":"")));ul.append(li)
+    }
+    more.append(ul);section.append(more)
+  }
+  if(r.signatures?.length){
+    const sig=el("details")
+    sig.append(el("summary","TS 签名 · "+r.signatures.length),el("pre",r.signatures.join("\n\n")))
+    section.append(sig)
+  }
+  return section
+}
+function render(){
+  const q=byId("search").value.trim().toLowerCase()
+  const filter=byId("filter").value,origin=byId("origin").value
+  const base=sections[tab][1].filter(r=>(!origin||r.package===origin)&&(!byId("browser").checked||r.browser)&&
+    (!byId("typeOnly").checked||!r.dual))
+  const rows=base.filter(r=>(!filter||filter===r.status||filter==="remote"&&r.remote||
+      filter==="history"&&r.history||filter==="gained"&&r.history&&r.offline||filter==="trial"&&r.recovered||
+      filter==="no-ts"&&r.offline||filter==="typed"&&r.offline&&r.status!=="localDynamic")&&
+    (!q||[r.name,r.package,r.detail,r.reason,r.expr,r.diagnostic,...r.tags].join(" ").toLowerCase().includes(q)))
+  byId("count").textContent="显示 "+rows.length+" / "+sections[tab][1].length+" 项"
+  byId("empty").hidden=!!rows.length
+  const list=byId("rows")
+  list.replaceChildren()
+  for(const r of rows){
+    const entry=el("div",undefined,"entry")
+    const btn=el("button",undefined,"row");btn.setAttribute("aria-expanded","false")
+    const cell=el("span");cell.append(el("span",r.name,"mono"))
+    if(r.tags.length){
+      const tags=el("div");r.tags.forEach(t=>tags.append(el("span",t,"tag")));cell.append(tags)
+    }
+    const arrow=el("span","+","chevron")
+    btn.append(cell,pill(r.status),el("span",r.reason,"info"),el("span",r.package.replace("@vue/",""),"pkg"),arrow)
+    btn.onclick=()=>{
+      const open=btn.getAttribute("aria-expanded")==="true"
+      if(open)entry.lastElementChild.remove()
+      else entry.append(panel(r))
+      arrow.textContent=open?"+":"−";btn.setAttribute("aria-expanded",String(!open))
+    }
+    entry.append(btn);list.append(entry)
+  }
+  for(const btn of byId("legend").children)btn.setAttribute("aria-pressed",String(filter===btn.dataset.type))
+}
+function reset(){
+  for(const id of ["search","origin","filter"])byId(id).value=""
+  for(const id of ["browser","typeOnly"])byId(id).checked=false
+  render()
+}
+function show(index){
+  tab=index
+  const [,rows,title,caption]=sections[index]
+  ;[...byId("tabs").children].forEach((btn,i)=>btn.setAttribute("aria-pressed",String(i===index)))
+  byId("title").textContent=title;byId("caption").textContent=caption
+  byId("typeLabel").hidden=index!==1
+  byId("browserLabel").hidden=index===1||index===3
+  const bar=byId("bar"),legend=byId("legend"),filter=byId("filter"),origin=byId("origin")
+  bar.replaceChildren();legend.replaceChildren()
+  filter.replaceChildren(new Option("全部结果",""))
+  if(index===0)filter.append(new Option("离线通过","no-ts"),new Option("离线且不含 dynamic","typed"),new Option("需要 TS 的全部调用","remote"))
+  if(index===0)filter.append(new Option("上轮回退的全部调用","history"),new Option("上轮回退，当前离线通过","gained"),new Option("上轮实验证明的调用","trial"))
+  origin.replaceChildren(new Option("全部来源",""))
+  for(const pkg of [...new Set(rows.map(r=>r.package))].sort())origin.add(new Option(pkg,pkg))
+  for(const key of Object.keys(labels)){
+    const n=rows.filter(r=>r.status===key).length
+    if(!n)continue
+    const percent=(100*n/rows.length).toFixed(1)+"%"
+    const b=el("button"),legendBtn=el("button")
+    for(const btn of [b,legendBtn]){
+      btn.style.setProperty("--color","var(--"+key+")")
+      btn.dataset.type=key
+      btn.title=labels[key]+" · "+n+" · "+percent
+      btn.setAttribute("aria-label",btn.title)
+      btn.onclick=()=>{filter.value=filter.value===key?"":key;render()}
+    }
+    b.style.flex=String(n)
+    legendBtn.append(el("i"),document.createTextNode(labels[key]),el("b",n),el("small",percent))
+    filter.append(new Option(labels[key],key));legend.append(legendBtn);bar.append(b)
+  }
+  reset()
+}
+sections.forEach(([name,list],i)=>{
+  const button=el("button",name);button.append(el("span",list.length));button.onclick=()=>show(i);byId("tabs").append(button)
+})
+byId("search").oninput=render
+for(const id of ["filter","origin","browser","typeOnly"])byId(id).onchange=render
+byId("reset").onclick=reset
+show(0)
+</script>
+</body>
+</html>

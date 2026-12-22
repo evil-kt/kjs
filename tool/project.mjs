@@ -1,0 +1,197 @@
+import { existsSync } from "node:fs"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
+import { globSync } from "tinyglobby"
+import picomatch from "picomatch"
+import { typeContext } from "./typescript.mjs"
+import { validateVersions, versions } from "../lib/toolchain.js"
+import { resolveKotlinPackages, uniqueLibraries } from "../lib/packages.js"
+import { enumValue, projectRoot, readEnvironment, readJSON, record, resolvePlatforms, strings, validate } from "./config.mjs"
+
+const ignored = ["**/node_modules/**", "**/.git/**", "**/.kjs/**", "**/.kjs-idea/**", "**/dist/**", "**/.idea/**"]
+const identifier = /^[A-Za-z_][\w-]*$/
+const validateName = value => {
+  if (typeof value !== "string" || !identifier.test(value) || value === "kotlin") throw new Error("Invalid module name: " + value)
+  return value
+}
+
+function compilerSettings(platform, env) {
+  const compiler = { version: versions.kotlin, moduleKind: "es", target: "es2015", main: "noCall",
+    generateDts: true, sourceMap: false, ...platform.defaults, ...env.compilerOptions }
+  enumValue("target", compiler.target, ["es5", "es2015", "es2020"])
+  enumValue("main", compiler.main, ["call", "noCall"])
+  enumValue("moduleKind", compiler.moduleKind, ["es", "commonjs", "plain", "amd", "umd"])
+  for (const key of ["generateDts", "sourceMap"]) if (typeof compiler[key] !== "boolean") throw new Error("Expected boolean " + key)
+  for (const key of ["languageVersion", "apiVersion"]) {
+    if (compiler[key] !== undefined && !/^\d+\.\d+$/.test(compiler[key])) throw new Error("Expected major.minor for " + key)
+  }
+  for (const key of ["optIn", "freeCompilerArgs"]) strings(compiler[key], key)
+  for (const arg of compiler.freeCompilerArgs ?? []) {
+    if (/^(?:@|-{1,2}(?:Xplugin|Xcompiler-plugin|P|libraries|ir-output-dir|ir-output-name|Xinclude|Xfriend-modules|Xir-produce-\S+|Xallow-kotlin-package)(?:=|$))/.test(arg)) {
+      throw new Error("Managed compiler argument cannot be overridden: " + arg)
+    }
+  }
+  return compiler
+}
+
+function stringMap(value, name) {
+  if (value === undefined) return {}
+  for (const [key, v] of Object.entries(record(value, name))) {
+    if (typeof v !== "string" || !key) throw new Error("Expected string option " + name + "." + key)
+  }
+  return value
+}
+function tsImports(env, pkg, platform) {
+  const npm = Object.create(null)
+  const auto = [...platform.modules, ...strings(env.bindings?.modules, "bindings.modules")]
+  const entries = { ...Object.fromEntries(auto.map(id => [id.replace(/^node:/, "").replace(/\W/g, "_"), { package: id }])),
+    ...env.npm, ...env.typescript?.npm }
+  for (const [alias, value] of Object.entries(entries)) {
+    const entry = Array.isArray(value) ? { package: alias, exports: value } : value
+    const id = entry.package.split("/").slice(0, entry.package.startsWith("@") ? 2 : 1).join("/")
+    if (!id.startsWith("node:") && !pkg.dependencies?.[id] && !pkg.devDependencies?.[id] && !pkg.optionalDependencies?.[id]) {
+      throw new Error(`Declare ${id} in package.json before importing it in Kotlin`)
+    }
+    if (env.dependencies && !env.dependencies.includes(id) && !auto.includes(entry.package)) continue
+    if (entry.exports !== undefined) strings(entry.exports, "npm." + alias)
+    npm[alias] = entry
+  }
+  return npm
+}
+
+function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
+  const name = validateName(config.name ?? (legacy ? config.module : undefined) ?? "app")
+  const module = validateName(config.output?.name ?? name)
+  const kind = enumValue("output.type", config.output?.type ?? "library", ["library", "application", "klib", "check"])
+  const platform = resolvePlatforms(root, pkg, legacy ? ["browser"] : config.platform ?? [])
+  const compiler = compilerSettings(platform, config)
+  if (kind === "application" && !config.compilerOptions?.main) compiler.main = "call"
+  const lists = {}
+  for (const k of ["dependencies", "ksp", "compilerPlugins", "trustedPlugins", "dependsOn", "friends"]) {
+    if (config[k] !== undefined && !(legacy && k === "ksp")) lists[k] = strings(config[k], k)
+  }
+  const options = { ...lists, kotlin: compiler.version, platforms: platform.names, compilerPlugins: lists.compilerPlugins?.filter(id => id !== "kjs") }
+  const packages = resolveKotlinPackages(root, pkg, legacy ? undefined : options, inspect)
+  const compilerPluginOptions = {}
+  for (const [id, opts] of Object.entries(record(config.compilerPluginOptions ?? {}, "compilerPluginOptions"))) {
+    if (!/^[\w.-]+$/.test(id)) throw new Error("Invalid compiler plugin id " + id)
+    compilerPluginOptions[id] = stringMap(opts, id)
+  }
+  const tools = { runtime: config.runtime ?? "managed", kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
+    ksp: legacy ? config.ksp : undefined, packages, platforms: platform.names,
+    libraries: config.libraries, platformLibraries: platform.libraries, compilerOptions: compiler,
+    kspOptions: stringMap(config.kspOptions, "kspOptions"), compilerPluginOptions, projection: config.compilerPlugins === undefined ||
+      config.compilerPlugins.includes("kjs") }
+  validateVersions(tools)
+  uniqueLibraries([...tools.platformLibraries, ...packages.flatMap(pkg => pkg.libraries)])
+  const include = config.include ?? ["src/**/*.kt"]
+  const exclude = [...ignored, ...(config.exclude ?? [])]
+  if (!include.length) throw new Error("Empty include for " + name)
+  const dirs = [...new Set(include.map(pattern => {
+    const literal = picomatch.scan(pattern).base
+    return resolve(root, literal.endsWith(".kt") ? dirname(literal) : literal)
+  }))]
+  const roots = dirs.filter(dir => !dirs.some(other => dir !== other && dir.startsWith(other + sep)))
+  const src = roots.length === 1 ? roots[0] : root
+  const api = config.typescript?.api ?? (config.api ? resolve(root, config.api) : undefined)
+  if (api && (!/\.m?[jt]s$/.test(api) || !existsSync(api))) throw new Error("Missing TS/JS api: " + api)
+  const npm = tsImports(config, pkg, platform)
+  const fallback = enumValue("typescript.fallback", config.typescript?.fallback ?? "typescript", ["typescript", "dynamic", "error"])
+  const cache = multi ? join(root, ".kjs/modules", name) : join(root, ".kjs")
+  const hmr = dev && tools.projection && kind === "library" && !config.output?.dir && platform.names.includes("browser") && compiler.moduleKind === "es" &&
+    compiler.generateDts && packages.some(pkg => pkg.hmr)
+  const output = join(cache, hmr ? "dev" : "current")
+  const es = compiler.moduleKind === "es"
+  const file = module + (es ? ".mjs" : ".js")
+  const dts = module + (es ? ".d.mts" : ".d.ts")
+  const globals = [...new Set([...platform.globals, ...strings(config.bindings?.globals, "bindings.globals")])]
+  const tsconfig = config.typescript?.config ?? (!multi && existsSync(join(root,"tsconfig.json")) ? join(root,"tsconfig.json") : undefined)
+  if (tsconfig && !existsSync(tsconfig)) throw new Error("Missing tsconfig " + tsconfig)
+  const watches = [...new Set([...inputs, ...platform.sources, ...packages.map(pkg => pkg.manifest),
+    join(root, "package.json"), ...(tsconfig ? [tsconfig] : [])])]
+  const outputDir = config.output?.dir
+  if (outputDir && (outputDir === root || [".kjs", ".kjs-idea", "node_modules"].some(folder =>
+    outputDir === join(root,folder) || outputDir.startsWith(join(root,folder) + sep)))) throw new Error("Invalid output.dir " + outputDir)
+  if (outputDir && outputDir.startsWith(root + sep)) exclude.push(relative(root, outputDir) + "/**")
+  const standalone = api && (kind === "application" || outputDir || !platform.names.includes("browser"))
+  const sidecar = standalone ? module + (es ? ".api.mjs" : ".api.cjs") : undefined
+  return { root, name, module, src, roots, include, exclude, cache, output, outputDir, kind, api, npm, tools, hmr, multi, fallback,
+    legacy, manifest: join(root,"package.json"), watches, config, platform, tsconfig, globals, sidecar,
+    dependsOn: lists.dependsOn ?? [], friends: lists.friends ?? [], dependencies: [],
+    js: join(output, file), types: join(output, dts), klib: join(cache, "current", module + ".klib") }
+}
+
+export function environmentsAt(path, { dev = false, inspect = false } = {}) {
+  const root = projectRoot(path)
+  const file = join(root, "kotlin.json")
+  const manifest = join(root, "package.json")
+  const pkg = existsSync(manifest) ? readJSON(manifest) : {}
+  const legacy = !existsSync(file)
+  const raw = legacy ? pkg.kjs : readJSON(file)
+  if (!legacy) validate("kotlin", raw, file)
+  if (legacy && (!raw || raw.format || (raw.platforms && !raw.module))) throw new Error("Missing kotlin.json in " + root + ". Run kjs init.")
+  const multi = Array.isArray(raw)
+  const entries = multi ? raw : [raw]
+  if (!entries.length) throw new Error("kotlin.json must declare at least one environment")
+  const map = new Map()
+  const outputs = new Set()
+  for (const entry of entries) {
+    const { env, inputs } = legacy ? { env: record(entry, "package.json.kjs"), inputs: [] } : readEnvironment(file, record(entry, file), root)
+    if (multi && (!env.name || !env.include?.length)) throw new Error("Each environment needs name and include in " + file)
+    if (env.compilerPlugins !== undefined) strings(env.compilerPlugins, "compilerPlugins")
+    const p = makeProject(root, pkg, env, inputs, multi, legacy, dev, inspect)
+    if (map.has(p.name)) throw new Error("Duplicate environment " + p.name)
+    if (p.outputDir) {
+      const key = join(p.outputDir, p.module)
+      if (outputs.has(key)) throw new Error("Conflicting output path " + key)
+      outputs.add(key)
+    }
+    map.set(p.name, p)
+  }
+  const ordered = [], visiting = new Set()
+  function visit(p) {
+    if (visiting.has(p)) throw new Error("Circular dependsOn: " + [...visiting, p].map(x => x.name).join(" -> "))
+    if (ordered.includes(p)) return
+    visiting.add(p)
+    for (const name of p.friends) if (!p.dependsOn.includes(name)) throw new Error("friends must also be in dependsOn: " + name)
+    for (const name of p.dependsOn) {
+      const dep = map.get(name)
+      if (!dep || dep.kind === "check") throw new Error("Unknown or check-only dependency " + name + " of " + p.name)
+      visit(dep)
+      p.dependencies = [...new Set([...p.dependencies, ...dep.dependencies, dep])]
+    }
+    p.tools.moduleLibraries = p.dependencies.map(dep => dep.klib)
+    if (new Set(p.dependencies.map(dep => dep.module)).size !== p.dependencies.length || p.dependencies.some(dep => dep.module === p.module)) {
+      throw new Error("Conflicting Kotlin module names in dependencies of " + p.name)
+    }
+    p.tools.friends = p.friends.map(name => map.get(name).klib)
+    p.tsModules = Object.fromEntries([...map.values()].filter(v => ["library","application"].includes(v.kind))
+      .map(v => ["virtual:kotlin/" + v.name, v.types]))
+    visiting.delete(p)
+    ordered.push(p)
+  }
+  for (const p of map.values()) visit(p)
+  return ordered
+}
+
+export function selectProject(projects, name) {
+  const p = name ? projects.find(p => p.name === name) : projects.find(p => p.name === "app") ??
+    projects.find(p => p.kind === "library" && p.tools.platforms.includes("browser")) ??
+    projects.find(p => p.kind === "library" || p.kind === "application") ?? projects[0]
+  if (!p) throw new Error("Unknown Kotlin environment " + name)
+  return p
+}
+export function projectAt(path, options = {}) {
+  return selectProject(environmentsAt(path, options), options.env)
+}
+export function matches(p, path) {
+  const file = relative(p.root, path).split(sep).join("/")
+  return picomatch(p.include, { ignore: p.exclude, dot: true })(file)
+}
+export function sources(p, { allowEmpty = false } = {}) {
+  const glob = patterns => globSync(patterns, { cwd: p.root, absolute: true, ignore: p.exclude, dot: true, followSymbolicLinks: false }).sort()
+  const kotlin = glob(p.include).filter(f => f.endsWith(".kt"))
+  const scripts = p.config.typescript?.files ?? (p.tsconfig ? typeContext(p).scripts : glob(p.roots.map(dir =>
+    (relative(p.root,dir) || ".") + (dir === p.root ? "/*.{mts,ts,js,mjs,tsx,jsx}" : "/**/*.{mts,ts,js,mjs,tsx,jsx}"))))
+  if (!kotlin.length && !allowEmpty) throw new Error("No Kotlin sources for " + p.name + " matching " + p.include.join(", "))
+  return { kotlin, scripts: [...new Set([...scripts, ...(p.api ? [p.api] : [])])] }
+}

@@ -1,0 +1,280 @@
+import { createHash } from "node:crypto"
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { delimiter, dirname, join, relative, sep } from "node:path"
+import { unzipSync } from "fflate"
+import { validateVersions, versions } from "./toolchain.js"
+
+interface PackageJson {
+  dependencies?: Record<string, string>
+  devDependencies?: Record<string, string>
+  optionalDependencies?: Record<string, string>
+  peerDependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
+  kjs?: { trustedPlugins?: string[] }
+}
+
+export interface HmrAdapter {
+  runtime: "vue"
+  annotation: string
+  literalPackage: string
+  bodyProperty: string
+  bodyFactory: string
+  definitionType: string
+  definitionProperty: string
+  value: string
+}
+
+export interface Artifact {
+  path: string
+  sha256: string
+  module?: string
+  providers: string[]
+}
+
+interface KotlinPackage {
+  name: string
+  version: string
+  manifest: string
+  trustedPlugins?: boolean
+  libraries: Artifact[]
+  processors: Artifact[]
+  compilerPlugins: Artifact[]
+  hmr?: HmrAdapter
+}
+
+const processor = "META-INF/services/com.google.devtools.ksp.processing.SymbolProcessorProvider"
+const registrar = "META-INF/services/org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"
+const manifest = "default/manifest"
+export const projectionEntry = "default/resources/kjs/projections.json"
+export const projectionLimit = 4 * 1024 * 1024
+const cache = new Map<string, { stamp: string, sha256: string, texts: Map<string, string> }>()
+
+// Inspect only the declarations. Never load the npm entry point or run a JVM to discover a package.
+function metadata(file: string) {
+  const { ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true })
+  const stamp = [ino, size, mtimeNs, ctimeNs].join(":")
+  const hit = cache.get(file)
+  if (hit?.stamp === stamp) return hit
+  const bytes = readFileSync(file)
+  const sha256 = createHash("sha256").update(bytes).digest("hex")
+  const texts = new Map<string, string>()
+  const wanted = new Set(file.endsWith(".klib") ? [manifest, projectionEntry] : [processor, registrar])
+  const entries = unzipSync(bytes, { filter: entry => {
+    if (!wanted.delete(entry.name)) return false
+    const limit = entry.name === projectionEntry ? projectionLimit : 1024 * 1024
+    if (entry.originalSize > limit) throw new Error("Oversized metadata in " + file)
+    return true
+  } })
+  for (const [key, data] of Object.entries(entries)) texts.set(key, Buffer.from(data).toString())
+  const expected = /^kjs_projection_sha256=(.*)$/m.exec(texts.get(manifest) ?? "")?.[1]
+  const index = texts.get(projectionEntry)
+  if (expected !== undefined || index !== undefined) {
+    if (!index) throw new Error("Missing kjs projection index in " + file)
+    if (createHash("sha256").update(index).digest("hex") !== expected) {
+      throw new Error("KLIB projection checksum mismatch in " + file)
+    }
+  }
+  const result = { stamp, sha256, texts }
+  cache.set(file, result)
+  return result
+}
+
+export function libraryProjection(path: string) {
+  return metadata(path).texts.get(projectionEntry)
+}
+
+function files(root: string, paths: string[], ext: string) {
+  if (!Array.isArray(paths)) throw new Error("Expected an array of paths in " + root)
+  const result = new Set<string>()
+  function checked(path: string) {
+    const real = realpathSync(path)
+    if (!real.startsWith(root + sep) || real.includes(delimiter)) throw new Error("Invalid package path " + path)
+    return real
+  }
+  for (const path of paths) {
+    if (typeof path !== "string" || !path.startsWith("./") || path.includes("\\") || path.split("/").includes("..")) {
+      throw new Error("Expected a package-relative path in " + root)
+    }
+    const target = checked(join(root, path))
+    const found = statSync(target).isDirectory()
+      ? readdirSync(target).filter(f => f.endsWith(ext)).sort().map(f => checked(join(target, f))) : [target]
+    if (!found.length) throw new Error("No " + ext + " in " + target)
+    for (const f of found) {
+      if (!f.endsWith(ext) || !statSync(f).isFile()) throw new Error("Expected " + ext + " file at " + f)
+      result.add(f)
+    }
+  }
+  return [...result]
+}
+
+function adapter(hmr: HmrAdapter, name: string) {
+  if (hmr?.runtime !== "vue") throw new Error("Unsupported HMR runtime in " + name)
+  const keys = ["bodyProperty", "bodyFactory", "definitionType", "definitionProperty", "value"] as const
+  if (![hmr.annotation, hmr.literalPackage].every(v => typeof v === "string" && /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$/.test(v))
+      || !keys.every(k => typeof hmr[k] === "string" && /^[A-Za-z_]\w*$/.test(hmr[k]))) {
+    throw new Error("Invalid HMR identifiers in " + name)
+  }
+  return hmr
+}
+
+// Resolve the installed package itself, even when "exports" hides its package.json.
+// Walking upwards from each real path handles hoisting, workspaces and nested versions.
+export function locate(from: string, name: string) {
+  if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name)) throw new Error("Invalid npm dependency name " + name)
+  for (let dir = from; ; dir = dirname(dir)) {
+    const path = join(dir, "node_modules", name)
+    if (existsSync(join(path, "package.json"))) return realpathSync(path)
+    if (dirname(dir) === dir) return
+  }
+}
+
+export interface Selection {
+  platforms: string[]
+  kotlin?: string
+  dependencies?: string[]
+  ksp?: string[]
+  compilerPlugins?: string[]
+  trustedPlugins?: string[]
+}
+
+export function inspectLibrary(path: string): Artifact {
+  const { texts, sha256 } = metadata(path)
+  const text = texts.get(manifest) ?? ""
+  const module = /^unique_name=(.+)$/m.exec(text)?.[1].trim().replaceAll("\\:", ":")
+  if (!module || !/^builtins_platform=JS$/m.test(text)) throw new Error("Expected a Kotlin/JS KLIB in " + path)
+  return { path, sha256, module, providers: [] }
+}
+
+export function uniqueLibraries(items: Artifact[]) {
+  const modules = new Map<string, Artifact>()
+  for (const lib of items) {
+    const previous = modules.get(lib.module!)
+    if (previous && previous.sha256 !== lib.sha256) {
+      throw new Error(`Conflicting KLIB ${lib.module} in ${previous.path} and ${lib.path}`)
+    }
+    if (!previous) modules.set(lib.module!, lib)
+  }
+  return [...modules.values()]
+}
+
+function discover(root: string, project: PackageJson, selection?: Selection) {
+  const trusted = selection ? selection.trustedPlugins : (project.kjs?.trustedPlugins ?? [])
+  if (trusted !== undefined && (!Array.isArray(trusted) || trusted.some(v => typeof v !== "string"))) throw new Error("Expected kjs.trustedPlugins to be an array of package names")
+  const requested = { libraries: selection?.dependencies, processors: selection?.ksp, compilerPlugins: selection?.compilerPlugins }
+  const roles = ["libraries", "processors", "compilerPlugins"] as const
+  const missing = { libraries: new Set(requested.libraries), processors: new Set(requested.processors),
+    compilerPlugins: new Set(requested.compilerPlugins) }
+  const seen = new Set([realpathSync(root)])
+  const packages: KotlinPackage[] = []
+  const modules = new Map<string, Artifact>()
+  const classpaths = { processors: new Set<string>(), compilerPlugins: new Set<string>() }
+  let hmr: HmrAdapter | undefined
+
+  function visit(from: string, parent: PackageJson, app = false) {
+    const deps = { ...parent.dependencies, ...parent.optionalDependencies, ...(app ? parent.devDependencies : parent.peerDependencies) }
+    for (const name of Object.keys(deps).sort()) {
+      const dir = locate(from, name)
+      if (!dir) {
+        if (parent.optionalDependencies?.[name] || parent.peerDependenciesMeta?.[name]?.optional) continue
+        throw new Error(`Missing npm dependency ${name} from ${from}. Run npm install.`)
+      }
+      if (seen.has(dir)) continue
+      seen.add(dir)
+      const path = join(dir, "package.json")
+      const pkg = JSON.parse(readFileSync(path, "utf8"))
+      const spec = pkg.kjs
+      if (spec?.format === undefined) {
+        // Ordinary JS packages can also provide explicitly requested TS bindings.
+        missing.libraries.delete(name)
+        continue
+      }
+      const enabled = (role: typeof roles[number]) => requested[role]?.includes(name) ?? true
+      if (selection && spec.requires !== undefined) {
+        if (!Array.isArray(spec.requires) || spec.requires.some((v: unknown) => typeof v !== "string")) {
+          throw new Error("Invalid kjs.requires in " + path)
+        }
+        const needs = spec.requires.filter((v: string) => !selection.platforms.includes(v))
+        if (needs.length) {
+          if (roles.some(k => requested[k]?.includes(name))) throw new Error(`${name} requires platform ${needs.join(", ")}`)
+          continue
+        }
+      }
+      if (!roles.some(k => enabled(k) && spec[k]?.length)) {
+        visit(dir, pkg)
+        continue
+      }
+      if (spec.format !== 1 || pkg.name !== name) throw new Error("Unsupported kjs package format or alias in " + path)
+      validateVersions(spec, selection?.kotlin ?? versions.kotlin)
+      const remaining = new Set(Object.keys(spec.integrity ?? {}))
+      const inspect = (file: string) => {
+        const data = metadata(file)
+        const key = relative(dir, file).split(sep).join("/")
+        if (spec.integrity !== undefined && spec.integrity?.[key] !== data.sha256) {
+          throw new Error("SHA-256 mismatch for " + file)
+        }
+        remaining.delete(key)
+        return data
+      }
+      const entry: KotlinPackage = { name, version: pkg.version, manifest: path, libraries: [], processors: [], compilerPlugins: [] }
+      for (const file of files(dir, enabled("libraries") ? spec.libraries ?? [] : [], ".klib")) {
+        inspect(file)
+        const lib = inspectLibrary(file)
+        const module = lib.module!
+        missing.libraries.delete(name)
+        const previous = modules.get(module)
+        if (previous && previous.sha256 !== lib.sha256) throw new Error(`Conflicting KLIB ${module} in ${previous.path} and ${file}`)
+        if (previous) continue
+        modules.set(module, lib)
+        entry.libraries.push(lib)
+      }
+      for (const role of ["processors", "compilerPlugins"] as const) {
+        if (!enabled(role)) continue
+        const jars = files(dir, spec[role] ?? [], ".jar")
+        if (!jars.length) continue
+        missing[role].delete(name)
+        entry.trustedPlugins = trusted?.includes(name) ?? true
+        const service = role === "processors" ? processor : registrar
+        let found = false
+        for (const file of jars) {
+          const { texts, sha256 } = inspect(file)
+          const providers = (texts.get(service) ?? "").split("\n").map(line => line.split("#")[0].trim()).filter(Boolean)
+          if (providers.length) found = true
+          if (classpaths[role].has(sha256)) continue
+          classpaths[role].add(sha256)
+          entry[role].push({ path: file, sha256, providers })
+        }
+        if (!found) throw new Error(`No ${service} in ${name} kjs.${role}`)
+        entry[role].sort((a, b) => Number(!a.providers.length) - Number(!b.providers.length))
+      }
+      if (remaining.size && roles.every(enabled)) throw new Error(`Missing declared artifacts in ${name}: ${[...remaining].join(", ")}`)
+      if (spec.hmr !== undefined && enabled("processors") && enabled("libraries") && enabled("compilerPlugins")) {
+        if (!entry.processors.length || hmr) throw new Error("Expected a single KSP provider of component HMR in " + path)
+        entry.hmr = hmr = adapter(spec.hmr, name)
+      }
+      packages.push(entry)
+      visit(dir, pkg)
+    }
+  }
+  visit(realpathSync(root), project, true)
+  for (const role of roles) {
+    if (missing[role].size) throw new Error(`Missing ${role} in npm dependencies: ${[...missing[role]].join(", ")}`)
+  }
+  return packages
+}
+
+// A read-only report can be requested before authorizing a plugin. Build and IDE
+// imports must use the checked resolver, including for transitive providers.
+export function inspectKotlinPackages(root: string) {
+  return discover(root, JSON.parse(readFileSync(join(root, "package.json"), "utf8")))
+}
+
+export function resolveKotlinPackages(root: string, project: PackageJson, selection?: Selection, inspect = false) {
+  const packages = discover(root, project, selection)
+  const blocked = packages.filter(pkg => pkg.trustedPlugins === false).map(pkg => pkg.name)
+  if (!inspect && blocked.length) {
+    throw new Error(`Review ${blocked.join(", ")} with kjs deps before adding to kjs.trustedPlugins to execute JVM plugins`)
+  }
+  return packages
+}
+
+export type KotlinPackages = ReturnType<typeof resolveKotlinPackages>

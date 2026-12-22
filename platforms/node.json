@@ -1,0 +1,17 @@
+{
+  "name": "node",
+  "extends": [
+    "kotlin",
+    "es"
+  ],
+  "types": [
+    "node"
+  ],
+  "bindings": {
+    "globals": [
+      "process",
+      "Buffer",
+      "console"
+    ]
+  }
+}

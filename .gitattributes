@@ -1,0 +1,6 @@
+* text=auto
+*.bat text eol=crlf
+benchmarks/vue-types/**/*.csv text eol=crlf
+*.tgz binary
+*.jar binary
+*.klib binary

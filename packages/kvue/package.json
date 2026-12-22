@@ -1,0 +1,42 @@
+{
+  "name": "@icecreamqaq/kvue",
+  "version": "0.0.2",
+  "private": true,
+  "description": "KVUE Kotlin/JS libraries and build plugins for kjs",
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "files": [
+    "klib",
+    "compiler",
+    "ksp",
+    "shared"
+  ],
+  "kjs": {
+    "format": 1,
+    "requires": ["dom"],
+    "kotlin": "2.5.0",
+    "ksp": "2.3.15",
+    "libraries": [
+      "./klib"
+    ],
+    "processors": [
+      "./ksp",
+      "./shared"
+    ],
+    "compilerPlugins": [
+      "./compiler",
+      "./shared"
+    ],
+    "hmr": {
+      "runtime": "vue",
+      "annotation": "com.IceCreamQAQ.KVUE.annotation.VueComponent",
+      "literalPackage": "com.IceCreamQAQ.KVUE.kvui",
+      "bodyProperty": "body",
+      "bodyFactory": "RenderFun",
+      "definitionType": "ComponentDefinition",
+      "definitionProperty": "definition",
+      "value": "vue"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 220">
+  <path fill="#dce4bc" d="M0 0h160v220H0z"/>
+  <g transform="translate(0 30)">
+  <g fill="none" stroke="#265847" stroke-width="2"><path d="M51 237 Q40 153 98 83 M89 230 Q105 142 155 121"/></g>
+  <g fill="#266352"><path transform="translate(97 84) rotate(42)" d="M0 0 Q-19-22 0-42 Q18-15 0 0"/><path transform="translate(80 109) rotate(-9)" d="M0 0 Q-19-22 0-42 Q18-15 0 0"/><path transform="translate(64 134) rotate(-53)" d="M0 0 Q-19-22 0-42 Q18-15 0 0"/><path transform="translate(53 160) rotate(-55)" d="M0 0 Q-19-22 0-42 Q18-15 0 0"/><path transform="translate(51 184) rotate(-58)" d="M0 0 Q-19-22 0-42 Q18-15 0 0"/><path transform="translate(68 127) rotate(77)" d="M0 0 Q-19-22 0-42 Q18-15 0 0"/><path transform="translate(55 152) rotate(83)" d="M0 0 Q-19-22 0-42 Q18-15 0 0"/><path transform="translate(48 183) rotate(69)" d="M0 0 Q-19-22 0-42 Q18-15 0 0"/></g>
+  <g fill="#729484"><path transform="translate(152 124) rotate(64)" d="M0 0 Q-17-22 0-32 Q18-15 0 0"/><path transform="translate(130 141) rotate(9)" d="M0 0 Q-17-22 0-32 Q18-15 0 0"/><path transform="translate(116 161) rotate(3)" d="M0 0 Q-17-22 0-32 Q18-15 0 0"/><path transform="translate(102 188) rotate(-2)" d="M0 0 Q-17-22 0-32 Q18-15 0 0"/><path transform="translate(92 212) rotate(-9)" d="M0 0 Q-17-22 0-32 Q18-15 0 0"/><path transform="translate(119 157) rotate(81)" d="M0 0 Q-17-22 0-32 Q18-15 0 0"/><path transform="translate(105 185) rotate(87)" d="M0 0 Q-17-22 0-32 Q18-15 0 0"/><path transform="translate(95 213) rotate(94)" d="M0 0 Q-17-22 0-32 Q18-15 0 0"/></g>
+  <circle cx="129" cy="97" r="7" fill="#df6b44"/>
+  </g>
+</svg>

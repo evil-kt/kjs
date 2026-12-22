@@ -1,0 +1,18 @@
+{
+  "name": "@kjs-example/lookup",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "files": ["dist/lookup.klib", "dist/lookup.mjs", "dist/lookup.d.mts"],
+  "exports": { ".": { "types": "./dist/lookup.d.mts", "import": "./dist/lookup.mjs" } },
+  "types": "./dist/lookup.d.mts",
+  "scripts": { "build": "kjs compile" },
+  "devDependencies": { "kjs": "file:../../.." },
+  "kjs": {
+    "format": 1,
+    "kotlin": "2.5.0",
+    "requires": ["kotlin"],
+    "libraries": ["./dist/lookup.klib"]
+  }
+}

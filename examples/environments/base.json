@@ -1,0 +1,7 @@
+{
+  "dependsOn": ["shared"],
+  "compilerOptions": { "languageVersion": "2.3", "sourceMap": true },
+  "dependencies": [],
+  "ksp": [],
+  "compilerPlugins": []
+}

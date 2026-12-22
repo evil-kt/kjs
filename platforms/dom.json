@@ -1,0 +1,10 @@
+{
+  "name": "dom",
+  "extends": [
+    "es"
+  ],
+  "lib": [
+    "dom",
+    "dom.iterable"
+  ]
+}

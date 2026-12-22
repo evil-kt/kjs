@@ -1,0 +1,13 @@
+{
+  "$schema": "../../schemas/kotlin.schema.json",
+  "name": "types",
+  "platform": "browser",
+  "compilerPlugins": ["kjs"],
+  "ksp": [],
+  "typescript": {
+    "api": "src/api.ts",
+    "npm": { "vue": ["ref", "computed", "watch", "unref", "reactive", "shallowReactive", "effect", "stop"] },
+    "fallback": "typescript"
+  },
+  "output": { "type": "library", "dir": "dist" }
+}

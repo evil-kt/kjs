@@ -1,0 +1,16 @@
+<idea-plugin>
+    <id>dev.kjs.query</id>
+    <name>kjs TypeScript Call Projection</name>
+    <vendor>kjs</vendor>
+    <description>Infer TS calls with a TypeScript 6 worker and project their results in Kotlin K2.</description>
+    <depends>com.intellij.modules.platform</depends>
+    <depends>org.jetbrains.kotlin</depends>
+    <depends>com.intellij.java</depends>
+    <extensions defaultExtensionNs="com.intellij">
+        <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
+                                implementationClass="dev.kjs.query.QueryCompletion"/>
+    </extensions>
+    <extensions defaultExtensionNs="org.jetbrains.kotlin.fir.extensions">
+        <firExtensionRegistrar implementation="dev.kjs.query.QueryRegistrar"/>
+    </extensions>
+</idea-plugin>

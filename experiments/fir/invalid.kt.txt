@@ -1,0 +1,6 @@
+import demo.api.field
+
+val wrongType: String = field("id")
+val missingMember = field("name").missing()
+val missingKey = field("hidden")
+fun unresolvedKey(key: String) = field(key)

@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/kjs/schemas/kotlin.schema.json",
+  "name": "consumer",
+  "platform": "kotlin",
+  "ksp": [],
+  "compilerPlugins": ["kjs"],
+  "compilerOptions": { "generateDts": false },
+  "typescript": { "fallback": "error" },
+  "output": { "type": "library", "dir": "dist" }
+}

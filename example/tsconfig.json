@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "verbatimModuleSyntax": true,
+    "types": [],
+    "rootDirs": ["src", "dist"],
+    "noEmit": true
+  },
+  "include": ["src/**/*"]
+}

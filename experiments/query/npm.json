@@ -1,0 +1,6 @@
+{
+  "vue": {
+    "package": "vue",
+    "exports": ["capitalize", "camelize", "ref", "isRef", "unref"]
+  }
+}

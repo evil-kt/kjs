@@ -1,0 +1,20 @@
+.sea  { --paper: #d8e8e6; --cover: url("./art/sea.svg"); --type: #fff3d6 }
+.type { --paper: #f4ded3; --cover: url("./art/type.svg"); --type: #331e1b }
+.moon { --paper: #e2e3f2; --cover: url("./art/moon.svg"); --type: #ffedb1 }
+.leaf { --paper: #e5ecdb; --cover: url("./art/leaf.svg"); --type: #244a37 }
+.sun  { --paper: #f9e9d6; --cover: url("./art/sun.svg"); --type: #6a2930 }
+.city { --paper: #dde6ee; --cover: url("./art/city.svg"); --type: #1d4566 }
+.cover {
+  position: relative; width: 104px; aspect-ratio: 160/220; text-align: center;
+  background: var(--cover) center/cover; color: var(--type); border-radius: 2px 4px 4px 2px;
+  padding: 14px 3px 0 8px; transform: rotate(-5deg);
+  box-shadow: 1px 2px 0 #fffbef, 2px 3px 0 #aca799, 3px 5px 0 #faf6eb, 3px 6px 1px #28282166,
+    5px 10px 11px #293b3840, 11px 18px 20px #27372e1c;
+}
+.type .cover, .leaf .cover, .city .cover { transform: rotate(5deg) }
+.cover::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background: linear-gradient(90deg,#0003, #fff3 3%,#0003 5%, #fff1 7%,transparent 10%,transparent 97%,#0001);
+}
+.cover strong { position: relative; font: 700 16px/1.15 "Songti SC", "Noto Serif CJK SC", serif; letter-spacing: .03em }
+.cover span { display: block; margin-top: 6px; font: 8px Georgia,serif; letter-spacing: .02em }

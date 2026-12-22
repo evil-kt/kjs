@@ -1,0 +1,8 @@
+{
+  "name": "records",
+  "platform": ["kotlin", "es"],
+  "ksp": [],
+  "compilerPlugins": ["kjs"],
+  "typescript": { "fallback": "error" },
+  "output": { "type": "library", "dir": "dist", "includeKlib": true }
+}

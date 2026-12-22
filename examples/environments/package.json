@@ -1,0 +1,11 @@
+{
+  "name": "@kjs/environments",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "kjs compile",
+    "start": "node dist/cli.mjs"
+  },
+  "devDependencies": { "kjs": "file:../.." },
+  "kjs": { "platforms": { "host": "./host.json" } }
+}

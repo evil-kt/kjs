@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vue · 75 个回退调用复查 | kjs</title>
+<style>
+:root{--ink:#10273b;--muted:#4c6275;--line:#d8e1e7;--accent:#006954;--bg:#f3f6f8;font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg)}
+*{box-sizing:border-box}body,h1,h2,h3,p{margin:0}button,input,select{font:inherit;color:inherit}button{border:0;background:none;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #e99728;outline-offset:2px}
+main,header section{max-width:1270px;padding:0 32px;margin:auto}
+header{background:#10273b;color:#fff;padding:24px 0 36px}
+header nav,.controls,.flex,.head,.stats{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header nav,.head{justify-content:space-between}header nav{font-size:13px;color:#d0e0eb}
+header a{text-decoration:none;color:#8fe0cb}header a:hover{text-decoration:underline}
+h1{font-size:clamp(25px,3.4vw,38px);letter-spacing:-.025em;line-height:1.34;margin:24px 0 7px}
+header p{color:#d2dfe9;max-width:850px}
+.stats{margin-top:24px;gap:24px 44px}.stats span{font-size:13px;color:#c8d8e6}.stats b{display:block;font-size:25px;line-height:1.4;color:#fff;letter-spacing:.025em;font-variant-numeric:tabular-nums}
+.stats span:first-child b{color:#89ead1}
+main{padding-bottom:46px}.card{border:1px solid var(--line);border-radius:13px;background:white}
+.overview{margin-top:20px;padding:19px 22px}h2{font-size:18px}h3{font-size:14px;margin:18px 0 4px}
+.small,.muted{color:var(--muted);font-size:13px}.bar{display:flex;margin:15px 0;gap:3px;border-radius:6px;overflow:hidden}.bar button{height:26px;background:var(--color);padding:0;font-variant-numeric:tabular-nums;color:white;font-weight:600}
+.bar button:hover{filter:brightness(1.18)}.bar button:focus-visible{outline-offset:-3px}
+#legend{gap:8px}#legend button{border:1px solid var(--line);border-radius:7px;font-size:13px;padding:6px 11px}
+#legend button[aria-pressed=true]{background:#eaf4f1;color:var(--accent);border-color:var(--accent);font-weight:600}
+.dot{display:inline-block;border-radius:50%;width:10px;height:10px;margin-right:7px;vertical-align:baseline;background:var(--color)}
+#scope{margin-top:14px}.controls{gap:10px;margin:20px 0 12px}.controls input,.controls select{border:1px solid #c5d2db;border-radius:8px;background:white;padding:9px 12px;min-width:0}
+.controls input{flex:1 1 240px}.controls select{font-size:14px;max-width:100%}#reset{font-size:14px;font-weight:600;color:var(--accent);padding:8px}#count{font-size:14px;font-variant-numeric:tabular-nums}
+.split{display:grid;grid-template-columns:minmax(0,1.23fr) minmax(0,1fr);gap:16px;align-items:start}
+#list{overflow:hidden}.entry,.labels{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) 100px;gap:10px;align-items:center;padding:12px 15px;text-align:left;width:100%;font-size:13px;border-bottom:1px solid #e6ecf0}
+.labels{background:#f8fafb;color:var(--muted);font-weight:550}.entry{border-left:3px solid transparent;padding-left:12px;line-height:1.5}
+.entry:last-child{border-bottom:0}.entry:hover{background:#f5f9fa}.entry[aria-current=true]{background:#e8f4f0;border-left-color:var(--accent)}
+.entry:focus-visible{outline-offset:-3px}.entry strong,code,pre{font:13px/1.55 ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.entry strong{font-weight:600}.category{color:var(--color);font-size:12px;font-weight:650}
+#empty{padding:26px;color:var(--muted)}#detail{position:sticky;top:12px;padding:21px;max-height:calc(100vh - 24px);overflow:auto;scrollbar-gutter:stable}
+#detail h2{font:650 21px/1.4 ui-monospace,monospace;overflow-wrap:anywhere}#tags{gap:6px;margin:12px 0}
+.tag{color:#466171;background:#eef3f6;font-size:12px;border-radius:5px;padding:2px 7px}#detail p{font-size:14px;overflow-wrap:anywhere}
+#detail .reason{color:var(--accent);font-size:15px;font-weight:650}
+pre{white-space:pre-wrap;word-break:break-word;background:#f4f7fa;color:#1c3d56;padding:10px 12px;margin:5px 0;border-radius:6px;max-height:240px;overflow:auto}
+details{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}summary{cursor:pointer;font-weight:600;font-size:14px}
+.foot{margin:22px 0;font-size:14px;padding:18px 22px}.foot p{margin-top:8px}
+a{color:var(--accent)}[hidden]{display:none!important}
+@media(max-width:930px){.entry,.labels{grid-template-columns:minmax(0,1fr) 98px}.desc{display:none}.split{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr)}}
+@media(max-width:720px){main,header section{padding-left:15px;padding-right:15px}.split{display:flex;flex-direction:column}.split>*{width:100%}#detail{position:static;max-height:none}#rows{max-height:38vh;overflow:auto}.stats{gap:18px}.stats span{flex:1 1 115px}.controls select{flex:1 1 135px}.bar button{font-size:12px}.overview{padding:15px}.entry strong{font-size:12px}}
+</style>
+</head>
+<body>
+<header><section>
+<nav><span id="version"></span><span><a href="../vue.html">原版全量报告</a>　<a href="./audit.csv" download>导出 CSV</a></span></nav>
+<h1>Vue 的 75 个回退调用，哪些可以省？</h1>
+<p>同一份 Kotlin 源码，依次改变求值顺序、声明信息和上游类型身份。一个名字只统计一个代表调用。所有结果来自隔离实验，安装包保持原状。</p>
+<div class="stats">
+<span><b id="offline"></b>新增可离线编译</span>
+<span><b id="direct"></b>其中不含 dynamic</span>
+<span><b id="early"></b>仅提前报告投影失败</span>
+<span><b id="left"></b>仍需查询 TS</span>
+</div>
+</section></header>
+<main>
+<section class="card overview">
+<div class="head"><h2>按实验结果筛选</h2><span class="small">条段宽度表示函数个数</span></div>
+<div class="bar" id="bar"></div>
+<div class="flex" id="legend"></div>
+<p id="scope" class="muted"></p>
+</section>
+<div class="controls">
+<input type="search" id="query" aria-label="搜索" placeholder="搜索函数、声明、首个错误或原因">
+<select id="filter" aria-label="首层结果">
+<option value="">全部结果</option><option value="positive">新增离线通过</option><option value="typed">新增离线且无 dynamic</option><option value="dynamic">含 dynamic</option>
+<option value="failed">原始投影失败</option><option value="fixed">已有固定结果</option><option value="lazy">新增且含延迟成员</option><option value="calls">实测延迟展开</option>
+</select>
+<select id="input" aria-label="入参来源">
+<option value="">全部输入</option><option>普通实参</option><option>链式</option><option>TS 样本</option><option>SFC 宏</option><option>运行验证</option>
+</select>
+<button id="reset">清空筛选</button><span id="count" role="status"></span>
+</div>
+<div class="split">
+<section class="card" id="list" aria-label="调用列表">
+<div class="labels"><span>Vue 函数</span><span class="desc">复查原因</span><span>实验结论</span></div>
+<div id="rows"></div><p id="empty" hidden>没有匹配的调用。请调整筛选条件。</p>
+</section>
+<aside id="detail" class="card" aria-label="调用详情" aria-live="polite"></aside>
+</div>
+<section class="card foot">
+<h2>怎样解读数字</h2>
+<p id="method"></p>
+<p>离线指 TS 6 完成声明快照后，Kotlin 编译时不存在推断服务。只比较首层视图。子对象、延迟成员和具体方法仍可能需要 TS。JS 运行验证只覆盖带对应标记的行。</p>
+<p>提前报错仍然是编译失败。尚需查询也不代表理论上只能由 TS 处理。TS 样本由明确声明提供输入，不代表任意结构相似的对象都可以使用。</p>
+<p class="muted" id="validation"></p>
+</section>
+</main>
+<script>
+const study=/*EVIDENCE*/
+const {groups,rows,totals:s}=study
+const by=id=>document.getElementById(id)
+const el=(tag,value,cls)=>{
+ const node=document.createElement(tag)
+ if(value!==undefined)node.textContent=value
+ if(cls)node.className=cls
+ return node
+}
+by("version").textContent="kjs "+study.kjs+"  /  Vue "+study.vue+"  /  TS "+study.ts+"　·　回退实验"
+by("offline").textContent=s.pass+" / "+s.size
+by("direct").textContent=s.typed+" / "+s.pass
+by("early").textContent=s.buckets.blocked
+by("left").textContent=s.remaining
+by("scope").textContent="离线通过的三组共 "+s.pass+" 个。原有 "+s.original+" 个加上它们，合计 "+s.offline+" / "+s.all+" 个代表调用。新增结果里 "+s.late+" 个包含待展开成员。"
+by("method").textContent="原来 "+s.size+" 个函数发出 "+s.requests+" 次 Vue 查询，含 5 个双阶段回调。启用可用类型的规则后剩 "+s.live[0][1]+" 次。再保留已知投影错误，剩 "+s.live[1][1]+" 次。三种配置均有 "+s.accepted+" 个代表调用通过前端。"
+by("validation").textContent="核验包括同一份 KLIB、"+s.controlCount+" 个错误输入、"+s.reads+" 组类型读取与错误赋值，以及 "+s.runtime+" 个真实 Vue API。"
+const state={category:"",name:"createVNode"}
+const buttons=[]
+function select(k){state.category=state.category===k?"":k;render()}
+for(const k of ["",...Object.keys(groups)]){
+ const g=groups[k]||{label:"全部",color:"#10273b"}
+ const n=k?s.buckets[k]:s.size
+ const label=el("button",undefined)
+ label.style.setProperty("--color",g.color)
+ label.append(el("i",undefined,"dot"),el("span",g.label+" "+n))
+ buttons.push([k,label]);label.onclick=()=>select(k)
+ by("legend").append(label)
+ if(k){
+   const b=el("button",n)
+   b.style.flex=String(n)
+   b.style.setProperty("--color",g.color)
+   b.setAttribute("aria-label",g.label+" "+n)
+   b.title=g.label+" · "+(100*n/s.size).toFixed(1)+"%"
+   b.onclick=()=>select(k)
+   buttons.push([k,b]);by("bar").append(b)
+ }
+}
+const decisions={local:"JVM 诊断",fallback:"交给 TS",Kotlin:"Kotlin 诊断"}
+const statuses={existing:"原本可离线",recovered:"新增可离线",blocked:"提前报告错误",needsTS:"仍需 TS"}
+function panel(r){
+ const box=by("detail");box.replaceChildren();box.hidden=!r
+ if(!r)return
+ box.scrollTop=0
+ const top=el("div",undefined,"head")
+ const tag=el("span",groups[r.kind].label,"category")
+ tag.style.setProperty("--color",groups[r.kind].color)
+ top.append(el("h2",r.name),tag)
+ const tags=el("div",undefined,"flex")
+ tags.id="tags"
+ for(const t of r.tags)tags.append(el("span",t,"tag"))
+ box.append(top,tags,el("p",r.reason,"reason"),el("p",r.explanation))
+ const block=(where,title,value,code=false)=>{
+   if(!value)return
+   where.append(el("h3",title),el(code?"pre":"p",value))
+ }
+ block(box,"Kotlin 代表调用",r.code,true)
+ block(box,"适用边界",r.boundary)
+ block(box,"原始回退原因",r.initial,true)
+ const facts=el("p",r.overloads+" 条签名　·　"+r.requests+" 次 Vue 查询　·　只校验参数"+(r.masked==="ok"?"时通过":"仍回退"),"muted")
+ box.append(facts)
+ const detail=(title)=>{
+   const d=el("details")
+   d.append(el("summary",title))
+   box.append(d)
+   return d
+ }
+ const ts=detail("TS 6 声明与首层投影")
+ block(ts,"签名位置",r.signature,true)
+ block(ts,"TS 代表表达式",r.expr,true)
+ block(ts,"TS 返回类型",r.type,true)
+ block(ts,"Kotlin 首层视图",r.projected,true)
+ block(ts,"原版诊断",r.old,true)
+ block(ts,"声明阶段可得诊断",r.early,true)
+ if(r.match)block(ts,"与 TS 对照","忽略临时对象编号后，首层类型、参数、可选性、读写权限和缺失值来源一致。")
+ if(r.probes.length){
+   const d=detail("单独检查 TS 成员与调用")
+   for(const p of r.probes)block(d,p.expression,p.type+(p.projected?"  /  "+p.projected:""),true)
+ }
+ if(r.tests.length){
+   const d=detail("错误输入 · "+r.tests.length)
+   for(const x of r.tests)block(d,decisions[x.decision]+" · "+x.ts,x.expr,true)
+ }
+ if(r.variants.length){
+   const d=detail("其他输入 · "+r.variants.length)
+   for(const x of r.variants)block(d,statuses[x.status],x.invocation.replaceAll("dev.kjs.npm.vue.",""),true)
+ }
+}
+function render(){
+ const q=by("query").value.toLowerCase().trim(),filter=by("filter").value,src=by("input").value
+ const visible=rows.filter(r=>{
+   if(state.category&&state.category!==r.kind)return false
+   if(src&&!r.tags.includes(src))return false
+   if(q&&![r.name,r.code,r.type,r.initial,r.reason,r.explanation,r.boundary,...r.tags].join(" ").toLowerCase().includes(q))return false
+   return !filter||(filter==="positive"&&r.stage>0)||(filter==="typed"&&r.stage>0&&r.outcome==="typed")||
+     (filter==="dynamic"&&r.outcome==="dynamic")||(filter==="failed"&&r.outcome==="unsupported")||
+     (filter==="fixed"&&r.fixed)||(filter==="lazy"&&r.stage>0&&r.tags.includes("含延迟成员"))||
+     (filter==="calls"&&r.tags.includes("展开验证"))
+ })
+ const current=visible.find(r=>r.name===state.name)||visible[0]
+ if(current)state.name=current.name
+ by("rows").replaceChildren()
+ for(const r of visible){
+   const btn=el("button",undefined,"entry")
+   btn.setAttribute("aria-current",String(r===current))
+   const g=groups[r.kind]
+   const pill=el("span",g.short,"category")
+   pill.style.setProperty("--color",g.color)
+   btn.append(el("strong",r.name),el("span",r.reason,"desc"),pill)
+   btn.onclick=()=>{
+     for(const b of by("rows").children)b.setAttribute("aria-current",String(btn===b))
+     state.name=r.name;panel(r)
+   }
+   by("rows").append(btn)
+ }
+ by("empty").hidden=!!visible.length
+ by("count").textContent=visible.length+" / "+rows.length
+ for(const [key,button]of buttons)button.setAttribute("aria-pressed",String(key===state.category))
+ panel(current)
+}
+by("query").oninput=by("filter").onchange=by("input").onchange=render
+by("reset").onclick=()=>{
+  state.category="";state.name="createVNode"
+  for(const id of ["query","filter","input"])by(id).value=""
+  render()
+}
+render()
+</script>
+</body>
+</html>

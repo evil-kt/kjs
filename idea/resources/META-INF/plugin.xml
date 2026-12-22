@@ -1,0 +1,31 @@
+<idea-plugin>
+    <id>dev.kjs.query</id>
+    <name>kjs Kotlin/JS</name>
+    <vendor>kjs</vendor>
+    <version>0.18.0-dts.1</version>
+    <idea-version since-build="263" until-build="263.*"/>
+    <description>Import kotlin.json environments, Kotlin/JS libraries from npm, KSP-generated sources and TypeScript 6 call projections.</description>
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.java</depends>
+    <depends>org.jetbrains.kotlin</depends>
+    <extensions defaultExtensionNs="com.intellij">
+        <projectOpenProcessor implementation="dev.kjs.query.PackageOpen"/>
+        <postStartupActivity implementation="dev.kjs.query.PackageActivity"/>
+        <notificationGroup id="kjs" displayType="BALLOON"/>
+        <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
+                                implementationClass="dev.kjs.query.ProjectCompletion"/>
+        <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
+                                implementationClass="dev.kjs.query.ExpectedKeys"/>
+    </extensions>
+    <extensions defaultExtensionNs="org.jetbrains.kotlin.fir.extensions">
+        <firExtensionRegistrar implementation="dev.kjs.query.ProjectRegistrar"/>
+    </extensions>
+    <actions>
+        <action id="kjs.Environment" class="dev.kjs.query.EnvironmentAction" text="Select kjs Environment">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+        <action id="kjs.Sync" class="dev.kjs.query.SyncAction" text="Sync kjs Project">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>

@@ -1,0 +1,2216 @@
+{
+  "version": "0.16.0-klib.1",
+  "vue": "3.5.44",
+  "ts": "6.0.3",
+  "rows": [
+    {
+      "name": "callWithAsyncErrorHandling",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "dynamic"
+      ],
+      "actual": "dynamic",
+      "view": "dynamic",
+      "oracle": "dynamic",
+      "tsView": "dynamic"
+    },
+    {
+      "name": "callWithErrorHandling",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "dynamic"
+      ],
+      "actual": "dynamic",
+      "view": "dynamic",
+      "oracle": "dynamic",
+      "tsView": "dynamic"
+    },
+    {
+      "name": "camelize",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "string"
+      ],
+      "actual": "prepared",
+      "view": "string",
+      "oracle": "local",
+      "tsView": "string"
+    },
+    {
+      "name": "capitalize",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "string"
+      ],
+      "actual": "local",
+      "view": "string",
+      "oracle": "local",
+      "tsView": "string"
+    },
+    {
+      "name": "toHandlerKey",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "string"
+      ],
+      "actual": "local",
+      "view": "string",
+      "oracle": "local",
+      "tsView": "string"
+    },
+    {
+      "name": "cloneVNode",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "compile",
+      "errors": [
+        "cannot project string | number | boolean | VNodeArrayChildren | VNode<RendererNode, RendererElement, { [key: string]: any; }>"
+      ],
+      "routes": [
+        "projection"
+      ],
+      "reasons": [],
+      "results": [
+        "invalid"
+      ],
+      "actual": "invalid",
+      "view": "",
+      "oracle": "invalid",
+      "tsView": ""
+    },
+    {
+      "name": "compileToFunction",
+      "errors": [
+        "cannot project string | number | boolean | VNodeArrayChildren | VNode<RendererNode, RendererElement, { [key: string]: any; }>"
+      ],
+      "routes": [
+        "projection"
+      ],
+      "reasons": [],
+      "results": [
+        "invalid"
+      ],
+      "actual": "invalid",
+      "view": "",
+      "oracle": "invalid",
+      "tsView": ""
+    },
+    {
+      "name": "computed",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{effect:pending,value:valstring}",
+      "oracle": "local",
+      "tsView": "{effect:vardeferred,value:valstring}"
+    },
+    {
+      "name": "createApp",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{_component:pending,_container:varnullable<deferred>,_context:vardeferred,_instance:varnullable<deferred>,_props:varnullable<deferred>,_uid:varnumber,component:method/-1,config:vardeferred,directive:method/-1,filter:pending,mixin:method/1,mount:method/-1,onUnmount:method/1,provide:method/2,runWithContext:method/1,unmount:method/0,use:method/-1,version:varstring}",
+      "oracle": "local",
+      "tsView": "{_component:pending,_container:varnullable<deferred>,_context:vardeferred,_instance:varnullable<deferred>,_props:varnullable<deferred>,_uid:varnumber,component:method/-1,config:vardeferred,directive:method/-1,filter:pending,mixin:method/1,mount:method/-1,onUnmount:method/1,provide:method/2,runWithContext:method/1,unmount:method/0,use:method/-1,version:varstring}"
+    },
+    {
+      "name": "createSSRApp",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{_component:pending,_container:varnullable<deferred>,_context:vardeferred,_instance:varnullable<deferred>,_props:varnullable<deferred>,_uid:varnumber,component:method/-1,config:vardeferred,directive:method/-1,filter:pending,mixin:method/1,mount:method/-1,onUnmount:method/1,provide:method/2,runWithContext:method/1,unmount:method/0,use:method/-1,version:varstring}",
+      "oracle": "local",
+      "tsView": "{_component:pending,_container:varnullable<deferred>,_context:vardeferred,_instance:varnullable<deferred>,_props:varnullable<deferred>,_uid:varnumber,component:method/-1,config:vardeferred,directive:method/-1,filter:pending,mixin:method/1,mount:method/-1,onUnmount:method/1,provide:method/2,runWithContext:method/1,unmount:method/0,use:method/-1,version:varstring}"
+    },
+    {
+      "name": "defineComponent",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [
+        "unconstrained type parameter TypeProps"
+      ],
+      "results": [
+        "shape"
+      ],
+      "actual": "unsupported",
+      "view": "",
+      "oracle": "dynamic",
+      "tsView": "{__defaults:var?deferred,__differentiator:var?undefined,__file:var?string,__isBuiltIn:var?boolean,__isFragment:var?undefined,__isSuspense:var?undefined,__isTeleport:var?undefined,__name:var?string,activated:var?function<dynamic>,beforeCreate:var?function<dynamic>,beforeDestroy:var?function<dynamic>,beforeMount:var?function<dynamic>,beforeUnmount:var?function<dynamic>,beforeUpdate:var?function<dynamic>,call:pending,class:var?unknown,compatConfig:var?deferred,compilerOptions:var?deferred,components:var?deferred,computed:var?deferred,created:var?function<dynamic>,data:pending,deactivated:var?function<dynamic>,delimiters:var?readonlyArray<string>,destroyed:var?function<dynamic>,directives:var?deferred,emits:pending,errorCaptured:var?function<unknown,nullable<deferred>,string,nullable<boolean>>,expose:var?array<string>,extends:var?deferred,filters:var?deferred,get:operatorfunction<string,dynamic>,inheritAttrs:var?boolean,inject:pending,key:pending,methods:var?deferred,mixins:var?array<deferred>,mounted:var?function<dynamic>,name:var?string,onVnodeBeforeMount:pending,onVnodeBeforeUnmount:pending,onVnodeBeforeUpdate:pending,onVnodeMounted:pending,onVnodeUnmounted:pending,onVnodeUpdated:pending,provide:pending,ref:pending,ref_for:var?boolean,ref_key:var?string,render:var?deferred,renderTracked:var?function<deferred,void>,renderTriggered:var?function<deferred,void>,serverPrefetch:var?function<nullable<deferred>>,set:operatorfunction<string,dynamic,void>,setup:pending,slots:var?deferred,style:var?unknown,template:pending,unmounted:var?function<dynamic>,updated:var?function<dynamic>,watch:var?deferred}"
+    },
+    {
+      "name": "defineCustomElement",
+      "errors": [
+        "cannot project VueElementConstructor<{}>"
+      ],
+      "routes": [
+        "typescript"
+      ],
+      "reasons": [
+        "open or non-string key set"
+      ],
+      "results": [
+        "invalid"
+      ],
+      "actual": "unsupported",
+      "view": "",
+      "oracle": "invalid",
+      "tsView": ""
+    },
+    {
+      "name": "defineSSRCustomElement",
+      "errors": [
+        "cannot project VueElementConstructor<{}>"
+      ],
+      "routes": [
+        "typescript"
+      ],
+      "reasons": [
+        "open or non-string key set"
+      ],
+      "results": [
+        "invalid"
+      ],
+      "actual": "unsupported",
+      "view": "",
+      "oracle": "invalid",
+      "tsView": ""
+    },
+    {
+      "name": "defineOptions",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "local",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "createBaseVNode",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "createBlock",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "createElementBlock",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "createElementVNode",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "createVNode",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "createCommentVNode",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "createTextVNode",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "createHydrationRenderer",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{createApp:method/-1,hydrate:pending,render:method/-1}",
+      "oracle": "local",
+      "tsView": "{createApp:method/-1,hydrate:pending,render:method/-1}"
+    },
+    {
+      "name": "createRenderer",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{createApp:method/-1,render:method/-1}",
+      "oracle": "local",
+      "tsView": "{createApp:method/-1,render:method/-1}"
+    },
+    {
+      "name": "createSlots",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "dynamic",
+      "view": "{get:operatorfunction<string,{invoke:operatorfunction<dynamic,nullable<array<deferred>>>}>,set:operatorfunction<string,{invoke:operatorfunction<dynamic,nullable<array<deferred>>>},void>}",
+      "oracle": "dynamic",
+      "tsView": "{get:operatorfunction<string,{invoke:operatorfunction<dynamic,nullable<array<deferred>>>}>,set:operatorfunction<string,{invoke:operatorfunction<dynamic,nullable<array<deferred>>>},void>}"
+    },
+    {
+      "name": "createStaticVNode",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "customRef",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{value:varstring}",
+      "oracle": "local",
+      "tsView": "{value:varstring}"
+    },
+    {
+      "name": "defineAsyncComponent",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [
+        "open or non-string key set"
+      ],
+      "results": [
+        "shape"
+      ],
+      "actual": "unsupported",
+      "view": "",
+      "oracle": "dynamic",
+      "tsView": "{__defaults:var?deferred,__differentiator:pending,__file:var?string,__isBuiltIn:var?boolean,__isFragment:var?undefined,__isSuspense:var?undefined,__isTeleport:var?undefined,__name:var?string,activated:var?function<dynamic>,beforeCreate:var?function<dynamic>,beforeDestroy:var?function<dynamic>,beforeMount:var?function<dynamic>,beforeUnmount:var?function<dynamic>,beforeUpdate:var?function<dynamic>,call:pending,class:var?unknown,compatConfig:var?deferred,compilerOptions:var?deferred,components:var?deferred,computed:var?deferred,created:var?function<dynamic>,data:pending,deactivated:var?function<dynamic>,delimiters:var?readonlyArray<string>,destroyed:var?function<dynamic>,directives:var?deferred,emits:pending,errorCaptured:var?function<unknown,nullable<deferred>,string,nullable<boolean>>,expose:var?array<string>,extends:var?deferred,filters:var?deferred,get:operatorfunction<string,dynamic>,inheritAttrs:var?boolean,inject:pending,key:pending,methods:var?deferred,mixins:var?array<deferred>,mounted:var?function<dynamic>,name:var?string,onVnodeBeforeMount:pending,onVnodeBeforeUnmount:pending,onVnodeBeforeUpdate:pending,onVnodeMounted:pending,onVnodeUnmounted:pending,onVnodeUpdated:pending,provide:pending,ref:pending,ref_for:var?boolean,ref_key:var?string,render:var?deferred,renderTracked:var?function<deferred,void>,renderTriggered:var?function<deferred,void>,serverPrefetch:var?function<nullable<deferred>>,set:operatorfunction<string,dynamic,void>,setup:pending,slots:var?deferred,style:var?unknown,template:pending,unmounted:var?function<dynamic>,updated:var?function<dynamic>,watch:var?deferred}"
+    },
+    {
+      "name": "defineEmits",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "dynamic",
+      "view": "{invoke:operatorfunction<string,dynamic,void> / literal<text>}",
+      "oracle": "dynamic",
+      "tsView": "{invoke:operatorfunction<string,dynamic,void> / literal<text>}"
+    },
+    {
+      "name": "defineExpose",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "local",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "defineModel",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{value:varunknown}",
+      "oracle": "local",
+      "tsView": "{value:varunknown}"
+    },
+    {
+      "name": "defineProps",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "dynamic",
+      "view": "{id:val?dynamic,name:val?dynamic}",
+      "oracle": "dynamic",
+      "tsView": "{id:val?dynamic,name:val?dynamic}"
+    },
+    {
+      "name": "defineSlots",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "dynamic",
+      "view": "{get:operatorfunction<string,dynamic>,set:operatorfunction<string,dynamic,void>}",
+      "oracle": "dynamic",
+      "tsView": "{get:operatorfunction<string,dynamic>,set:operatorfunction<string,dynamic,void>}"
+    },
+    {
+      "name": "effectScope",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{__v_skip:valboolean,active:valboolean,detached:varboolean,pause:method/0,prevScope:varnullable<self>,resume:method/0,run:method/1,stop:method/-1}",
+      "oracle": "local",
+      "tsView": "{__v_skip:valboolean,active:valboolean,detached:varboolean,pause:method/0,prevScope:varnullable<self>,resume:method/0,run:method/1,stop:method/-1}"
+    },
+    {
+      "name": "getCurrentInstance",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "nullable"
+      ],
+      "actual": "prepared",
+      "view": "nullable<{appContext:vardeferred,attrs:vardeferred,data:vardeferred,effect:vardeferred,emit:method/-1,exposeProxy:varnullable<deferred>,exposed:varnullable<deferred>,isDeactivated:varboolean,isMounted:varboolean,isUnmounted:varboolean,job:vardeferred,parent:varnullable<self>,props:vardeferred,proxy:varnullable<deferred>,refs:vardeferred,root:varself,slots:vardeferred,subTree:vardeferred,type:pending,uid:varnumber,update:varfunction<void>,vnode:vardeferred}>",
+      "oracle": "local",
+      "tsView": "nullable<{appContext:vardeferred,attrs:vardeferred,data:vardeferred,effect:vardeferred,emit:method/-1,exposeProxy:varnullable<deferred>,exposed:varnullable<deferred>,isDeactivated:varboolean,isMounted:varboolean,isUnmounted:varboolean,job:vardeferred,parent:varnullable<self>,props:vardeferred,proxy:varnullable<deferred>,refs:vardeferred,root:varself,slots:vardeferred,subTree:vardeferred,type:pending,uid:varnumber,update:varfunction<void>,vnode:vardeferred}>"
+    },
+    {
+      "name": "getCurrentScope",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "nullable"
+      ],
+      "actual": "prepared",
+      "view": "nullable<{__v_skip:valboolean,active:valboolean,detached:varboolean,pause:method/0,prevScope:varnullable<self>,resume:method/0,run:method/1,stop:method/-1}>",
+      "oracle": "local",
+      "tsView": "nullable<{__v_skip:valboolean,active:valboolean,detached:varboolean,pause:method/0,prevScope:varnullable<self>,resume:method/0,run:method/1,stop:method/-1}>"
+    },
+    {
+      "name": "getCurrentWatcher",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "nullable"
+      ],
+      "actual": "dynamic",
+      "view": "nullable<{dirty:valboolean,fn:varfunction<dynamic>,onStop:var?function<void>,onTrack:var?function<deferred,void>,onTrigger:var?function<deferred,void>,pause:method/0,resume:method/0,run:method/0,scheduler:var?{invoke:operatorfunction<dynamic,dynamic>},stop:method/0,trigger:method/0}>",
+      "oracle": "dynamic",
+      "tsView": "nullable<{dirty:valboolean,fn:varfunction<dynamic>,onStop:var?function<void>,onTrack:var?function<deferred,void>,onTrigger:var?function<deferred,void>,pause:method/0,resume:method/0,run:method/0,scheduler:var?{invoke:operatorfunction<dynamic,dynamic>},stop:method/0,trigger:method/0}>"
+    },
+    {
+      "name": "hasInjectionContext",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "boolean"
+      ],
+      "actual": "local",
+      "view": "boolean",
+      "oracle": "local",
+      "tsView": "boolean"
+    },
+    {
+      "name": "initCustomFormatter",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "isRuntimeOnly",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "boolean"
+      ],
+      "actual": "local",
+      "view": "boolean",
+      "oracle": "local",
+      "tsView": "boolean"
+    },
+    {
+      "name": "nextTick",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{catch:method/-1,finally:method/-1,then:method/-1}",
+      "oracle": "local",
+      "tsView": "{catch:method/-1,finally:method/-1,then:method/-1}"
+    },
+    {
+      "name": "openBlock",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "popScopeId",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "useAttrs",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{class:pending,get:operatorfunction<string,unknown>,set:operatorfunction<string,unknown,void>,style:pending}",
+      "oracle": "local",
+      "tsView": "{class:pending,get:operatorfunction<string,unknown>,set:operatorfunction<string,unknown,void>,style:pending}"
+    },
+    {
+      "name": "useHost",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "nullable"
+      ],
+      "actual": "prepared",
+      "view": "nullable<{ATTRIBUTE_NODE:pending,CDATA_SECTION_NODE:pending,COMMENT_NODE:pending,DOCUMENT_FRAGMENT_NODE:pending,DOCUMENT_NODE:pending,DOCUMENT_POSITION_CONTAINED_BY:pending,DOCUMENT_POSITION_CONTAINS:pending,DOCUMENT_POSITION_DISCONNECTED:pending,DOCUMENT_POSITION_FOLLOWING:pending,DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:pending,DOCUMENT_POSITION_PRECEDING:pending,DOCUMENT_TYPE_NODE:pending,ELEMENT_NODE:pending,ENTITY_NODE:pending,ENTITY_REFERENCE_NODE:pending,NOTATION_NODE:pending,PROCESSING_INSTRUCTION_NODE:pending,TEXT_NODE:pending,_isVueCE:pending,accessKey:pending,accessKeyLabel:pending,addEventListener:method/-1,after:method/-1,animate:method/-1,append:method/-1,appendChild:method/-1,ariaActiveDescendantElement:pending,ariaAtomic:pending,ariaAutoComplete:pending,ariaBrailleLabel:pending,ariaBrailleRoleDescription:pending,ariaBusy:pending,ariaChecked:pending,ariaColCount:pending,ariaColIndex:pending,ariaColIndexText:pending,ariaColSpan:pending,ariaControlsElements:pending,ariaCurrent:pending,ariaDescribedByElements:pending,ariaDescription:pending,ariaDetailsElements:pending,ariaDisabled:pending,ariaErrorMessageElements:pending,ariaExpanded:pending,ariaFlowToElements:pending,ariaHasPopup:pending,ariaHidden:pending,ariaInvalid:pending,ariaKeyShortcuts:pending,ariaLabel:pending,ariaLabelledByElements:pending,ariaLevel:pending,ariaLive:pending,ariaModal:pending,ariaMultiLine:pending,ariaMultiSelectable:pending,ariaOrientation:pending,ariaOwnsElements:pending,ariaPlaceholder:pending,ariaPosInSet:pending,ariaPressed:pending,ariaReadOnly:pending,ariaRelevant:pending,ariaRequired:pending,ariaRoleDescription:pending,ariaRowCount:pending,ariaRowIndex:pending,ariaRowIndexText:pending,ariaRowSpan:pending,ariaSelected:pending,ariaSetSize:pending,ariaSort:pending,ariaValueMax:pending,ariaValueMin:pending,ariaValueNow:pending,ariaValueText:pending,assignedSlot:pending,attachInternals:method/-1,attachShadow:method/-1,attributeStyleMap:pending,attributes:pending,autocapitalize:pending,autocorrect:pending,autofocus:pending,baseURI:pending,before:method/-1,blur:method/-1,checkVisibility:method/-1,childElementCount:pending,childNodes:pending,children:pending,classList:pending,className:pending,click:method/-1,clientHeight:pending,clientLeft:pending,clientTop:pending,clientWidth:pending,cloneNode:method/-1,closest:method/-1,compareDocumentPosition:method/-1,computedStyleMap:method/-1,connectedCallback:method/-1,contains:method/-1,contentEditable:pending,currentCSSZoom:pending,customElementRegistry:pending,dataset:pending,dir:pending,disconnectedCallback:method/-1,dispatchEvent:method/-1,draggable:pending,enterKeyHint:pending,firstChild:pending,firstElementChild:pending,focus:method/-1,getAnimations:method/-1,getAttribute:method/-1,getAttributeNS:method/-1,getAttributeNames:method/-1,getAttributeNode:method/-1,getAttributeNodeNS:method/-1,getBoundingClientRect:method/-1,getClientRects:method/-1,getElementsByClassName:method/-1,getElementsByTagName:method/-1,getElementsByTagNameNS:method/-1,getHTML:method/-1,getRootNode:method/-1,hasAttribute:method/-1,hasAttributeNS:method/-1,hasAttributes:method/-1,hasChildNodes:method/-1,hasPointerCapture:method/-1,hidden:pending,hidePopover:method/-1,id:pending,inert:pending,innerHTML:pending,innerText:pending,inputMode:pending,insertAdjacentElement:method/-1,insertAdjacentHTML:method/-1,insertAdjacentText:method/-1,insertBefore:method/-1,isConnected:pending,isContentEditable:pending,isDefaultNamespace:method/-1,isEqualNode:method/-1,isSameNode:method/-1,lang:pending,lastChild:pending,lastElementChild:pending,localName:pending,lookupNamespaceURI:method/-1,lookupPrefix:method/-1,matches:method/-1,moveBefore:method/-1,namespaceURI:pending,nextElementSibling:pending,nextSibling:pending,nodeName:pending,nodeType:pending,nodeValue:pending,nonce:pending,normalize:method/-1,offsetHeight:pending,offsetLeft:pending,offsetParent:pending,offsetTop:pending,offsetWidth:pending,onabort:pending,onanimationcancel:pending,onanimationend:pending,onanimationiteration:pending,onanimationstart:pending,onauxclick:pending,onbeforeinput:pending,onbeforematch:pending,onbeforetoggle:pending,onblur:pending,oncancel:pending,oncanplay:pending,oncanplaythrough:pending,onchange:pending,onclick:pending,onclose:pending,oncommand:pending,oncontextlost:pending,oncontextmenu:pending,oncontextrestored:pending,oncopy:pending,oncuechange:pending,oncut:pending,ondblclick:pending,ondrag:pending,ondragend:pending,ondragenter:pending,ondragleave:pending,...}>",
+      "oracle": "local",
+      "tsView": "nullable<{ATTRIBUTE_NODE:pending,CDATA_SECTION_NODE:pending,COMMENT_NODE:pending,DOCUMENT_FRAGMENT_NODE:pending,DOCUMENT_NODE:pending,DOCUMENT_POSITION_CONTAINED_BY:pending,DOCUMENT_POSITION_CONTAINS:pending,DOCUMENT_POSITION_DISCONNECTED:pending,DOCUMENT_POSITION_FOLLOWING:pending,DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:pending,DOCUMENT_POSITION_PRECEDING:pending,DOCUMENT_TYPE_NODE:pending,ELEMENT_NODE:pending,ENTITY_NODE:pending,ENTITY_REFERENCE_NODE:pending,NOTATION_NODE:pending,PROCESSING_INSTRUCTION_NODE:pending,TEXT_NODE:pending,_isVueCE:pending,accessKey:pending,accessKeyLabel:pending,addEventListener:method/-1,after:method/-1,animate:method/-1,append:method/-1,appendChild:method/-1,ariaActiveDescendantElement:pending,ariaAtomic:pending,ariaAutoComplete:pending,ariaBrailleLabel:pending,ariaBrailleRoleDescription:pending,ariaBusy:pending,ariaChecked:pending,ariaColCount:pending,ariaColIndex:pending,ariaColIndexText:pending,ariaColSpan:pending,ariaControlsElements:pending,ariaCurrent:pending,ariaDescribedByElements:pending,ariaDescription:pending,ariaDetailsElements:pending,ariaDisabled:pending,ariaErrorMessageElements:pending,ariaExpanded:pending,ariaFlowToElements:pending,ariaHasPopup:pending,ariaHidden:pending,ariaInvalid:pending,ariaKeyShortcuts:pending,ariaLabel:pending,ariaLabelledByElements:pending,ariaLevel:pending,ariaLive:pending,ariaModal:pending,ariaMultiLine:pending,ariaMultiSelectable:pending,ariaOrientation:pending,ariaOwnsElements:pending,ariaPlaceholder:pending,ariaPosInSet:pending,ariaPressed:pending,ariaReadOnly:pending,ariaRelevant:pending,ariaRequired:pending,ariaRoleDescription:pending,ariaRowCount:pending,ariaRowIndex:pending,ariaRowIndexText:pending,ariaRowSpan:pending,ariaSelected:pending,ariaSetSize:pending,ariaSort:pending,ariaValueMax:pending,ariaValueMin:pending,ariaValueNow:pending,ariaValueText:pending,assignedSlot:pending,attachInternals:method/-1,attachShadow:method/-1,attributeStyleMap:pending,attributes:pending,autocapitalize:pending,autocorrect:pending,autofocus:pending,baseURI:pending,before:method/-1,blur:method/-1,checkVisibility:method/-1,childElementCount:pending,childNodes:pending,children:pending,classList:pending,className:pending,click:method/-1,clientHeight:pending,clientLeft:pending,clientTop:pending,clientWidth:pending,cloneNode:method/-1,closest:method/-1,compareDocumentPosition:method/-1,computedStyleMap:method/-1,connectedCallback:method/-1,contains:method/-1,contentEditable:pending,currentCSSZoom:pending,customElementRegistry:pending,dataset:pending,dir:pending,disconnectedCallback:method/-1,dispatchEvent:method/-1,draggable:pending,enterKeyHint:pending,firstChild:pending,firstElementChild:pending,focus:method/-1,getAnimations:method/-1,getAttribute:method/-1,getAttributeNS:method/-1,getAttributeNames:method/-1,getAttributeNode:method/-1,getAttributeNodeNS:method/-1,getBoundingClientRect:method/-1,getClientRects:method/-1,getElementsByClassName:method/-1,getElementsByTagName:method/-1,getElementsByTagNameNS:method/-1,getHTML:method/-1,getRootNode:method/-1,hasAttribute:method/-1,hasAttributeNS:method/-1,hasAttributes:method/-1,hasChildNodes:method/-1,hasPointerCapture:method/-1,hidden:pending,hidePopover:method/-1,id:pending,inert:pending,innerHTML:pending,innerText:pending,inputMode:pending,insertAdjacentElement:method/-1,insertAdjacentHTML:method/-1,insertAdjacentText:method/-1,insertBefore:method/-1,isConnected:pending,isContentEditable:pending,isDefaultNamespace:method/-1,isEqualNode:method/-1,isSameNode:method/-1,lang:pending,lastChild:pending,lastElementChild:pending,localName:pending,lookupNamespaceURI:method/-1,lookupPrefix:method/-1,matches:method/-1,moveBefore:method/-1,namespaceURI:pending,nextElementSibling:pending,nextSibling:pending,nodeName:pending,nodeType:pending,nodeValue:pending,nonce:pending,normalize:method/-1,offsetHeight:pending,offsetLeft:pending,offsetParent:pending,offsetTop:pending,offsetWidth:pending,onabort:pending,onanimationcancel:pending,onanimationend:pending,onanimationiteration:pending,onanimationstart:pending,onauxclick:pending,onbeforeinput:pending,onbeforematch:pending,onbeforetoggle:pending,onblur:pending,oncancel:pending,oncanplay:pending,oncanplaythrough:pending,onchange:pending,onclick:pending,onclose:pending,oncommand:pending,oncontextlost:pending,oncontextmenu:pending,oncontextrestored:pending,oncopy:pending,oncuechange:pending,oncut:pending,ondblclick:pending,ondrag:pending,ondragend:pending,ondragenter:pending,ondragleave:pending,...}>"
+    },
+    {
+      "name": "useId",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "string"
+      ],
+      "actual": "prepared",
+      "view": "string",
+      "oracle": "local",
+      "tsView": "string"
+    },
+    {
+      "name": "useShadowRoot",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "nullable"
+      ],
+      "actual": "prepared",
+      "view": "nullable<{ATTRIBUTE_NODE:valnumber,CDATA_SECTION_NODE:valnumber,COMMENT_NODE:valnumber,DOCUMENT_FRAGMENT_NODE:valnumber,DOCUMENT_NODE:valnumber,DOCUMENT_POSITION_CONTAINED_BY:valnumber,DOCUMENT_POSITION_CONTAINS:valnumber,DOCUMENT_POSITION_DISCONNECTED:valnumber,DOCUMENT_POSITION_FOLLOWING:valnumber,DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:valnumber,DOCUMENT_POSITION_PRECEDING:valnumber,DOCUMENT_TYPE_NODE:valnumber,ELEMENT_NODE:valnumber,ENTITY_NODE:valnumber,ENTITY_REFERENCE_NODE:valnumber,NOTATION_NODE:valnumber,PROCESSING_INSTRUCTION_NODE:valnumber,TEXT_NODE:valnumber,activeElement:valnullable<deferred>,addEventListener:method/-1,adoptedStyleSheets:vararray<deferred>,append:method/-1,appendChild:method/1,baseURI:valstring,childElementCount:valnumber,childNodes:valdeferred,children:valdeferred,clonable:valboolean,cloneNode:method/-1,compareDocumentPosition:method/1,contains:method/1,customElementRegistry:valnullable<deferred>,delegatesFocus:valboolean,dispatchEvent:method/1,elementFromPoint:method/2,elementsFromPoint:method/2,firstChild:valnullable<deferred>,firstElementChild:valnullable<deferred>,fullscreenElement:valnullable<deferred>,getAnimations:method/0,getElementById:method/1,getHTML:method/-1,getRootNode:method/-1,hasChildNodes:method/0,host:valdeferred,innerHTML:varstring,insertBefore:method/2,isConnected:valboolean,isDefaultNamespace:method/1,isEqualNode:method/1,isSameNode:method/1,lastChild:valnullable<deferred>,lastElementChild:valnullable<deferred>,lookupNamespaceURI:method/1,lookupPrefix:method/1,mode:valstring,moveBefore:method/2,nextSibling:valnullable<deferred>,nodeName:valstring,nodeType:valnumber,nodeValue:varnullable<string>,normalize:method/0,onslotchange:pending,ownerDocument:valdeferred,parentElement:valnullable<deferred>,parentNode:valnullable<deferred>,pictureInPictureElement:valnullable<deferred>,pointerLockElement:valnullable<deferred>,prepend:method/-1,previousSibling:valnullable<deferred>,querySelector:method/1,querySelectorAll:method/1,removeChild:method/1,removeEventListener:method/-1,replaceChild:method/2,replaceChildren:method/-1,serializable:valboolean,setHTMLUnsafe:method/1,slotAssignment:valstring,styleSheets:valdeferred,textContent:varstring / union<null,string>}>",
+      "oracle": "local",
+      "tsView": "nullable<{ATTRIBUTE_NODE:valnumber,CDATA_SECTION_NODE:valnumber,COMMENT_NODE:valnumber,DOCUMENT_FRAGMENT_NODE:valnumber,DOCUMENT_NODE:valnumber,DOCUMENT_POSITION_CONTAINED_BY:valnumber,DOCUMENT_POSITION_CONTAINS:valnumber,DOCUMENT_POSITION_DISCONNECTED:valnumber,DOCUMENT_POSITION_FOLLOWING:valnumber,DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:valnumber,DOCUMENT_POSITION_PRECEDING:valnumber,DOCUMENT_TYPE_NODE:valnumber,ELEMENT_NODE:valnumber,ENTITY_NODE:valnumber,ENTITY_REFERENCE_NODE:valnumber,NOTATION_NODE:valnumber,PROCESSING_INSTRUCTION_NODE:valnumber,TEXT_NODE:valnumber,activeElement:valnullable<deferred>,addEventListener:method/-1,adoptedStyleSheets:vararray<deferred>,append:method/-1,appendChild:method/1,baseURI:valstring,childElementCount:valnumber,childNodes:valdeferred,children:valdeferred,clonable:valboolean,cloneNode:method/-1,compareDocumentPosition:method/1,contains:method/1,customElementRegistry:valnullable<deferred>,delegatesFocus:valboolean,dispatchEvent:method/1,elementFromPoint:method/2,elementsFromPoint:method/2,firstChild:valnullable<deferred>,firstElementChild:valnullable<deferred>,fullscreenElement:valnullable<deferred>,getAnimations:method/0,getElementById:method/1,getHTML:method/-1,getRootNode:method/-1,hasChildNodes:method/0,host:valdeferred,innerHTML:varstring,insertBefore:method/2,isConnected:valboolean,isDefaultNamespace:method/1,isEqualNode:method/1,isSameNode:method/1,lastChild:valnullable<deferred>,lastElementChild:valnullable<deferred>,lookupNamespaceURI:method/1,lookupPrefix:method/1,mode:valstring,moveBefore:method/2,nextSibling:valnullable<deferred>,nodeName:valstring,nodeType:valnumber,nodeValue:varnullable<string>,normalize:method/0,onslotchange:pending,ownerDocument:valdeferred,parentElement:valnullable<deferred>,parentNode:valnullable<deferred>,pictureInPictureElement:valnullable<deferred>,pointerLockElement:valnullable<deferred>,prepend:method/-1,previousSibling:valnullable<deferred>,querySelector:method/1,querySelectorAll:method/1,removeChild:method/1,removeEventListener:method/-1,replaceChild:method/2,replaceChildren:method/-1,serializable:valboolean,setHTMLUnsafe:method/1,slotAssignment:valstring,styleSheets:valdeferred,textContent:varstring / union<null,string>}>"
+    },
+    {
+      "name": "useSlots",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "dynamic",
+      "view": "{get:operatorfunction<string,nullable<{invoke:operatorfunction<dynamic,array<deferred>>}>>}",
+      "oracle": "dynamic",
+      "tsView": "{get:operatorfunction<string,nullable<{invoke:operatorfunction<dynamic,array<deferred>>}>>}"
+    },
+    {
+      "name": "useSSRContext",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "nullable"
+      ],
+      "actual": "dynamic",
+      "view": "nullable<{get:operatorfunction<string,dynamic>,set:operatorfunction<string,dynamic,void>}>",
+      "oracle": "dynamic",
+      "tsView": "nullable<{get:operatorfunction<string,dynamic>,set:operatorfunction<string,dynamic,void>}>"
+    },
+    {
+      "name": "useTransitionState",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{isLeaving:varboolean,isMounted:varboolean,isUnmounting:varboolean,leavingVNodes:vardeferred}",
+      "oracle": "local",
+      "tsView": "{isLeaving:varboolean,isMounted:varboolean,isUnmounting:varboolean,leavingVNodes:vardeferred}"
+    },
+    {
+      "name": "effect",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{effect:pending,invoke:operatorfunction<string>}",
+      "oracle": "local",
+      "tsView": "{effect:vardeferred,invoke:operatorfunction<string>}"
+    },
+    {
+      "name": "getTransitionRawChildren",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "array"
+      ],
+      "actual": "prepared",
+      "view": "array<deferred>",
+      "oracle": "local",
+      "tsView": "array<deferred>"
+    },
+    {
+      "name": "guardReactiveProps",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "nullable"
+      ],
+      "actual": "prepared",
+      "view": "nullable<{get:operatorfunction<string,unknown>,key:pending,onVnodeBeforeMount:pending,onVnodeBeforeUnmount:pending,onVnodeBeforeUpdate:pending,onVnodeMounted:pending,onVnodeUnmounted:pending,onVnodeUpdated:pending,ref:pending,ref_for:var?boolean,ref_key:var?string,set:operatorfunction<string,unknown,void>}>",
+      "oracle": "local",
+      "tsView": "nullable<{get:operatorfunction<string,unknown>,key:pending,onVnodeBeforeMount:pending,onVnodeBeforeUnmount:pending,onVnodeBeforeUpdate:pending,onVnodeMounted:pending,onVnodeUnmounted:pending,onVnodeUpdated:pending,ref:pending,ref_for:var?boolean,ref_key:var?string,set:operatorfunction<string,unknown,void>}>"
+    },
+    {
+      "name": "h",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "handleError",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "hydrate",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "hydrateOnIdle",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "function"
+      ],
+      "actual": "dynamic",
+      "view": "function<function<void>,function<function<deferred,dynamic>,void>,nullable<function<void>>>",
+      "oracle": "dynamic",
+      "tsView": "function<function<void>,function<function<deferred,dynamic>,void>,nullable<function<void>>>"
+    },
+    {
+      "name": "hydrateOnInteraction",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "function"
+      ],
+      "actual": "dynamic",
+      "view": "function<function<void>,function<function<deferred,dynamic>,void>,nullable<function<void>>>",
+      "oracle": "dynamic",
+      "tsView": "function<function<void>,function<function<deferred,dynamic>,void>,nullable<function<void>>>"
+    },
+    {
+      "name": "hydrateOnMediaQuery",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "function"
+      ],
+      "actual": "dynamic",
+      "view": "function<function<void>,function<function<deferred,dynamic>,void>,nullable<function<void>>>",
+      "oracle": "dynamic",
+      "tsView": "function<function<void>,function<function<deferred,dynamic>,void>,nullable<function<void>>>"
+    },
+    {
+      "name": "hydrateOnVisible",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "function"
+      ],
+      "actual": "dynamic",
+      "view": "function<function<void>,function<function<deferred,dynamic>,void>,nullable<function<void>>>",
+      "oracle": "dynamic",
+      "tsView": "function<function<void>,function<function<deferred,dynamic>,void>,nullable<function<void>>>"
+    },
+    {
+      "name": "inject",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "string"
+      ],
+      "actual": "local",
+      "view": "string",
+      "oracle": "local",
+      "tsView": "string"
+    },
+    {
+      "name": "isMemoSame",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "boolean"
+      ],
+      "actual": "local",
+      "view": "boolean",
+      "oracle": "local",
+      "tsView": "boolean"
+    },
+    {
+      "name": "isProxy",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "boolean"
+      ],
+      "actual": "local",
+      "view": "boolean",
+      "oracle": "local",
+      "tsView": "boolean"
+    },
+    {
+      "name": "isReactive",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "boolean"
+      ],
+      "actual": "local",
+      "view": "boolean",
+      "oracle": "local",
+      "tsView": "boolean"
+    },
+    {
+      "name": "isReadonly",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "boolean"
+      ],
+      "actual": "local",
+      "view": "boolean",
+      "oracle": "local",
+      "tsView": "boolean"
+    },
+    {
+      "name": "isRef",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "boolean"
+      ],
+      "actual": "local",
+      "view": "boolean",
+      "oracle": "local",
+      "tsView": "boolean"
+    },
+    {
+      "name": "isShallow",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "boolean"
+      ],
+      "actual": "local",
+      "view": "boolean",
+      "oracle": "local",
+      "tsView": "boolean"
+    },
+    {
+      "name": "markRaw",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{id:varnumber,name:varstring}",
+      "oracle": "local",
+      "tsView": "{id:varnumber,name:varstring}"
+    },
+    {
+      "name": "normalizeProps",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "nullable"
+      ],
+      "actual": "dynamic",
+      "view": "nullable<{get:operatorfunction<string,dynamic>,set:operatorfunction<string,dynamic,void>}>",
+      "oracle": "dynamic",
+      "tsView": "nullable<{get:operatorfunction<string,dynamic>,set:operatorfunction<string,dynamic,void>}>"
+    },
+    {
+      "name": "proxyRefs",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{id:varnumber,name:varstring}",
+      "oracle": "local",
+      "tsView": "{id:varnumber,name:varstring}"
+    },
+    {
+      "name": "reactive",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{id:varnumber,name:varstring}",
+      "oracle": "local",
+      "tsView": "{id:varnumber,name:varstring}"
+    },
+    {
+      "name": "readonly",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{id:valnumber,name:valstring}",
+      "oracle": "local",
+      "tsView": "{id:valnumber,name:valstring}"
+    },
+    {
+      "name": "shallowReactive",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{id:varnumber,name:varstring}",
+      "oracle": "local",
+      "tsView": "{id:varnumber,name:varstring}"
+    },
+    {
+      "name": "shallowReadonly",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{id:valnumber,name:valstring}",
+      "oracle": "local",
+      "tsView": "{id:valnumber,name:valstring}"
+    },
+    {
+      "name": "toRaw",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{id:varnumber,name:varstring}",
+      "oracle": "local",
+      "tsView": "{id:varnumber,name:varstring}"
+    },
+    {
+      "name": "toRefs",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{id:var{value:varnumber},name:var{value:varstring}}",
+      "oracle": "local",
+      "tsView": "{id:vardeferred,name:vardeferred}"
+    },
+    {
+      "name": "isVNode",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "boolean"
+      ],
+      "actual": "local",
+      "view": "boolean",
+      "oracle": "local",
+      "tsView": "boolean"
+    },
+    {
+      "name": "mergeProps",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{get:operatorfunction<string,unknown>,set:operatorfunction<string,unknown,void>}",
+      "oracle": "local",
+      "tsView": "{get:operatorfunction<string,unknown>,set:operatorfunction<string,unknown,void>}"
+    },
+    {
+      "name": "normalizeClass",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "string"
+      ],
+      "actual": "prepared",
+      "view": "string",
+      "oracle": "local",
+      "tsView": "string"
+    },
+    {
+      "name": "normalizeStyle",
+      "errors": [
+        "cannot project string | NormalizedStyle"
+      ],
+      "routes": [
+        "projection"
+      ],
+      "reasons": [],
+      "results": [
+        "invalid"
+      ],
+      "actual": "invalid",
+      "view": "",
+      "oracle": "invalid",
+      "tsView": ""
+    },
+    {
+      "name": "onActivated",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onBeforeMount",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onBeforeUnmount",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onBeforeUpdate",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onDeactivated",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onMounted",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onRenderTracked",
+      "errors": [],
+      "routes": [
+        "local",
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "context",
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onRenderTriggered",
+      "errors": [],
+      "routes": [
+        "local",
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "context",
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onScopeDispose",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onServerPrefetch",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onUnmounted",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onUpdated",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onWatcherCleanup",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "queuePostFlushCb",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "onErrorCaptured",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "context",
+        "void"
+      ],
+      "actual": "local",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "patchProp",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "provide",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "local",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "pushScopeId",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "ref",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{value:varstring}",
+      "oracle": "local",
+      "tsView": "{value:varstring}"
+    },
+    {
+      "name": "shallowRef",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{value:varstring}",
+      "oracle": "local",
+      "tsView": "{value:varstring}"
+    },
+    {
+      "name": "registerRuntimeCompiler",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "render",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "renderList",
+      "errors": [
+        "cannot project string | number | boolean | VNode<RendererNode, RendererElement, { [key: string]: any; }> | VNodeArrayChildren"
+      ],
+      "routes": [
+        "typescript"
+      ],
+      "reasons": [
+        "complex index signature"
+      ],
+      "results": [
+        "invalid"
+      ],
+      "actual": "unsupported",
+      "view": "",
+      "oracle": "invalid",
+      "tsView": ""
+    },
+    {
+      "name": "renderSlot",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "resolveComponent",
+      "errors": [
+        "cannot project string | ConcreteComponent<{}, any, any, ComputedOptions, MethodOptions, {}, any>"
+      ],
+      "routes": [
+        "projection"
+      ],
+      "reasons": [],
+      "results": [
+        "invalid"
+      ],
+      "actual": "invalid",
+      "view": "",
+      "oracle": "invalid",
+      "tsView": ""
+    },
+    {
+      "name": "resolveDirective",
+      "errors": [
+        "cannot project Record<string, any> | ComponentPublicInstance<{}, {}, {}, {}, {}, {}, {}, {}, false, ComponentOptionsBase<any, any, any, any, any, any, any, any, any, {}, {}, string, {}, {}, {}, string, ComponentProvideOptions>, ... 4 more ..., any>"
+      ],
+      "routes": [
+        "projection"
+      ],
+      "reasons": [],
+      "results": [
+        "invalid"
+      ],
+      "actual": "invalid",
+      "view": "",
+      "oracle": "invalid",
+      "tsView": ""
+    },
+    {
+      "name": "resolveDynamicComponent",
+      "errors": [
+        "cannot project VNodeTypes"
+      ],
+      "routes": [
+        "projection"
+      ],
+      "reasons": [],
+      "results": [
+        "invalid"
+      ],
+      "actual": "invalid",
+      "view": "",
+      "oracle": "invalid",
+      "tsView": ""
+    },
+    {
+      "name": "resolveTransitionHooks",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{afterLeave:var?function<void>,beforeEnter:method/1,clone:method/1,delayLeave:var?function<deferred,function<void>,function<void>,void>,delayedLeave:var?function<void>,enter:method/1,leave:method/2,mode:varnullable<string>,persisted:varboolean}",
+      "oracle": "local",
+      "tsView": "{afterLeave:var?function<void>,beforeEnter:method/1,clone:method/1,delayLeave:var?function<deferred,function<void>,function<void>,void>,delayedLeave:var?function<void>,enter:method/1,leave:method/2,mode:varnullable<string>,persisted:varboolean}"
+    },
+    {
+      "name": "setBlockTracking",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "setDevtoolsHook",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "setTransitionHooks",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "stop",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "toDisplayString",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "string"
+      ],
+      "actual": "prepared",
+      "view": "string",
+      "oracle": "local",
+      "tsView": "string"
+    },
+    {
+      "name": "toHandlers",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "dynamic",
+      "view": "{get:operatorfunction<string,dynamic>,set:operatorfunction<string,dynamic,void>}",
+      "oracle": "dynamic",
+      "tsView": "{get:operatorfunction<string,dynamic>,set:operatorfunction<string,dynamic,void>}"
+    },
+    {
+      "name": "toRef",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{value:varstring}",
+      "oracle": "local",
+      "tsView": "{value:varstring}"
+    },
+    {
+      "name": "useModel",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{value:varstring}",
+      "oracle": "local",
+      "tsView": "{value:varstring}"
+    },
+    {
+      "name": "toValue",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "string"
+      ],
+      "actual": "local",
+      "view": "string",
+      "oracle": "local",
+      "tsView": "string"
+    },
+    {
+      "name": "unref",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "string"
+      ],
+      "actual": "local",
+      "view": "string",
+      "oracle": "local",
+      "tsView": "string"
+    },
+    {
+      "name": "triggerRef",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "transformVNodeArgs",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "Transition",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "dynamic"
+      ],
+      "actual": "dynamic",
+      "view": "dynamic",
+      "oracle": "dynamic",
+      "tsView": "dynamic"
+    },
+    {
+      "name": "useCssModule",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{get:operatorfunction<string,string>,set:operatorfunction<string,string,void>}",
+      "oracle": "local",
+      "tsView": "{get:operatorfunction<string,string>,set:operatorfunction<string,string,void>}"
+    },
+    {
+      "name": "useCssVars",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "useTemplateRef",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{value:valunknown}",
+      "oracle": "local",
+      "tsView": "{value:valunknown}"
+    },
+    {
+      "name": "warn",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "void"
+      ],
+      "actual": "prepared",
+      "view": "void",
+      "oracle": "local",
+      "tsView": "void"
+    },
+    {
+      "name": "watch",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "context",
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{invoke:operatorfunction<void>,pause:varfunction<void>,resume:varfunction<void>,stop:varfunction<void>}",
+      "oracle": "local",
+      "tsView": "{invoke:operatorfunction<void>,pause:varfunction<void>,resume:varfunction<void>,stop:varfunction<void>}"
+    },
+    {
+      "name": "watchEffect",
+      "errors": [],
+      "routes": [
+        "local",
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "context",
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{invoke:operatorfunction<void>,pause:varfunction<void>,resume:varfunction<void>,stop:varfunction<void>}",
+      "oracle": "local",
+      "tsView": "{invoke:operatorfunction<void>,pause:varfunction<void>,resume:varfunction<void>,stop:varfunction<void>}"
+    },
+    {
+      "name": "watchPostEffect",
+      "errors": [],
+      "routes": [
+        "local",
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "context",
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{invoke:operatorfunction<void>,pause:varfunction<void>,resume:varfunction<void>,stop:varfunction<void>}",
+      "oracle": "local",
+      "tsView": "{invoke:operatorfunction<void>,pause:varfunction<void>,resume:varfunction<void>,stop:varfunction<void>}"
+    },
+    {
+      "name": "watchSyncEffect",
+      "errors": [],
+      "routes": [
+        "local",
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "context",
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{invoke:operatorfunction<void>,pause:varfunction<void>,resume:varfunction<void>,stop:varfunction<void>}",
+      "oracle": "local",
+      "tsView": "{invoke:operatorfunction<void>,pause:varfunction<void>,resume:varfunction<void>,stop:varfunction<void>}"
+    },
+    {
+      "name": "withCtx",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "dynamic",
+      "view": "{apply:method/-1,arguments:vardynamic,bind:method/-1,call:method/-1,caller:varself,length:valnumber,name:valstring,prototype:vardynamic}",
+      "oracle": "dynamic",
+      "tsView": "{apply:method/-1,arguments:vardynamic,bind:method/-1,call:method/-1,caller:varself,length:valnumber,name:valstring,prototype:vardynamic}"
+    },
+    {
+      "name": "withDefaults",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{active:valboolean}",
+      "oracle": "local",
+      "tsView": "{active:valboolean}"
+    },
+    {
+      "name": "withDirectives",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "local",
+      "view": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}",
+      "oracle": "local",
+      "tsView": "{anchor:varnullable<deferred>,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:varnullable<deferred>,key:pending,patchFlag:varnumber,placeholder:varnullable<deferred>,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:varnullable<deferred>,targetAnchor:varnullable<deferred>,targetStart:varnullable<deferred>,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "withKeys",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "context",
+        "function"
+      ],
+      "actual": "local",
+      "view": "function<void>",
+      "oracle": "local",
+      "tsView": "function<void>"
+    },
+    {
+      "name": "withMemo",
+      "errors": [],
+      "routes": [
+        "dynamic"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "dynamic",
+      "view": "{anchor:vardynamic,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:vardynamic,key:pending,patchFlag:varnumber,placeholder:vardynamic,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:vardynamic,targetAnchor:vardynamic,targetStart:vardynamic,transition:varnullable<deferred>,type:pending}",
+      "oracle": "dynamic",
+      "tsView": "{anchor:vardynamic,appContext:varnullable<deferred>,children:pending,component:varnullable<deferred>,dirs:varnullable<array<deferred>>,el:vardynamic,key:pending,patchFlag:varnumber,placeholder:vardynamic,props:varnullable<deferred>,ref:pending,scopeId:varnullable<string>,shapeFlag:varnumber,suspense:varnullable<deferred>,target:vardynamic,targetAnchor:vardynamic,targetStart:vardynamic,transition:varnullable<deferred>,type:pending}"
+    },
+    {
+      "name": "withModifiers",
+      "errors": [],
+      "routes": [
+        "local"
+      ],
+      "reasons": [],
+      "results": [
+        "context",
+        "function"
+      ],
+      "actual": "local",
+      "view": "function<void>",
+      "oracle": "local",
+      "tsView": "function<void>"
+    },
+    {
+      "name": "withScopeId",
+      "errors": [],
+      "routes": [
+        "prepared"
+      ],
+      "reasons": [],
+      "results": [
+        "shape"
+      ],
+      "actual": "prepared",
+      "view": "{invoke:operatorfunction<callable,nullable<deferred>,nullable<boolean>,deferred>}",
+      "oracle": "local",
+      "tsView": "{invoke:operatorfunction<callable,nullable<deferred>,nullable<boolean>,deferred>}"
+    }
+  ],
+  "detached": [
+    "callWithAsyncErrorHandling",
+    "callWithErrorHandling",
+    "camelize",
+    "capitalize",
+    "toHandlerKey",
+    "cloneVNode",
+    "computed",
+    "createApp",
+    "createSSRApp",
+    "defineOptions",
+    "createBaseVNode",
+    "createBlock",
+    "createElementBlock",
+    "createElementVNode",
+    "createVNode",
+    "createCommentVNode",
+    "createTextVNode",
+    "createHydrationRenderer",
+    "createRenderer",
+    "createSlots",
+    "createStaticVNode",
+    "customRef",
+    "defineEmits",
+    "defineExpose",
+    "defineModel",
+    "defineProps",
+    "defineSlots",
+    "effectScope",
+    "getCurrentInstance",
+    "getCurrentScope",
+    "getCurrentWatcher",
+    "hasInjectionContext",
+    "initCustomFormatter",
+    "isRuntimeOnly",
+    "nextTick",
+    "openBlock",
+    "popScopeId",
+    "useAttrs",
+    "useHost",
+    "useId",
+    "useShadowRoot",
+    "useSlots",
+    "useSSRContext",
+    "useTransitionState",
+    "effect",
+    "getTransitionRawChildren",
+    "guardReactiveProps",
+    "h",
+    "handleError",
+    "hydrate",
+    "hydrateOnIdle",
+    "hydrateOnInteraction",
+    "hydrateOnMediaQuery",
+    "hydrateOnVisible",
+    "inject",
+    "isMemoSame",
+    "isProxy",
+    "isReactive",
+    "isReadonly",
+    "isRef",
+    "isShallow",
+    "markRaw",
+    "normalizeProps",
+    "proxyRefs",
+    "reactive",
+    "readonly",
+    "shallowReactive",
+    "shallowReadonly",
+    "toRaw",
+    "toRefs",
+    "isVNode",
+    "mergeProps",
+    "normalizeClass",
+    "onActivated",
+    "onBeforeMount",
+    "onBeforeUnmount",
+    "onBeforeUpdate",
+    "onDeactivated",
+    "onMounted",
+    "onRenderTracked",
+    "onRenderTriggered",
+    "onScopeDispose",
+    "onServerPrefetch",
+    "onUnmounted",
+    "onUpdated",
+    "onWatcherCleanup",
+    "queuePostFlushCb",
+    "onErrorCaptured",
+    "patchProp",
+    "provide",
+    "pushScopeId",
+    "ref",
+    "shallowRef",
+    "registerRuntimeCompiler",
+    "render",
+    "renderSlot",
+    "resolveTransitionHooks",
+    "setBlockTracking",
+    "setDevtoolsHook",
+    "setTransitionHooks",
+    "stop",
+    "toDisplayString",
+    "toHandlers",
+    "toRef",
+    "useModel",
+    "toValue",
+    "unref",
+    "triggerRef",
+    "transformVNodeArgs",
+    "Transition",
+    "useCssModule",
+    "useCssVars",
+    "useTemplateRef",
+    "warn",
+    "watch",
+    "watchEffect",
+    "watchPostEffect",
+    "watchSyncEffect",
+    "withCtx",
+    "withDefaults",
+    "withDirectives",
+    "withKeys",
+    "withMemo",
+    "withModifiers",
+    "withScopeId"
+  ]
+}

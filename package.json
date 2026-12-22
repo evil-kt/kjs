@@ -1,0 +1,113 @@
+{
+  "name": "kjs",
+  "private": true,
+  "version": "0.18.0-dts.1",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/evil-kt/kjs.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "scripts": {
+    "build:cli": "tsc -p tsconfig.json",
+    "build:idea": "node scripts/idea.mjs build",
+    "idea:shelf": "npm run build:cli && node scripts/idea.mjs run",
+    "test:idea:shelf": "npm run build:cli && node scripts/idea.mjs test",
+    "test:idea:jso": "npm run build:cli && KJS_TEST_JSO=1 node scripts/idea.mjs test",
+    "test:idea:types": "npm run build:cli && KJS_TEST_TYPES=1 node scripts/idea.mjs test",
+    "demo:klib": "npm run build:cli && node scripts/klib.mjs demo",
+    "demo:ts": "npm run build:cli && node scripts/klib.mjs typescript",
+    "test:dts": "npm run build:cli && node --test integration/dts.test.mjs",
+    "pack:klib": "npm run build:cli && node scripts/klib.mjs pack",
+    "test:klib": "npm run build:cli && node --test integration/klib.test.mjs",
+    "test:idea:klib": "npm run build:cli && KJS_TEST_KLIB=1 node scripts/idea.mjs test",
+    "idea:klib": "npm run build:cli && node scripts/idea.mjs run-klib",
+    "test:idea:fir-klib": "npm run build:cli && node scripts/idea.mjs test-fir-klib",
+    "idea:fir-klib": "npm run build:cli && node scripts/idea.mjs run-fir-klib",
+    "pack:fir-klib": "npm run pack:klib",
+    "test:fir-types": "npm run build:cli && node experiments/fir-types/run.mjs --matrix",
+    "demo:types": "npm run build:cli && node bin/kjs.mjs compile examples/type-system && node examples/type-system/run.mjs",
+    "idea:types": "npm run build:cli && node scripts/idea.mjs run-types",
+    "pack:types": "node scripts/starter.mjs --types",
+    "bench:types": "npm run build:cli && node scripts/type-oracle.mjs bench",
+    "bench:types:build": "npm run build:cli && node scripts/bench-type-build.mjs",
+    "bench:coverage": "npm run build:cli && node scripts/type-coverage.mjs",
+    "bench:vue": "npm run build:cli && node benchmarks/vue-types/run.mjs && node benchmarks/vue-types/fir.mjs && node benchmarks/vue-types/report.mjs",
+    "test:vue": "npm run bench:vue && node benchmarks/vue-types/verify.mjs",
+    "test:types": "npm run build:cli && node scripts/type-oracle.mjs && node --test integration/types.test.mjs",
+    "idea:jso": "npm run build:cli && node scripts/idea.mjs run-jso",
+    "demo:jso": "npm run build:cli && node bin/kjs.mjs compile examples/kvue-jso && node examples/kvue-jso/run.mjs",
+    "pack:jso": "node scripts/starter.mjs --jso",
+    "build": "npm run build:cli && npm run build --workspace @kjs/kvue-vite",
+    "demo": "npm run build:static && node example/dist/main.js",
+    "demo:fir": "npm run build:cli && node experiments/fir/run.mjs",
+    "query:generate": "npm run build:cli && node experiments/query/generate.mjs",
+    "demo:query": "npm run build:cli && node experiments/query/run.mjs",
+    "demo:kvue": "npm run build:cli && node experiments/kvue/run.mjs",
+    "preview:kvue": "node experiments/kvue/preview.mjs",
+    "idea:query": "npm run build:cli && node experiments/query/idea.mjs run",
+    "idea:kvue": "npm run build:cli && node experiments/query/idea.mjs run --kvue",
+    "test:idea:kvue": "npm run build:cli && node experiments/query/idea.mjs test --kvue",
+    "test:idea": "npm run build:cli && node experiments/query/idea.mjs test",
+    "test": "npm run build:cli && node --test test/*.test.mjs",
+    "prepare": "npm run build:cli",
+    "dev": "npm run build:cli && npm run dev --workspace @kjs/kvue-vite",
+    "preview": "npm run preview --workspace @kjs/kvue-vite",
+    "build:static": "npm run build:cli && node lib/cli.js",
+    "test:vite": "npm run build:cli && node --test integration/vite.test.mjs",
+    "bench:hmr": "npm run build:cli && node scripts/bench-hmr.mjs",
+    "test:ir": "npm run build:cli && KJS_VERIFY_IR=1 node scripts/bench-hmr.mjs 2",
+    "test:fir": "npm run build:cli && KJS_VERIFY_FIR=1 node scripts/bench-hmr.mjs 2",
+    "pack:starter": "node scripts/starter.mjs",
+    "pack:kvue": "npm run build:cli && node packages/kvue/pack.mjs",
+    "postinstall": "node bin/install.mjs",
+    "test:install": "node --test integration/install.test.mjs",
+    "test:environments": "npm run build:cli && node --test integration/environments.test.mjs",
+    "test:idea:environments": "npm run build:cli && KJS_TEST_ENVIRONMENTS=1 node scripts/idea.mjs test"
+  },
+  "dependencies": {
+    "@types/bun": "1.5.0",
+    "@types/node": "26.6.12",
+    "ajv": "8.20.0",
+    "fflate": "0.8.4",
+    "picomatch": "4.0.7",
+    "rolldown": "1.5.1",
+    "tar": "7.5.24",
+    "tinyglobby": "0.2.17",
+    "typescript": "6.0.3",
+    "vite": "8.4.4"
+  },
+  "devDependencies": {
+    "@vue/server-renderer": "3.5.44",
+    "vue": "3.5.44"
+  },
+  "description": "Node-driven Kotlin/JS and TypeScript builds for Vite",
+  "bin": {
+    "kjs": "./bin/kjs.mjs"
+  },
+  "exports": {
+    ".": "./tool/index.mjs",
+    "./vite": "./tool/vite.mjs"
+  },
+  "files": [
+    "bin",
+    "tool",
+    "lib",
+    "compiler/fir",
+    "compiler/overlay",
+    "idea/src",
+    "idea/resources",
+    "compiler/dev",
+    "toolchain.lock.json",
+    "platforms",
+    "schemas"
+  ],
+  "workspaces": [
+    "examples/kvue-vite",
+    "examples/kvue-jso",
+    "examples/type-system"
+  ]
+}

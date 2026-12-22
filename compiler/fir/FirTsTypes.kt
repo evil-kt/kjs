@@ -1,0 +1,91 @@
+package dev.kjs.query
+
+import org.jetbrains.kotlin.fir.FirSession
+import org.jetbrains.kotlin.fir.extensions.FirDeclarationGenerationExtension
+import org.jetbrains.kotlin.fir.extensions.extensionService
+import org.jetbrains.kotlin.fir.extensions.declarationGenerators
+import org.jetbrains.kotlin.fir.types.*
+import org.jetbrains.kotlin.name.*
+
+// Read-only support for class-backed dependencies produced before the migration.
+internal const val LEGACY_PROJECTIONS = "dev.kjs.projections"
+internal val arrayId = ClassId.topLevel(FqName("kotlin.Array"))
+
+// Kotlin's T? is the readable view of both null and undefined. Preserve which
+// values actually crossed the JS boundary on inferred val types and callbacks.
+internal data class JsUndefined(val alsoNull: Boolean) : ConeAttribute<JsUndefined>() {
+    override val key get() = JsUndefined::class
+    override val keepInInferredDeclarationType get() = true
+    override fun union(other: JsUndefined?) = JsUndefined(alsoNull || other?.alsoNull != false)
+    override fun intersect(other: JsUndefined?) = other?.let { JsUndefined(alsoNull && it.alsoNull) }
+    override fun add(other: JsUndefined?) = other ?: this
+    override fun isSubtypeOf(other: JsUndefined?) = true
+    override fun toString() = if (alsoNull) "JS null or undefined" else "JS undefined"
+}
+
+private fun ConeKotlinType.undefined(alsoNull: Boolean) = withAttributes(attributes.add(JsUndefined(alsoNull)))
+
+internal fun ConeKotlinType.nullableView(tag: String, session: FirSession): ConeKotlinType =
+    withNullability(true,session.typeContext).let {
+        if (tag.isEmpty()) it else it.undefined(tag == "both")
+    }
+
+// An intersection can mark an array without changing its element type. This
+// affects overload selection after storing the array in a Kotlin variable.
+// Literal initializers, in contrast, only apply to the direct expression.
+internal data class JsEvidence(val metadata: TsType) : ConeAttribute<JsEvidence>() {
+    override val key get() = JsEvidence::class
+    override val keepInInferredDeclarationType get() = metadata.kind == "evidence"
+    override fun union(other: JsEvidence?) = takeIf { it == other }
+    override fun intersect(other: JsEvidence?) = takeIf { other == null || it == other }
+    override fun add(other: JsEvidence?) = other ?: this
+    override fun isSubtypeOf(other: JsEvidence?) = true
+    override fun toString() = if (metadata.kind == "record") "JS initializer" else "JS array"
+}
+
+internal fun FirSession.tsTypes() = extensionService.declarationGenerators.filterIsInstance<FirTsTypes>().single()
+
+// One classifier, with the immutable identity of a row from this environment.
+// Fields and methods are created only when the receiver scope is queried.
+internal class FirTsTypes(session: FirSession, private val registrar: QueryRegistrar) : FirDeclarationGenerationExtension(session) {
+    val projection get() = registrar.client(session)?.projection
+
+    fun restore(ref: FirTypeRef): ConeKotlinType? {
+        val t = (ref as? FirResolvedTypeRef)?.coneType as? ConeClassLikeType ?: return null
+        if (t.classId != inferId || t.attributes[TsView::class] != null) return null
+        val key = t.viewKey() ?: return null
+        val registry = projection ?: return null
+        return t.withAttributes(t.attributes.add(TsView(key,registry)))
+    }
+
+    fun type(t: TsType, registry: TypeProjection): ConeKotlinType = when (t.kind) {
+        "string" -> session.builtinTypes.stringType.coneType
+        "boolean" -> session.builtinTypes.booleanType.coneType
+        "number" -> session.builtinTypes.doubleType.coneType
+        "int" -> session.builtinTypes.intType.coneType
+        "void" -> session.builtinTypes.unitType.coneType
+        "callable" -> ClassId.topLevel(FqName("kotlin.Function"))
+            .constructClassLikeType(arrayOf(ConeStarProjection),false)
+        "unknown" -> session.builtinTypes.nullableAnyType.coneType
+        "never" -> session.builtinTypes.nothingType.coneType
+        "undefined" -> session.builtinTypes.nullableNothingType.coneType.undefined(false)
+        "null" -> session.builtinTypes.nullableNothingType.coneType
+        "dynamic" -> ConeDynamicType.create(session)
+        "array", "readonlyArray" -> {
+            val item = type(t[0],registry)
+            val arg = if (t.kind == "readonlyArray") ConeKotlinTypeProjectionOut(item) else item
+            val array = arrayId.constructClassLikeType(arrayOf(arg),false)
+            t.evidence?.let { array.withAttributes(array.attributes.add(JsEvidence(it))) } ?: array
+        }
+        "nullable" -> type(t.only, registry).nullableView(t.text, session)
+        "function" -> ClassId.topLevel(FqName("kotlin.Function" + (t.parts.size - 1)))
+            .constructClassLikeType(t.parts.map { type(it, registry) }.toTypedArray(), false)
+        "kotlin" -> ClassId.topLevel(FqName(t.text)).constructClassLikeType(emptyArray(),false)
+        "shape" -> {
+            val base = inferId.constructClassLikeType(emptyArray(),false)
+            val attrs = base.attributes.add(TsView(t.text,registry))
+            base.withAttributes(t.initializer?.let { attrs.add(JsEvidence(it)) } ?: attrs)
+        }
+        else -> error("Unexpected TS projection: " + t.kind)
+    }
+}

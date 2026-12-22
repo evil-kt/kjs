@@ -1,0 +1,23 @@
+[
+  {
+    "name": "shared",
+    "platform": "kotlin",
+    "include": ["shared/**/*.kt"],
+    "output": { "type": "klib", "dir": "dist" }
+  },
+  {
+    "name": "cli",
+    "extends": "./base.json",
+    "platform": ["node", "#host"],
+    "include": ["cli/**/*.kt"],
+    "friends": ["shared"],
+    "output": { "type": "application", "dir": "dist" }
+  },
+  {
+    "name": "web",
+    "extends": "./base.json",
+    "platform": "browser",
+    "include": ["web/**/*.kt"],
+    "output": { "type": "library", "dir": "dist" }
+  }
+]

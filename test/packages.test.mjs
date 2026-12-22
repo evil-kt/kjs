@@ -1,0 +1,115 @@
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import test from "node:test"
+import { zipSync, strToU8 } from "fflate"
+import { inspectKotlinPackages, resolveKotlinPackages } from "../lib/packages.js"
+import { projectAt } from "../tool/project.mjs"
+
+const klib = (name, extra = "", platform = "JS") => zipSync({
+  "default/manifest": strToU8(`unique_name=${name}\nbuiltins_platform=${platform}\n${extra}`),
+})
+const service = "META-INF/services/"
+const provider = "com.google.devtools.ksp.processing.SymbolProcessorProvider"
+const registrar = "org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"
+const jar = (role, entry) => zipSync(role ? { [service + role]: strToU8(entry) } : { "util.class": new Uint8Array() })
+function workspace(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "kjs-npm-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const app = join(root, "apps/example")
+  const put = (path, value) => {
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, value instanceof Uint8Array ? value : JSON.stringify(value))
+  }
+  const install = (name, kjs, extras = {}, base = root) => {
+    const dir = join(base, "node_modules", name)
+    put(join(dir, "package.json"), { name, version: "1.2.3", exports: {}, kjs, ...extras })
+    return dir
+  }
+  put(join(app, "package.json"), { kjs: {} })
+  return { root, app, put, install }
+}
+
+test("KLIB discovery follows nested dependencies, hoisted peers and cycles without running JS", t => {
+  const { app, root, install, put } = workspace(t)
+  const pkg = install("@demo/view", { format: 1, libraries: ["./lib"] }, {
+    dependencies: { widget: "*" }, peerDependencies: { common: "*" }, main: "./bad.js",
+  })
+  put(join(pkg, "bad.js"), "throw new Error('must not execute')")
+  const bytes = klib("org.example\\:view")
+  put(join(pkg, "lib/view.klib"), bytes)
+  const nested = install("widget", { format: 1, libraries: ["./widget.klib"] },
+    { dependencies: { "@demo/view": "*" } }, pkg)
+  put(join(nested, "widget.klib"), klib("widget"))
+  const shared = install("common", { format: 1, libraries: ["./shared.klib"] })
+  put(join(shared, "shared.klib"), bytes)
+  install("widget", { format: 100 })
+  install("ordinary", undefined, { dependencies: { ignored: "*" } }, root)
+  const config = { dependencies: { "@demo/view": "*", ordinary: "*" }, optionalDependencies: { missing: "*" } }
+  const result = resolveKotlinPackages(app, config)
+  assert.deepEqual(result.flatMap(x => x.libraries.map(lib => lib.module)), ["org.example:view", "widget"])
+  assert.equal(result.length, 3)
+  put(join(shared, "shared.klib"), klib("org.example\\:view", "abi_version=99"))
+  assert.throws(() => resolveKotlinPackages(app, config), /Conflicting KLIB org.example:view/)
+})
+
+test("JVM providers are opt-in, classified from service files, and keep support jars on each classpath", t => {
+  const { app, install, put } = workspace(t)
+  const pkg = install("widgets", { format: 1, processors: ["./processing", "./support.jar"],
+    compilerPlugins: ["./build.jar", "./support.jar"] })
+  const support = jar()
+  put(join(pkg, "processing/a.jar"), support)
+  put(join(pkg, "processing/z.jar"), jar(provider, "# demo\nsample.Processor # ok\n"))
+  put(join(pkg, "build.jar"), jar(registrar, "sample.Plugin\n"))
+  put(join(pkg, "support.jar"), support)
+  const config = { devDependencies: { widgets: "*" }, kjs: { packages: [{}] } }
+  put(join(app, "package.json"), config)
+  const [report] = inspectKotlinPackages(app)
+  assert.equal(report.trustedPlugins, false)
+  assert.deepEqual(report.processors[0].providers, ["sample.Processor"])
+  assert.throws(() => projectAt(app), /trustedPlugins/)
+  config.kjs.trustedPlugins = ["widgets"]
+  put(join(app, "package.json"), config)
+  const [found] = projectAt(app).tools.packages
+  assert.deepEqual(found.processors.flatMap(f => f.providers), ["sample.Processor"])
+  assert.equal(found.processors.length, 2)
+  assert.deepEqual(found.compilerPlugins.flatMap(f => f.providers), ["sample.Plugin"])
+  assert.equal(found.compilerPlugins.length, 2)
+  put(join(pkg, "build.jar"), jar(provider, "sample.Wrong"))
+  assert.throws(() => projectAt(app), /CompilerPluginRegistrar/)
+})
+
+test("workspace packages can be symlinked, individual artifacts cannot escape their package", t => {
+  const { app, root, put } = workspace(t)
+  const lib = join(root, "packages/widgets")
+  const manifest = join(lib, "package.json")
+  const link = join(root, "node_modules/widgets")
+  mkdirSync(dirname(link), { recursive: true })
+  const config = { dependencies: { widgets: "*" } }
+  const setup = (files, options = {}) => put(manifest, {
+    name: "widgets", kjs: { format: 1, libraries: files, ...options },
+  })
+  setup(["./lib.klib"])
+  put(join(lib, "lib.klib"), klib("example"))
+  symlinkSync(lib, link)
+  const read = () => resolveKotlinPackages(app, config)
+  assert.equal(read()[0].libraries[0].module, "example")
+  setup(["./lib.klib"], { integrity: { "lib.klib": read()[0].libraries[0].sha256, "missing.klib": "missing" } })
+  assert.throws(read, /Missing declared artifacts/)
+  setup(["./lib.klib"], { integrity: { "lib.klib": "wrong" } })
+  assert.throws(read, /SHA-256 mismatch/)
+  setup(["./lib.klib"], { kotlin: "0.0" })
+  assert.throws(read, /Unsupported kotlin version/)
+  setup(["./lib.klib"], { format: 2 })
+  assert.throws(read, /Unsupported kjs package format/)
+  setup(["./../escape.klib"])
+  assert.throws(read, /package-relative/)
+  put(join(root, "escape.klib"), klib("outside"))
+  symlinkSync(join(root, "escape.klib"), join(lib, "escape.klib"))
+  setup(["./escape.klib"])
+  assert.throws(read, /Invalid package path/)
+  setup(["./lib.klib"])
+  put(join(lib, "lib.klib"), klib("wrongTarget", "", "NATIVE"))
+  assert.throws(read, /Kotlin\/JS KLIB/)
+})

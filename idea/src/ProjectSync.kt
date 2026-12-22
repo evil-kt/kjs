@@ -1,0 +1,352 @@
+@file:OptIn(org.jetbrains.kotlin.analysis.api.KaImplementationDetail::class, org.jetbrains.kotlin.analysis.api.KaPlatformInterface::class)
+
+package dev.kjs.query
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
+import com.intellij.ide.trustedProjects.TrustedProjects
+import com.intellij.ide.trustedProjects.TrustedProjectsListener
+import com.intellij.execution.configurations.PathEnvironmentVariableUtil
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.readAction
+import com.intellij.openapi.application.writeAction
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.startup.ProjectActivity
+import com.intellij.openapi.util.text.StringUtil
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.BulkFileListener
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent
+import dev.kjs.dev.contract
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.jetbrains.kotlin.analysis.api.platform.modification.KotlinGlobalSourceOutOfBlockModificationEvent
+import org.jetbrains.kotlin.analysis.api.platform.modification.KotlinModificationEvent
+import org.jetbrains.kotlin.analysis.low.level.api.fir.sessions.LLFirSession
+import org.jetbrains.kotlin.fir.FirSession
+import org.jetbrains.kotlin.psi.KtPsiFactory
+import java.io.File
+import com.intellij.openapi.ui.Messages
+import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
+import com.intellij.ide.util.PropertiesComponent
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+
+class ProjectRegistrar : QueryRegistrar() {
+    private val enabled = IdeaHooks.install()
+
+    internal override fun client(session: FirSession): Inference? {
+        if (!enabled) return null
+        val source = session as? LLFirSession ?: return null
+        val project = source.project
+        if (project.isDisposed) return null
+        return project.getServiceIfCreated(ProjectSync::class.java)?.clientFor((source.ktModule as? KaSourceModule)?.name)
+    }
+}
+
+internal fun Project.appRoot(): File? = basePath?.let(::File)?.takeIf { File(it, "package.json").isFile }
+
+class PackageActivity : ProjectActivity {
+    override suspend fun execute(project: Project) {
+        val root = project.appRoot() ?: return
+        withContext(Dispatchers.IO) {
+            if (runCatching { isProject(root) }.getOrNull() == true) {
+                project.service<ProjectSync>().start(root)
+            }
+        }
+    }
+}
+
+private fun manifest(root: File) = File(root, "package.json").reader().use { JsonParser.parseReader(it).asJsonObject }
+
+private fun isProject(root: File) = File(root, "kotlin.json").isFile ||
+    manifest(root).getAsJsonObject("kjs")?.let { !it.has("format") && (!it.has("platforms") || it.has("module")) } == true
+
+private val configFiles = setOf("kotlin.json", "package.json", "package-lock.json", "tsconfig.json")
+private val sourceKinds = setOf("kt", "ts", "js", "mts", "mjs")
+private val ignored = setOf(".idea", ".git", ".kjs", ".kjs-idea", "dist", "node_modules")
+private const val ENV_KEY = "kjs.selectedEnvironment"
+
+class EnvironmentAction : AnAction() {
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = e.project ?: return
+        if (!TrustedProjects.isProjectTrusted(project)) return
+        val sync = project.service<ProjectSync>()
+        val choices = sync.environments.toTypedArray()
+        if (choices.isEmpty()) return
+        val index = Messages.showChooseDialog(project, "Select the analysis environment for overlapping sources",
+            "kjs Environment", null, choices, PropertiesComponent.getInstance(project).getValue(ENV_KEY) ?: sync.imported?.name ?: choices.first())
+        if (index in choices.indices) {
+            PropertiesComponent.getInstance(project).setValue(ENV_KEY, choices[index])
+            project.appRoot()?.let { sync.start(it) }
+        }
+    }
+}
+
+class SyncAction : AnAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = e.project ?: return
+        if (!TrustedProjects.isProjectTrusted(project)) return
+        project.appRoot()?.let { project.service<ProjectSync>().start(it) }
+    }
+}
+
+@Service(Service.Level.PROJECT)
+internal class ProjectSync(private val project: Project, private val scope: CoroutineScope) : Disposable {
+    private val lock = Mutex()
+    private val log = logger<ProjectSync>()
+    @Volatile var client: Inference? = null
+        private set
+    @Volatile var imported: IdeaModel? = null
+        private set
+    @Volatile var environments: List<String> = emptyList()
+        private set
+    @Volatile private var models: List<IdeaModel> = emptyList()
+    @Volatile private var clients: Map<String, Inference?> = emptyMap()
+    fun clientFor(module: String?): Inference? {
+        val map = clients
+        if (map.size <= 1) return client
+        return map[module?.removeSurrounding("<", ">")]
+    }
+    @Volatile var failure: String? = null
+        private set
+    @Volatile var declarations: String? = null
+        private set
+    @Volatile var skippedSyncs: Int = 0
+        private set
+    @Volatile private var process: Process? = null
+    private var listening = false
+    private var delayed: Job? = null
+    private var lastInputs: ByteArray? = null
+
+    @Synchronized
+    fun start(root: File) {
+        if (!listening) {
+            listening = true
+            val bus = ApplicationManager.getApplication().messageBus.connect(this)
+            bus.subscribe(TrustedProjectsListener.TOPIC, object : TrustedProjectsListener {
+                override fun onProjectTrusted(project: Project) {
+                    if (project === this@ProjectSync.project) schedule(root, 0)
+                }
+                override fun onProjectUntrusted(project: Project) {
+                    if (project === this@ProjectSync.project) disconnect()
+                }
+            })
+            bus.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
+                override fun after(events: List<VFileEvent>) {
+                    if (events.any {
+                        val relative = it.path.removePrefix(root.path + "/")
+                        relative in configFiles || (it.path.startsWith(root.path + "/") &&
+                            relative.substringAfterLast('.') in sourceKinds && relative.split('/').none { dir -> dir in ignored }) ||
+                            models.any { m -> (m.npmFiles + m.inputs).any { f -> f.path == it.path } }
+                    }) schedule(root, 750)
+                }
+            })
+        }
+        if (TrustedProjects.isProjectTrusted(project)) schedule(root, 0)
+    }
+
+    @Synchronized
+    private fun schedule(root: File, delayMs: Long) {
+        delayed?.cancel()
+        delayed = scope.launch(Dispatchers.IO) {
+            delay(delayMs)
+            lock.withLock {
+                try {
+                    if (!TrustedProjects.isProjectTrusted(project)) return@withLock
+                    if (!File(root, "package.json").isFile || !isProject(root)) {
+                        disconnect()
+                        return@withLock
+                    }
+                    if (delayMs > 0 && process?.isAlive == true && failure == null && inputs(root).contentEquals(lastInputs)) {
+                        skippedSyncs++
+                        return@withLock
+                    }
+                    failure = null
+                    sync(root)
+                    lastInputs = inputs(root)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failure = e.message ?: e.toString()
+                    log.warn("kjs import failed", e)
+                    if (!project.isDisposed) NotificationGroupManager.getInstance().getNotificationGroup("kjs")
+                        .createNotification("kjs sync failed", StringUtil.escapeXmlEntities(failure.orEmpty().take(640)),
+                            NotificationType.ERROR).notify(project)
+                }
+            }
+        }
+    }
+
+    // Use exactly the CLI's PSI rule for edits that leave generated declarations
+    // unchanged. An adapter can identify the body of a rendering lambda.
+    private suspend fun inputs(root: File): ByteArray {
+        val hash = MessageDigest.getInstance("SHA-256")
+        for (file in models.flatMap { it.npmFiles + it.inputs }.distinct()) {
+            hash.update("${file.path}:${file.length()}:${file.lastModified()}".toByteArray())
+            hash.update(0)
+        }
+        val files = configFiles.map { root.resolve(it) }.filter { it.isFile } + root.walkTopDown()
+            .onEnter { it.name !in ignored && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+            .filter { it.isFile && it.extension in sourceKinds }.sorted().toList()
+        for (file in files) {
+            val model = models.find { file in it.kotlinFiles }
+            hash.update(file.path.toByteArray())
+            hash.update(0)
+            if (file.extension == "kt" && model?.bodyFactory != null) {
+                val source = file.readText().replace("\r\n", "\n").replace('\r', '\n')
+                val parts = readAction { KtPsiFactory(project, false).contract(source, model.bodyProperty, model.bodyFactory) }
+                parts.forEach { hash.update(it.toByteArray()); hash.update(0) }
+            } else hash.update(file.readBytes())
+            hash.update(0)
+        }
+        return hash.digest()
+    }
+
+    private suspend fun sync(root: File) {
+        check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
+        val pkg = manifest(root)
+        if (!isProject(root)) return
+        check(IdeaHooks.install()) { "This kjs version requires the FIR runtime. Launch the project with npx kjs idea." }
+        check(listOf("dependencies", "devDependencies").any { pkg.getAsJsonObject(it)?.has("kjs") == true }) {
+            "Declare kjs in package.json and run npm ci."
+        }
+        val bridge = generateSequence(root) { it.parentFile }.map { File(it, "node_modules/kjs") }
+            .firstOrNull { File(it, "package.json").isFile }?.resolve("tool/idea.mjs")
+        check(bridge != null && bridge.isFile) { "Install kjs with npm ci, then use Tools → Sync kjs Project." }
+        val node = System.getenv("KJS_NODE") ?: PathEnvironmentVariableUtil.findInPath("node")?.absolutePath ?: "node"
+        val child = ProcessBuilder(node, bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
+            PropertiesComponent.getInstance(project).getValue(ENV_KEY)?.let { environment()["KJS_IDEA_ENV"] = it }
+            environment().remove("KJS_SOCKET")
+        }.start()
+        val reader = child.inputStream.bufferedReader()
+        try {
+            val tail = ArrayDeque<String>()
+            suspend fun next(): JsonObject? {
+                while (true) {
+                    val line = runInterruptible { reader.readLine() } ?: return null
+                    if (line.startsWith("KJS_IDEA ")) return JsonParser.parseString(line.substringAfter(' ')).asJsonObject
+                    if (tail.size >= 12) tail.removeFirst()
+                    tail.addLast(line.take(512))
+                }
+            }
+            val data = next() ?: error("Node exited without a project model. " + tail.joinToString("\n"))
+            check(data["event"].asString == "model") { data["message"].asString }
+            check(data["projection"]?.asString == "ts-view-1") {
+                "Incompatible kjs type model. Launch with this project's npx kjs idea after upgrading kjs."
+            }
+            val fs = LocalFileSystem.getInstance()
+            val base = checkNotNull(fs.refreshAndFindFileByIoFile(root))
+            val records = data.getAsJsonArray("models")?.map { it.asJsonObject } ?: listOf(data)
+            val nextModels = records.map { item ->
+                fun files(key: String) = item.getAsJsonArray(key)?.map { File(it.asString) }.orEmpty()
+                val src = files("roots").ifEmpty { listOf(File(item["source"].asString)) }
+                val folders = (src.filter { it.isDirectory } + File(item["generated"].asString)).distinct().map {
+                    checkNotNull(fs.refreshAndFindFileByIoFile(it)) { "Missing source root $it" }
+                }
+                VfsUtil.markDirtyAndRefresh(false, true, true, folders.last())
+                val libraries = files("libraries").onEach { file ->
+                    check(file.extension == "klib" && fs.refreshAndFindFileByIoFile(file) != null) { "Missing Kotlin/JS library $file" }
+                }
+                val hmr = item.getAsJsonObject("hmr")
+                val options = item.getAsJsonObject("options")?.entrySet()?.filter { it.value.isJsonPrimitive }
+                    ?.associate { it.key to it.value.asString }.orEmpty()
+                IdeaModel(base, item["module"].asString, folders, libraries,
+                    files("processors"), files("compilerPlugins"), files("packages"),
+                    hmr?.get("bodyProperty")?.asString, hmr?.get("bodyFactory")?.asString,
+                    files("watch"), files("files"), options, item.getAsJsonArray("friends")?.map { it.asString }.orEmpty(),
+                    item.getAsJsonArray("modules")?.map { it.asString }.orEmpty(), files("excluded"))
+            }
+            val model = nextModels.first()
+            val old = process
+            withContext(Dispatchers.EDT) {
+                writeAction {
+                    check(!project.isDisposed && TrustedProjects.isProjectTrusted(project))
+                    val mappings = mutableMapOf<String, Inference?>()
+                    val installed = mutableMapOf<String, com.intellij.openapi.module.Module>()
+                    for ((index, current) in nextModels.withIndex()) {
+                        val previous = if (index == 0) imported else models.find { it.name == current.name }
+                        val module = current.install(project, index == 0, previous)
+                        installed[current.name] = module
+                        mappings[module.name] = records[index]["socket"]?.let {
+                            Inference(it.asString, checkCancelled = { com.intellij.openapi.progress.ProgressManager.checkCanceled() })
+                        }
+                    }
+                    for (current in nextModels) {
+                        current.link(installed.getValue(current.name), installed, models.find { it.name == current.name })
+                    }
+                    environments = data.getAsJsonArray("environments")?.map { it.asString } ?: listOf(model.name)
+                    clients = mappings
+                    models = nextModels
+                    process = child
+                    client = mappings.values.first()
+                    project.messageBus.syncPublisher(KotlinModificationEvent.TOPIC)
+                        .onModification(KotlinGlobalSourceOutOfBlockModificationEvent)
+                    declarations = null
+                    imported = model
+                }
+                DaemonCodeAnalyzer.getInstance(project).restart(this@ProjectSync)
+            }
+            old?.let { stop(it) }
+            log.info("kjs imported ${nextModels.map { it.name }}, ${nextModels.sumOf { it.libraries.size }} Kotlin/JS libraries")
+            scope.launch(Dispatchers.IO) {
+                try {
+                    while (isActive) {
+                        val event = next() ?: break
+                        if (process !== child) break
+                        when (event["event"].asString) {
+                            "types" -> {
+                                val path = event["path"].asString
+                                fs.refreshAndFindFileByPath(path)
+                                declarations = path
+                            }
+                            "diagnostic" -> log.warn("Kotlin declarations unavailable: " + event["message"].asString)
+                        }
+                    }
+                } finally {
+                    if (process === child && !project.isDisposed) {
+                        clients = emptyMap()
+                        client = null
+                        failure = "Node inference worker exited. Use Tools → Sync kjs Project."
+                        log.warn(failure!!)
+                    }
+                }
+            }
+        } finally {
+            if (process !== child) stop(child)
+        }
+    }
+
+    private fun stop(child: Process) {
+        runCatching { child.outputStream.close() }
+        if (child.isAlive) child.onExit().orTimeout(4, TimeUnit.SECONDS).exceptionally {
+            child.destroyForcibly()
+        }
+    }
+
+    private fun disconnect() {
+        clients = emptyMap()
+        models = emptyList()
+        environments = emptyList()
+        client = null
+        imported = null
+        declarations = null
+        val old = process
+        process = null
+        old?.let { stop(it) }
+    }
+
+    override fun dispose() = disconnect()
+}

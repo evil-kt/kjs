@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>成员名录 · KVUE</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; background: #f6f5f0; color: #153c33; font: 16px/1.5 system-ui, sans-serif }
+    main { width: min(540px, 92%); margin: clamp(32px, 10vh, 110px) auto }
+    header, .heading, .controls, li { display: flex; align-items: center; gap: 12px }
+    header { font-weight: 700; letter-spacing: .04em; margin: 0 0 18px 4px }
+    header svg { width: 27px }
+    header small { color: #65766e; font-size: 13px; font-weight: 400 }
+    .directory { border-radius: 20px; background: white; padding: clamp(20px, 5vw, 34px); border: 1px solid #dce4de; box-shadow: 0 12px 32px #163d3010 }
+    .heading { justify-content: space-between; margin-bottom: 18px }
+    h1 { margin: 0; letter-spacing: -.025em; font-size: 27px }
+    .count, .number { font: 14px ui-monospace, monospace; color: #526d62 }
+    .count { border-radius: 18px; background: #e8f3e9; padding: 7px 12px }
+    label { display: block; font-size: 14px; margin-bottom: 6px }
+    input, button { font: inherit; border-radius: 10px; padding: 10px 14px; height: 46px }
+    input { min-width: 0; flex: 1; color: inherit; border: 1px solid #b6c5bd }
+    button { border: none; background: #155743; color: white; cursor: pointer }
+    button:disabled { cursor: default; background: #edf1ed; color: #627469 }
+    :focus-visible { outline: 3px solid #8ec8a8; outline-offset: 2px }
+    ul { list-style: none; margin: 14px 0 0; padding: 0 }
+    li { padding: 15px 0 }
+    li + li { border-top: 1px solid #e7ebe7 }
+    li:last-child { padding-bottom: 0 }
+    .avatar { display: grid; place-items: center; border-radius: 50%; width: 40px; height: 40px; background: #d2f2db; font-weight: 650 }
+    .number { margin-left: auto }
+    .empty { text-align: center; padding: 30px 0; color: #627469 }
+  </style>
+  <script type="importmap">{"imports":{"vue":"./vue.js"}}</script>
+</head>
+<body>
+  <main>
+    <header>
+      <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M3 4h7v24H3zM14 16 25 4h5L19 16l11 12h-9L10 16Z" fill="#155743"/>
+        <circle cx="22" cy="9" r="5" fill="#58be81"/>
+      </svg>
+      KVUE <small>Kotlin/JS + TypeScript</small>
+    </header>
+    <div id="app"></div>
+  </main>
+  <script type="module">
+    import { createApp } from "vue"
+    import { directory } from "./directory.mjs"
+    createApp(directory()).mount("#app")
+  </script>
+</body>
+</html>
