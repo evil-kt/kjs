@@ -1,0 +1,158 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { execFileSync } from "node:child_process"
+import { cpSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,statSync,writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { developmentSession } from "../tool/index.mjs"
+import { stageShelf } from "../scripts/shelf-project.mjs"
+import { shelfAbiEdits } from "../scripts/shelf-abi.mjs"
+
+function project(t) {
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-abi-")))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const out=join(root,".kjs/dev")
+  const path=name=>join(root,"src",name+".kt")
+  const write=(name,text)=>writeFileSync(path(name),text)
+  const read=name=>readFileSync(path(name),"utf8")
+  function snapshot() {
+    return new Map(readdirSync(out,{recursive:true}).filter(path=>/\.(mjs|d\.mts|d\.kt\.ts)$/.test(path)).map(path=>{
+      const {ino,mtimeNs}=statSync(join(out,path),{bigint:true})
+      return [path,ino+":"+mtimeNs]
+    }))
+  }
+  async function current() {
+    const folder=mkdtempSync(join(root,"snapshot-"))
+    cpSync(out,folder,{recursive:true})
+    return import(pathToFileURL(join(folder,"plain.mjs")))
+  }
+  return {root,out,read,write,snapshot,current}
+}
+
+function compiled(result,files) {
+  assert.equal(result.stats.mode,"incremental")
+  assert.equal(result.stats.fir,"resident")
+  assert.equal(result.stats.backend,"resident")
+  assert.deepEqual(result.stats.files.toSorted(),files.map(f=>f+".kt").sort())
+  assert.equal(result.graph,undefined)
+}
+
+test("shelf ABI edits, new JS exports and invalid callers are published as complete groups",async t=>{
+  const {root,out,read,write,snapshot}=project(t)
+  stageShelf(root,true,true,true)
+  execFileSync("npm",["install","--include=dev","--no-fund","--no-audit","--ignore-scripts"],{cwd:root})
+  const session=developmentSession(root)
+  try {
+    const first=await session.build()
+    const original=read("Labels"), header=read("HeaderTitle")
+    assert.equal(first.stats.sources,22)
+    let previous=snapshot()
+    for (const edit of shelfAbiEdits(1)) {
+      write(edit.member,edit.code)
+      const result=await session.build()
+      compiled(result,edit.files)
+      const expected=edit.outputs.map(name=>"kotlin_shelf/shelf/"+name+".mjs").sort()
+      assert.deepEqual(result.changedModules.map(p=>p.slice(out.length+1)).sort(),expected)
+      const next=snapshot()
+      assert.equal(next.size,previous.size)
+      assert.deepEqual([...next].filter(([path,v])=>previous.get(path)!==v).map(([path])=>path).sort(),expected)
+      previous=next
+    }
+    const valid=read("Labels")
+    write("Labels",valid.replace('suffix: String = "!"','suffix: String'))
+    await assert.rejects(session.build(),err=>{
+      assert.match(err.message,/no value passed.*suffix/i)
+      assert.match(err.message,/HeaderTitle\.kt/)
+      assert.match(err.message,/BookCover\.kt/)
+      return true
+    })
+    assert.deepEqual(snapshot(),previous)
+    write("Labels",valid)
+    assert.equal((await session.build()).changed,false)
+    // Removing the function also invalidates an aliased import.
+    write("Labels",original)
+    await assert.rejects(session.build(),/unresolved reference.*decorate1/i)
+    assert.deepEqual(snapshot(),previous)
+    write("HeaderTitle",header)
+    compiled(await session.build(),["Labels","BookCover","HeaderTitle"])
+    const before=read("ShelfHeader")
+    write("ShelfHeader",before.replace("package shelf","package shelf\nimport kotlin.text.uppercase as caps")
+      .replace("headerTitle()","headerTitle().caps()"))
+    compiled(await session.build(),["ShelfHeader"])
+    write("ShelfHeader",before)
+    compiled(await session.build(),["ShelfHeader"])
+    const title=read("WindowTitle")
+    const optional=title.replace("pageTitle()", 'pageTitle(suffix: String = "!")').trimEnd()+" + suffix\n"
+    const declaration=()=>readFileSync(join(out,"kotlin_shelf/shelf/WindowTitle.export.d.mts"),"utf8")
+    write("WindowTitle",optional)
+    compiled(await session.build(),["WindowTitle"])
+    assert.match(declaration(),/pageTitle\(suffix\?: string\)/)
+    write("WindowTitle",optional+'\n@JsExport fun extra(n: Int): String = n.toString()\n')
+    compiled(await session.build(),["WindowTitle"])
+    assert.match(declaration(),/extra\(n: number\)/)
+    const validApi=snapshot()
+    write("WindowTitle",optional.replace(' = "!"',''))
+    await assert.rejects(session.build(),/TS2554/)
+    assert.deepEqual(snapshot(),validApi)
+    const main=join(root,"src/main.ts"), originalTS=readFileSync(main,"utf8")
+    writeFileSync(main,originalTS.replace("= pageTitle()",'= pageTitle("!")'))
+    const repaired=await session.build()
+    assert.equal(repaired.graph,undefined)
+    assert.match(declaration(),/pageTitle\(suffix: string\)/)
+    assert.doesNotMatch(declaration(),/extra\(/)
+    writeFileSync(main,originalTS)
+    write("WindowTitle",title)
+    compiled(await session.build(),["WindowTitle"])
+    assert.match(declaration(),/pageTitle\(\)/)
+  } finally {await session.close()}
+})
+
+test("an inferred return propagates to a fixed signature, overloads are reselected, unrelated names stay clean",async t=>{
+  const {root,write,current,snapshot}=project(t)
+  mkdirSync(join(root,"src"))
+  writeFileSync(join(root,"package.json"),'{"name":"plain","type":"module"}')
+  writeFileSync(join(root,"kotlin.json"),JSON.stringify({name:"plain",platform:"browser",
+    compilerOptions:{freeCompilerArgs:["-Xir-per-file"]}}))
+  const producer=`package model
+internal fun item() = "sample"
+internal fun render(x: Any): String = "any:" + x.toString()`
+  write("Producer",producer)
+  write("Bridge","package layer\nimport model.item as value\ninternal fun relay() = value()")
+  write("Use","package view\nimport model.render\nimport layer.relay\ninternal fun text(): String = render(relay())")
+  write("Other","package unrelated\ninternal fun item(): String = \"other\"")
+  write("Entry",`@file:OptIn(kotlin.js.ExperimentalJsExport::class)
+package app
+import view.text
+import unrelated.item
+@JsExport fun result(): String = text() + "/" + item()`)
+  const session=developmentSession(root)
+  try {
+    await session.build()
+    assert.equal((await current()).result(),"any:sample/other")
+    const over=producer+'\ninternal fun render(x: String): String = "string:" + x'
+    write("Producer",over)
+    compiled(await session.build(),["Producer","Use"])
+    assert.equal((await current()).result(),"string:sample/other")
+    write("Producer",over.replace('"sample"',"42"))
+    compiled(await session.build(),["Producer","Bridge","Use"])
+    assert.equal((await current()).result(),"any:42/other")
+    write("Producer",over.replace('"sample"',"44"))
+    compiled(await session.build(),["Producer"])
+    assert.equal((await current()).result(),"any:44/other")
+    write("Producer",over)
+    compiled(await session.build(),["Producer","Bridge","Use"])
+    assert.equal((await current()).result(),"string:sample/other")
+    const prev=snapshot()
+    write("Producer",over.replace("fun item()","fun item(key: Int)"))
+    await assert.rejects(session.build(),/Bridge.kt.*no value passed/i)
+    assert.deepEqual(snapshot(),prev)
+    write("Bridge","package layer\nimport model.item as value\ninternal fun relay() = value(9)")
+    compiled(await session.build(),["Producer","Bridge"])
+    assert.equal((await current()).result(),"string:sample/other")
+    write("Producer",producer)
+    write("Bridge","package layer\nimport model.item as value\ninternal fun relay() = value()")
+    compiled(await session.build(),["Producer","Bridge","Use"])
+    assert.equal((await current()).result(),"any:sample/other")
+  } finally {await session.close()}
+})

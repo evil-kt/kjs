@@ -22,6 +22,7 @@ const java = join(javaHome, "bin/java")
 const kotlinHome = join(home, "plugins/Kotlin/kotlinc")
 if (!["idea", "build", "run", "run-jso", "run-types", "run-klib", "test"].includes(mode)) throw new Error("Invalid IDEA mode " + mode)
 const test = mode === "test"
+const overlay = test && process.env.KJS_TEST_OVERLAY === "1"
 const query = ["run","test"].includes(mode) && ["query","directory"].includes(process.env.KJS_QUERY_DEMO) ? process.env.KJS_QUERY_DEMO : null
 const environments = mode === "test" && process.env.KJS_TEST_ENVIRONMENTS === "1"
 const jso = mode === "test" && process.env.KJS_TEST_JSO === "1"
@@ -44,7 +45,8 @@ const paths = dir => readdirSync(join(root,dir), {recursive: true}).filter(n => 
 const sdk = ["lib", "plugins/java/lib", "plugins/java/lib/modules", "plugins/Kotlin/lib", "plugins/Kotlin/lib/modules"]
   .map(d => join(home, d)).filter(d => existsSync(d)).flatMap(d =>
     readdirSync(d).filter(n => n.endsWith(".jar")).map(n => join(d, n)))
-const sources = [...paths("compiler/fir"), "compiler/dev/Contract.kt", ...paths("idea/src"), ...(test ? paths("idea/test") : [])]
+const sources = [...paths("compiler/fir").filter(path => !path.endsWith("/JsFileIndex.kt")),
+  "compiler/dev/Contract.kt", ...paths("idea/src"), ...(test ? paths("idea/test") : [])]
 const fingerprint = createHash("sha256").update(home + info.buildNumber + info.minRequiredJavaVersion)
 for (const src of sources) fingerprint.update(src).update(read(join(root,src)))
 let xml = read(join(root,"idea/resources/META-INF/plugin.xml"))
@@ -101,7 +103,14 @@ if (mode === "build") {
     writeFileSync(disabled, [...plugins].join("\n") + "\n")
     const temp = mkdtempSync(join(tmpdir(), "kjs-idea-"))
     project = join(temp, klib ? "shelf-klib" : typeSystem ? "shelf-types" : jso ? "shelf-jso" : environments ? "shelf-environments" : "shelf-standalone")
-    if (query) {
+    if (overlay) {
+      project = join(temp,"shelf-overlay")
+      const {stageShelf} = await import("../scripts/shelf-project.mjs")
+      stageShelf(project,true,true,true)
+      const file = join(project,"src/HeaderTitle.kt")
+      writeFileSync(file,read(file).replace('"私人阅读空间"','noSuchTitle()'))
+      invoke("npm", ["install","--ignore-scripts","--no-audit","--no-fund"],{cwd:project})
+    } else if (query) {
       project = join(temp,"shelf-"+query)
       const { prepareQuery } = await import("../experiments/query/project.mjs")
       prepareQuery(project,query==="directory")
@@ -117,6 +126,8 @@ if (mode === "build") {
       const files = jso || typeSystem ? ["src"] : environments ? ["base.json", "host.json", "host.d.ts", "cli", "shared", "web"] : ["src", "vendor"]
       if (jso) cpSync(join(root, "examples/kvue-vite/vendor"), join(temp, "kvue-vite/vendor"), { recursive: true })
       for (const file of ["kotlin.json", ...files]) cpSync(join(demo, file), join(project, file), {recursive:true})
+      if (!jso && !typeSystem && !environments)
+        writeFileSync(join(project,"src/extra.js"),"export function additional() { return 1 }\n")
       if (typeSystem) {
         const manifest = join(project,"kotlin.json")
         const options = JSON.parse(read(manifest))
@@ -171,7 +182,10 @@ fun invalid() = choose(false)
     env.JAVA_HOME = env.GRADLE_USER_HOME
     env.PATH = env.GRADLE_USER_HOME + delimiter + process.env.PATH
   }
-  invoke(java, args, {env, ...(test ? {timeout: 420000} : {})})
+  if (overlay) {
+    const {verifyNavigation} = await import("../scripts/idea-overlay.mjs")
+    await verifyNavigation(project,java,args,env,process.argv.includes("--browser"))
+  } else invoke(java, args, {env, ...(test ? {timeout: 420000} : {})})
   if (test && !existsSync(join(project,".kjs/verified"))) throw new Error("IDEA did not complete its checks")
   if (test) {
     if (existsSync(join(env.GRADLE_USER_HOME, "forbidden"))) throw new Error("Build tool guard was called")
@@ -194,7 +208,7 @@ fun invalid() = choose(false)
       if (log.some(([,route]) => !["local", "cache"].includes(route))) throw Error("Unexpected KLIB route " + JSON.stringify(log))
       console.log("[idea] KLIB calls resolved locally, no TS queries")
     }
-    if (!query && !environments && !jso && !typeSystem && !klib) {
+    if (!overlay && !query && !environments && !jso && !typeSystem && !klib) {
       cpSync(join(demo,"tsconfig.json"),join(project,"tsconfig.json"))
       invoke(process.execPath, [join(project,"node_modules/typescript/bin/tsc"), "--noEmit"], {cwd:project})
       console.log("[idea] standalone package and reverse TS imports passed")

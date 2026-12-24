@@ -2,6 +2,8 @@
 
 kjs `0.18.0-dts.1` 支持把显式标记 `@JsExport` 的顶层函数导出到 ESM。一个 npm 包同时为三种消费者提供入口。Node 或打包工具读取 `.mjs`，TypeScript 6 读取 `.d.mts`，Kotlin 读取含投影索引的 `.klib`。运行 `npm run pack:klib` 并解压 `release/typescript-consumer.tar.gz` 后，在 `typescript-consumer` 目录运行 `npm ci` 和 `npm run demo` 即可看到 `Ada/4 KJS/7 editor`。
 
+从 0.19 起，这两个包也能通过 [@evil-kt/stdlib](shared-stdlib.md) 传递有 Kotlin 类身份的 `Pair`，并在另一个包里验证类型。
+
 ## 一个调用如何跨过两个包
 
 ```ts
@@ -52,8 +54,8 @@ const n = card.meta.rank.user.meta.rank       // number
 
 ## 复现与边界
 
-- `npm run test:dts` 将两个上游分别打包并删除生产目录，在新工程只安装两个包和 TypeScript 6。移走 KLIB 后，`tsc` 开启 `strict`、`noUncheckedIndexedAccess` 和 `exactOptionalPropertyTypes`，关闭 `skipLibCheck`。[精确类型断言](../examples/klib/typescript/src/inference.test.ts)验证 9 个结果。移除错误抑制注释后核对 10 个实际诊断。测试还覆盖第三个 Kotlin 模块再导出、IDEA 反向声明、错误时保留旧产物和 Vite 增量编辑。
+- `npm run test:dts` 将两个上游分别打包并删除生产目录，在新工程安装两个业务包、共享运行时和 TypeScript 6。移走 KLIB 后，`tsc` 开启 `strict`、`noUncheckedIndexedAccess` 和 `exactOptionalPropertyTypes`，关闭 `skipLibCheck`。[精确类型断言](../examples/klib/typescript/src/inference.test.ts)验证 11 个结果。移除错误抑制注释后核对 12 个实际诊断。测试还覆盖第三个 Kotlin 模块再导出、IDEA 反向声明、错误时保留旧产物和 Vite 增量编辑。
 - `npm run test:klib` 和 `npm run test:idea:klib` 做反向隔离，移走业务包的 JS 及全部 TS 声明。详见 [KLIB 验证](klib-projections.md)。
-- `npm run pack:klib` 刷新本地包、两份声明和两个消费端压缩包。未上传 npm。
+- `npm run pack:klib` 刷新本地包、三份声明和两个消费端压缩包。未上传 npm。
 - 已覆盖顶层 ESM 函数。类成员、顶层属性、同一 IR 签名的重载、任意 Kotlin 集合和用户自定义 JS 参数转换仍有局限。未展开的远端成员、缺少具体视图的标记和不透明结构保守输出为 `unknown`。显式 `dynamic` 仍可对应 `any`。涉及生产端私有类型或外部声明时，函数作者仍需保证 TS 消费者能解析签名引用。
 - `@JsSignature` 是作者提供的跨语言契约。kjs 不会证明任意 Kotlin 函数体满足其全部 TS 泛型语义。双包示例同时检查声明和真实的 JavaScript 行为。

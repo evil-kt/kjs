@@ -17,6 +17,8 @@ import com.intellij.openapi.module.ModuleUtilCore
 import org.jetbrains.kotlin.analysis.api.types.isMarkedNullable
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtImportDirective
+import org.jetbrains.kotlin.psi.psiUtil.getParentOfType
 
 // Read K2's use-site scope of the concrete receiver. The shared jsinfer
 // classifier has no declared members to enumerate.
@@ -26,6 +28,17 @@ class ProjectCompletion : CompletionContributor() {
         val dot = name.parent as? KtQualifiedExpression ?: return
         if (dot.selectorExpression !== name) return
         val receiver = dot.receiverExpression
+        if (dot.getParentOfType<KtImportDirective>(true) != null) {
+            val pkg = receiver.text.replace("`","").replace(Regex("\\s+"),"")
+            if (pkg.substringBefore('.') !in setOf("local","npm","node")) return
+            val file = parameters.originalFile
+            val client = file.project.getServiceIfCreated(ProjectSync::class.java)
+                ?.clientFor(ModuleUtilCore.findModuleForPsiElement(file)?.name) ?: return
+            val items = try { client.importCandidates(pkg) } catch (_: java.io.IOException) { return }
+            for (item in items) result.addElement(LookupElementBuilder.create(item).withTypeText(pkg,true))
+            if (items.isNotEmpty()) result.stopHere()
+            return
+        }
         val choices = analyze(receiver) {
             fun KaClassType.carrier() = classId.asSingleFqName().asString() == "dev.kjs.jsinfer"
             fun KaClassType.key() = (this as? KaFirType)?.coneType?.viewKey()

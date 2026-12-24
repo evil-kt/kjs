@@ -1,7 +1,11 @@
 import { normalizePath } from "vite"
 import { readFileSync } from "node:fs"
+import { basename, join, relative } from "node:path"
 import { compile, developmentSession } from "./index.mjs"
 import { environmentsAt, matches, selectProject, sources } from "./project.mjs"
+import { componentModule, factoryModule } from "./file-modules.mjs"
+import { diagnostics } from "./diagnostics.mjs"
+import { editorMiddleware } from "./idea-navigation.mjs"
 
 // A cached Kotlin module can still close over a changed TS implementation.
 function reachesApi(modules, api) {
@@ -13,8 +17,49 @@ function reachesApi(modules, api) {
   return false
 }
 
-function wrapper(name) {
+function registration(name, graph) {
+  const files = Object.fromEntries(Object.entries(graph.components).map(([key,value])=>[key,value.file]))
+  return `import * as initial from "virtual:kjs-components/${name}"
+    import { install } from "virtual:kjs-file-hmr"
+    if (import.meta.hot) install(${JSON.stringify(graph.scope)},initial,${JSON.stringify(files)},globalThis.__VUE_HMR_RUNTIME__)`
+}
+
+// Narrow only the first hop. Vite still walks all subsequent importers
+// and selects, groups and delivers the actual HMR boundaries. An unknown
+// consumer (JS, an explicit accept, a query variant, etc.) keeps the
+// ordinary whole-module path.
+export function memberRoots(moduleGraph, impact, timestamp) {
+  if (!impact?.exclude.length) return
+  const provider = normalizePath(impact.provider)
+  const modules = moduleGraph.getModulesByFile(provider)
+  if (modules?.size !== 1) return
+  const [source] = modules
+  if (source.id !== provider || source.isSelfAccepting || source.acceptedHmrExports) return
+  const include = new Set(impact.include.map(normalizePath))
+  const exclude = new Set(impact.exclude.map(normalizePath))
+  const affected = [], skipped = []
+  for (const importer of source.importers) {
+    if (!importer.id || importer.acceptedHmrDeps.has(source)) return
+    if (include.has(importer.id)) affected.push(importer)
+    else if (exclude.has(importer.id)) skipped.push(importer.id)
+    else return
+  }
+  if (!skipped.length) return
+  for (const id of include) {
+    const mod = moduleGraph.getModuleById(id)
+    if (mod && !source.importers.has(mod)) return
+  }
+  // The new importers must fetch this version, even on a body-only edit
+  // where the importer's on-disk JS did not change.
+  moduleGraph.invalidateModule(source,new Set(),timestamp,true)
+  return {affected,skipped}
+}
+
+function wrapper(name, graph) {
   const linked = JSON.stringify("virtual:kjs-linked/" + name)
+  if (graph) {
+    return (graph.registry ? `import "virtual:kjs-register/${name}"\n` : "") + `export * from ${linked}`
+  }
   return `
     import * as initial from ${linked}
     import { connect } from "virtual:kjs-hmr"
@@ -35,98 +80,283 @@ function wrapper(name) {
 }
 
 export function kotlinJs(options = {}) {
-  let graph, main
+  let graph, main, dev
+  const issues = diagnostics()
+  const ready = new Set(), lastStats = new Map()
   const sessions = new Map(), builds = new Map()
+  const localModules = new Map()
+  const files = new Map(), factories = new Map(), perFile = new Map()
+  const adapters = new Map(), registrations = new Map()
   let tail = Promise.resolve()
   function rebuild(p, force, timestamp) {
     if (!["library", "application"].includes(p.kind)) throw new Error("No JS output in " + p.name)
-    const next = tail.then(() => {
-      if (!p.hmr || options.incremental === false) return compile(p.root, { force, dev: p.hmr, env: p.name })
-      if (!sessions.has(p.name)) sessions.set(p.name, developmentSession(p.root, p.name))
-      return sessions.get(p.name).build({ force, timestamp })
+    const next = tail.then(async () => {
+      let result
+      if (!p.hmr || options.incremental === false) result = await compile(p.root, { force, dev: p.hmr, env: p.name })
+      else {
+        if (!sessions.has(p.name)) sessions.set(p.name, developmentSession(p.root, p.name))
+        result = await sessions.get(p.name).build({ force, timestamp })
+      }
+      if (p.perFile && (!adapters.has(p) || result.graph || result.layout || (result.changed && !result.update))) {
+        const manifest = JSON.parse(readFileSync(join(p.output,"kt-modules.json"),"utf8"))
+        const entries = new Map(Object.entries(manifest).map(([file,path])=>[file,normalizePath(join(p.output,path))]))
+        adapters.set(p,entries)
+        for (const [id,name] of registrations) if (name === p.name) registrations.delete(id)
+        if ((result.graph ?? perFile.get(p.name))?.registry) for (const id of entries.values()) registrations.set(id,p.name)
+      }
+      if (result.graph) {
+        perFile.set(p.name,result.graph)
+        for (const [id,target] of files) if (target.project === p) files.delete(id)
+        for (const [id,target] of factories) if (target.project === p) factories.delete(id)
+        for (const [name,{path,factory}] of Object.entries(result.graph.components)) {
+          const id = normalizePath(path)
+          if (!files.has(id)) files.set(id,{project:p,scope:result.graph.scope,names:[]})
+          files.get(id).names.push(name)
+          factories.set(normalizePath(factory),{project:p,implementation:id,name})
+        }
+      }
+      if (result.localModules) localModules.set(p,result.localModules)
+      ready.add(p)
+      if (result.stats) lastStats.set(p,result.stats)
+      issues.recovered(p)
+      return result
     })
+    const last = builds.get(p)
     builds.set(p, next)
+    next.catch(error => {
+      if (dev) issues.report(p,error)
+      if (builds.get(p) === next) {
+        if (last) builds.set(p,last)
+        // Retain the environment in the watch set even on the first failure.
+        else if (!dev) builds.delete(p)
+      }
+    })
     tail = next.catch(() => {})
     return next
   }
   const relevant = (p, file) => [p, ...p.dependencies].some(item =>
-    file.endsWith(".kt") ? matches(item, file) : item.api === file || sources(item, { allowEmpty: true }).scripts.includes(file))
+    file.endsWith(".kt") ? matches(item, file) : item.api === file || Object.values(localModules.get(item) ?? {}).includes(file) ||
+      (issues.failed(p) && item.roots.some(root=>file.startsWith(normalizePath(root)+"/"))) ||
+      sources(item, { allowEmpty: true }).scripts.includes(file))
   return {
     name: "kjs:kotlin-js",
     enforce: "pre",
+    api: {
+      async lastBuildStats(env) {
+        const project = env ? selectProject(graph,env) : main
+        await builds.get(project)
+        return structuredClone(lastStats.get(project))
+      }
+    },
     config: () => ({
       server: { watch: { ignored: ["**/.kjs/**", "**/.kjs-idea/**"] } },
-      optimizeDeps: { exclude: ["virtual:kotlin", "virtual:kjs-api", "virtual:kjs-linked", "virtual:kjs-hmr"] },
+      optimizeDeps: { exclude: ["virtual:kotlin", "virtual:kjs-api", "virtual:kjs-linked", "virtual:kjs-hmr",
+        "virtual:kjs-file-hmr", "virtual:kjs-register", "virtual:kjs-components"] },
     }),
     configResolved(config) {
-      graph = environmentsAt(config.root, { dev: config.command === "serve" && !config.isPreview })
+      dev = config.command === "serve" && !config.isPreview
+      graph = environmentsAt(config.root, { dev })
       main = selectProject(graph, options.env)
     },
     async buildStart() {
-      await rebuild(main, options.force)
       for (const p of graph) for (const path of [...p.roots, ...p.watches]) this.addWatchFile(path)
+      try { await rebuild(main, options.force) }
+      catch (error) { if (!dev) throw error }
+    },
+    transformIndexHtml: {
+      order: "pre",
+      handler(html) {
+        if (!dev) return
+        // Never evaluate the application's imports against an absent graph.
+        // This shell still goes through Vite's normal client injection.
+        if (!ready.has(main) && issues.failed(main)) html =
+          '<!doctype html><html><head><meta charset="utf-8"><title>kjs</title></head><body data-kjs-waiting></body></html>'
+        return {html,tags:[{tag:"script",attrs:{type:"module"},children:'import "virtual:kjs-diagnostics"',injectTo:"head-prepend"}]}
+      },
     },
     async closeBundle() {
       await tail
       await Promise.all([...sessions.values()].map(session => session.close()))
       sessions.clear()
       builds.clear()
+      files.clear()
+      factories.clear()
+      perFile.clear()
+      adapters.clear()
+      localModules.clear()
+      registrations.clear()
+      ready.clear()
+      lastStats.clear()
+      issues.clear()
     },
-    async resolveId(id) {
+    async resolveId(id, importer) {
+      if (dev && id === "virtual:kjs-diagnostics") return "\0"+id
+      if (id.endsWith(".kt") && !id.startsWith("\0")) {
+        const resolved = await this.resolve(id,importer,{skipSelf:true})
+        if (!resolved || resolved.external) return
+        const source = resolved.id
+        const owners = graph.filter(p=>matches(p,source) && ["application","library"].includes(p.kind))
+        if (!owners.length) throw Error("Kotlin file is outside the configured source sets: "+source)
+        const p = owners.length === 1 ? owners[0] : options.env && owners.find(p=>p.name===options.env)
+        if (!p) throw Error("Ambiguous Kotlin import "+id+" in "+owners.map(p=>p.name).join(", ")+". Select an env in kotlinJs({ env }).")
+        if (!p.perFile) throw Error("Direct .kt imports require -Xir-per-file in "+p.name)
+        if (issues.failed(p) && !ready.has(p)) return "\0virtual:kjs-pending"
+        await (builds.get(p) ?? rebuild(p,options.force))
+        const entry = adapters.get(p).get(normalizePath(relative(p.root,source)))
+        if (!entry) throw Error("No public Kotlin/JS module for "+id+". Check @JsExport and the kjs compiler plugin.")
+        return entry
+      }
+      if (id.startsWith("virtual:kjs-register/")) return "\0"+id
+      if (id.startsWith("virtual:kjs-components/")) {
+        const registry = perFile.get(id.split("/")[1])?.registry
+        if (registry) return normalizePath(registry)
+        throw Error("Missing Kotlin component registry for "+id)
+      }
+      if (id === "virtual:kjs-file-hmr") return "\0virtual:kjs-file-hmr"
       if (id === "virtual:kjs-hmr") return "\0virtual:kjs-hmr"
+      if (id.startsWith("virtual:kjs-api/") && id.split("/").length === 3) {
+        const p = selectProject(graph,id.split("/")[1])
+        await (builds.get(p) ?? rebuild(p,options.force))
+        const path = localModules.get(p)?.[id]
+        if (!path) throw Error("Unknown Kotlin JS binding "+id)
+        return normalizePath(path)
+      }
       const match = /^virtual:(kotlin|kjs-linked|kjs-api)(?:\/([\w-]+))?$/.exec(id)
       if (!match) return
       const p = match[2] ? selectProject(graph, match[2]) : main
       if (match[1] === "kjs-api") return p.api && normalizePath(p.api)
+      if (issues.failed(p) && !ready.has(p)) return "\0virtual:kjs-pending"
       await (builds.get(p) ?? rebuild(p, options.force))
       return match[1] === "kotlin" && p.hmr ? "\0virtual:kotlin/" + p.name : normalizePath(p.js)
     },
     load(id) {
+      if (id === "\0virtual:kjs-diagnostics") return readFileSync(new URL("./diagnostics-client.mjs",import.meta.url),"utf8")
+      if (id === "\0virtual:kjs-pending") return "export {}"
+      if (id.startsWith("\0virtual:kjs-register/")) {
+        const name = id.split("/")[1]
+        return registration(name,perFile.get(name))
+      }
+      if (id === "\0virtual:kjs-file-hmr") return readFileSync(new URL("./file-hmr-client.mjs",import.meta.url),"utf8")
       if (id === "\0virtual:kjs-hmr") return readFileSync(new URL("./hmr-client.mjs", import.meta.url), "utf8")
-      if (id.startsWith("\0virtual:kotlin/")) return wrapper(id.split("/")[1])
+      if (id.startsWith("\0virtual:kotlin/")) {
+        const name = id.split("/")[1]
+        return wrapper(name,perFile.get(name))
+      }
+    },
+    transform(code,id) {
+      const registration = registrations.get(id)
+      if (registration) return {code:`import "virtual:kjs-register/${registration}"\n`+code,map:null}
+      const factory = factories.get(id)
+      if (factory) return {code:factoryModule(code,id,factory),map:null}
+      const target = files.get(id)
+      if (!target) return
+      const js = componentModule(code,id,target)
+      if (js) return {code:js,map:null}
     },
     configureServer(server) {
+      issues.connect(server)
+      server.middlewares.use(editorMiddleware(server,issues.locations))
       server.ws.on("kjs:applied", ({ timestamp, mode } = {}) => {
-        if (Number.isSafeInteger(timestamp) && ["text", "incremental", "cold"].includes(mode)) {
+        if (Number.isSafeInteger(timestamp) && ["text", "incremental", "cold", "typescript"].includes(mode)) {
           console.log("[kjs] " + mode + " Vite → Vue DOM → ack " + (Date.now() - timestamp) + " ms")
         }
       })
       server.watcher.add(graph.flatMap(p => [...p.roots, ...p.watches]))
-      const onTreeChange = file => {
-        if (!file.endsWith(".kt")) return
-        const targets = [...builds.keys()].filter(p => relevant(p, file))
-        if (!targets.length) return
-        Promise.all(targets.map(p => rebuild(p, false))).then(() => {
-          server.moduleGraph.invalidateAll()
-          server.ws.send({ type: "full-reload" })
-        }).catch(error => server.ws.send({ type: "error", err: { message: error.message, stack: "" } }))
-      }
-      server.watcher.on("add", onTreeChange).on("unlink", onTreeChange)
     },
-    async handleHotUpdate({ file, server, modules, timestamp }) {
+    async hotUpdate({ type, file, server, modules, timestamp }) {
+      if (this.environment.name !== "client") return
+      const moduleGraph = this.environment.moduleGraph
       if (graph.some(p => p.watches.includes(file))) {
         await server.restart()
         return []
       }
       if (!/\.(kt|m?[jt]sx?)$/.test(file)) return
+      // An editor move reports a create and an unlink. Observe the final
+      // source manifest once even if the two notifications arrive apart.
+      if (file.endsWith(".kt") && type !== "update") await new Promise(resolve=>setTimeout(resolve,24))
       const updated = new Set(modules)
       for (const p of builds.keys()) {
         if (!relevant(p, file)) continue
-        const { changed, changedModules = [] } = await rebuild(p, false, timestamp)
-        if (p.hmr && p.api && !file.endsWith(".kt") && (file === p.api || reachesApi(modules, p.api))) {
+        const first = !ready.has(p)
+        let result
+        try { result = await rebuild(p, false, timestamp) }
+        catch { return [] } // keep the previous graph and the running application
+        const { changed, changedModules = [], removedModules = [], update, graph:reset } = result
+        if (first) {
+          server.moduleGraph.invalidateAll()
+          server.ws.send({type:"full-reload"})
+          return []
+        }
+        if (p.hmr && !p.perFile && !file.endsWith(".kt") &&
+            [p.api,...Object.values(localModules.get(p) ?? {})].some(api=>api && (file === api || reachesApi(modules, api)))) {
           server.moduleGraph.invalidateAll()
           server.ws.send({ type: "full-reload" })
           return []
         }
+        if (result.relocated && Object.keys(result.relocated).length) {
+          const current=perFile.get(p.name)
+          if (current?.registry) {
+            for (const [name,file] of Object.entries(result.relocated)) current.components[name].file=file
+            const registration=moduleGraph.getModuleById("\0virtual:kjs-register/"+p.name)
+            if (registration) moduleGraph.invalidateModule(registration)
+            server.ws.send({type:"custom",event:"kjs:relocated",data:{scope:current.scope,files:result.relocated}})
+          }
+        }
         if (!changed) continue
-        const kotlin = server.moduleGraph.getModuleById(normalizePath(p.js))
+        if (!p.perFile && type !== "update" && file.endsWith(".kt")) {
+          moduleGraph.invalidateAll()
+          server.ws.send({type:"full-reload"})
+          return []
+        }
+        if (p.perFile) {
+          if (reset || !update) {
+            server.moduleGraph.invalidateAll()
+            server.ws.send({type:"full-reload"})
+            return []
+          }
+          for (const path of removedModules) {
+            const id = normalizePath(path)
+            for (const mod of moduleGraph.getModulesByFile(id) ?? [])
+              moduleGraph.invalidateModule(mod,new Set(),timestamp,true)
+            moduleGraph.onFileDelete(id)
+          }
+          const impact = result.stats?.member
+          const selective = options.memberHmr !== false && !result.layout && impact &&
+            changedModules.includes(impact.provider) && memberRoots(moduleGraph,impact,timestamp)
+          if (selective) {
+            for (const mod of selective.affected) updated.add(mod)
+            impact.roots = selective.affected.map(mod=>mod.id)
+            impact.skipped = selective.skipped
+            const names=paths=>paths.map(path=>basename(path)).join(", ")
+            server.config.logger.info("[kjs] HMR "+impact.changed.map(name=>impact.owner+"."+name).join(", ")+
+              " → "+(names(impact.roots)||"no active callers")+" (skipped "+names(impact.skipped)+")")
+          }
+          // Invalidate the entire group in the same Vite update. The graph
+          // deduplicates boundaries reached through more than one importer.
+          for (const path of changedModules) {
+            if (selective && path === impact.provider) continue
+            const id = normalizePath(path)
+            const target = files.get(id)
+            if (target) {
+              const own = target.names.filter(n=>update.changed.includes(n))
+              target.update = {...update,changed:own.length ? own : target.names}
+            }
+            for (const mod of moduleGraph.getModulesByFile(id) ?? []) {
+              if (result.layout && !mod.importers.size && !mod.isSelfAccepting)
+                moduleGraph.invalidateModule(mod,new Set(),timestamp,true)
+              else updated.add(mod)
+            }
+          }
+          continue
+        }
+        const kotlin = moduleGraph.getModuleById(normalizePath(p.js))
         if (!kotlin) {
           server.ws.send({ type: "full-reload" })
           return []
         }
         updated.add(kotlin)
         for (const path of changedModules) {
-          const module = server.moduleGraph.getModuleById(normalizePath(path))
+          const module = moduleGraph.getModuleById(normalizePath(path))
           if (module) updated.add(module)
         }
       }

@@ -105,6 +105,7 @@ internal class TypeSnapshot(endpoint: String) {
         throw InferenceProblem("Cannot read TS declaration snapshot: " + (e.message ?: e.javaClass.simpleName), e)
     }
     val environment = data[0].text
+    val imports = data[0].parts.filter { it.kind == "import" }.associate { it.text to it.only.text }
     val fallback = data[1].text.also { require(it in setOf("typescript", "dynamic", "error")) }
     val exactOptional = data[1].parts.any { it.kind == "exactOptional" && it.text == "true" }
     val plan = TypePlan.read(data[2])

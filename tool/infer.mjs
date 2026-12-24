@@ -422,6 +422,8 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
   const projectionModule = context?.projectionModule
   let text = "", revision = 0
   const snapshots = new Map()
+  const declarations = new Map(Object.entries(context?.declarations ?? {}))
+  const read = file => file===api ? header || "export {}" : file===probe ? text : declarations.get(file) ?? ts.sys.readFile(file)
   const service = ts.createLanguageService({
     // The virtual .d.ts is the contract we are checking. skipLibCheck must
     // never suppress a missing platform global in this file.
@@ -433,14 +435,14 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
       if (file === probe) return ts.ScriptSnapshot.fromString(text)
       // A service lives for exactly one immutable declaration snapshot.
       if (!snapshots.has(file)) {
-        const content = file === api ? header || "export {}" : ts.sys.readFile(file)
+        const content = read(file)
         if (content !== undefined) snapshots.set(file, ts.ScriptSnapshot.fromString(content))
       }
       return snapshots.get(file)
     },
-    fileExists: file => file === api || file === probe || ts.sys.fileExists(file),
+    fileExists: file => file === api || file === probe || declarations.has(file) || ts.sys.fileExists(file),
     directoryExists: dir => dir === base || ts.sys.directoryExists(dir),
-    readFile: file => file === api ? header : file === probe ? text : ts.sys.readFile(file),
+    readFile: read,
     getCurrentDirectory: () => base,
     getDefaultLibFileName: ts.getDefaultLibFilePath,
   })

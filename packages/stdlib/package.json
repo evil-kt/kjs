@@ -1,0 +1,24 @@
+{
+  "name": "@evil-kt/stdlib",
+  "version": "2.5.0",
+  "description": "Shared Kotlin/JS standard library for kjs (ES2015, ESM)",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "files": ["dist", "NOTICE"],
+  "exports": {
+    ".": {
+      "types": "./dist/stdlib.d.mts",
+      "import": "./dist/stdlib.mjs"
+    },
+    "./per-file": "./dist/per-file.mjs"
+  },
+  "types": "./dist/stdlib.d.mts",
+  "kjsStdlib": {
+    "format": 1,
+    "kotlin": "2.5.0",
+    "target": "es2015",
+    "klib": "./dist/kotlin-stdlib-js.klib",
+    "layout": "./dist/stdlib-layout.klib"
+  }
+}

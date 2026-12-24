@@ -5,8 +5,8 @@ import com.IceCreamQAQ.KVUE.annotation.*
 import com.IceCreamQAQ.KVUE.kvui.*
 import com.IceCreamQAQ.KVUE.vdom.RenderFun
 import com.IceCreamQAQ.KVUE.vdom.knode.style
-import dev.kjs.tables.findBook
-import dev.kjs.tables.reading
+import local.catalog.findBook
+import local.catalog.reading
 
 @VueComponent
 class BookCard : Component() {

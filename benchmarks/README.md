@@ -1,5 +1,15 @@
 # 书架 HMR 测量
 
+[Vite 成员级 HMR](../docs/member-hmr.md)对照相同代码开启与关闭成员筛选的结果。[104 次浏览器记录](kvue-members-browser.csv)包括实际接收更新的模块、模块执行次数、Vue 生命周期计数及 DOM 节点是否保留。
+
+[文件集合与类成员](../docs/source-tree.md)使用同一浏览器会话反复新增、移动、删除 Kotlin 文件，并切换共享类的方法签名。[逐轮记录](kvue-tree-browser.csv)区分 K2 重编、JS 改写、旧文件移除和 Vite 接收方。
+
+[跨文件 ABI 失效](../docs/abi-invalidation.md)覆盖新增顶层函数、切换导入、首次引用其他文件的函数、修改函数签名和 TypeScript 消费的公开签名。可在[逐轮记录](kvue-abi-browser.csv)中对比 K2 编译文件、磁盘产物与 Vite 接收更新的模块。
+
+[直接导入 Kotlin 与跨语言热更新](../docs/kt-imports.md)记录了 65 次浏览器更新，包括普通函数、共享函数、TS 接收 Kotlin 模块，以及 Kotlin 和 TS 双向依赖。[浏览器回执](kvue-imports-browser.csv)与[编译器数据](kvue-imports-compiler.csv)来自同一轮测量。
+
+[按模块与按文件输出对照](../docs/per-file.md)在共享标准库下测量单个 Kotlin 文件的编译、Vite 模块更新与浏览器回执。[内联与共享标准库对照](kvue-stdlib.md)使用相同书架源码，对比三组生产包、常驻增量编译与实际浏览器热更新。下文保留早期编译器的历史数据。
+
 测试使用 macOS arm64、Node 23.11.0、Kotlin 2.5.0、Vue 3.5.44 和 Vite 8.4.4。本机浏览器连接 `127.0.0.1` 上的开发服务。Node 使用缓存的私有 JRE 21，设置 `KJS_OFFLINE=1`，将 `JAVA_HOME`、`GRADLE_USER_HOME` 和 `KVUE_HOME` 指向空位置。
 
 ## 常驻 FIR 和 JS IR · 0.8.0

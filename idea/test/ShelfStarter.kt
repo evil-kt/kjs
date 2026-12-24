@@ -15,6 +15,8 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
@@ -49,7 +51,7 @@ class ShelfStarter : ModernApplicationStarter() {
             check(root.name.startsWith("shelf-") && !File(root, ".idea").exists())
             println("[shelf] importing clean project $root")
             check(PluginManagerCore.isDisabled(PluginId.getId("com.intellij.gradle")))
-            check(!File(root, "tsconfig.json").exists() && !File(root, ".kjs").exists())
+            if (root.name != "shelf-overlay") check(!File(root, "tsconfig.json").exists() && !File(root, ".kjs").exists())
             val project = checkNotNull(ProjectUtil.openOrImportAsync(root.resolve("kotlin.json").toPath(), OpenProjectTask {}))
             check(project.basePath?.let(::File)?.canonicalFile == root)
             println("[shelf] opened, trusted=${TrustedProjects.isProjectTrusted(project)}")
@@ -63,6 +65,31 @@ class ShelfStarter : ModernApplicationStarter() {
             println("[shelf] model received")
             withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
             val model = checkNotNull(sync.imported)
+            if (root.name == "shelf-overlay") {
+                val file = root.resolve("src/HeaderTitle.kt")
+                val expected = file.readText().indexOf("noSuchTitle")
+                check(expected >= 0)
+                println("[overlay] IDEA ready")
+                withTimeout(180_000) {
+                    while (true) {
+                        val matched = withContext(Dispatchers.EDT) {
+                            val editor = FileEditorManager.getInstance(project).selectedTextEditor ?: return@withContext false
+                            val selected = FileDocumentManager.getInstance().getFile(editor.document) ?: return@withContext false
+                            val offset = editor.caretModel.offset
+                            if (selected.path != file.path || offset != expected) return@withContext false
+                            val line = editor.document.getLineNumber(offset)
+                            println("[overlay] selected " + selected.name + ":" + (line+1) + ":" +
+                                (offset-editor.document.getLineStartOffset(line)+1))
+                            true
+                        }
+                        if (matched) break
+                        delay(100)
+                    }
+                }
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root, ".kjs/verified").writeText("OK")
+                exitProcess(0)
+            }
             if (root.name in setOf("shelf-query","shelf-directory")) {
                 suspend fun source(name: String): KtFile {
                     val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/$name.kt")))
@@ -276,6 +303,50 @@ class ShelfStarter : ModernApplicationStarter() {
                 println("[shelf] $name errors: $errors")
                 check(errors.isEmpty()) { "$name: $errors" }
             }
+            check("typescript" !in root.resolve("kotlin.json").readText())
+            val bindings = root.resolve(".kjs-idea/kotlin/bindings").walkTopDown().filter { it.extension == "kt" }
+                .joinToString("\n") { it.readText() }
+            check("package npm.vue" in bindings && "package local.catalog" in bindings)
+            check("fun capitalize(" in bindings && "fun ref(" !in bindings)
+            val cover = files.getValue("BookCover.kt")
+            verifyEditor(project,cover,"import npm.vue.capitalize",listOf(
+                "import local.catalog.<caret>" to listOf("findBook","reading","select"),
+                "import local.readingStatus.<caret>" to listOf("statusLabel"),
+                "import local.extra.<caret>" to listOf("additional"),
+            ))
+            verifyEditor(project,cover,"import npm.vue.capitalize",listOf(
+                "import npm.vue.<caret>" to listOf("capitalize","computed","ref","watch")
+            ), subset = true)
+            val manager = PsiDocumentManager.getInstance(project)
+            val doc = readAction { checkNotNull(manager.getDocument(cover)) }
+            val original = doc.text
+            suspend fun editCover(text: String) = withContext(Dispatchers.EDT) {
+                WriteCommandAction.runWriteCommandAction(project) { doc.setText(text) }
+                manager.commitDocument(doc)
+            }
+            try {
+                val aliased = original.replace("npm.vue.capitalize","npm.vue.capitalize as titleCase")
+                    .replace("capitalize(it)","titleCase(it)")
+                editCover(aliased)
+                check(errors(cover).isEmpty())
+                editCover(aliased.replace("titleCase(it)","titleCase(42.0)"))
+                val issues = errors(cover)
+                check(issues.any { "TS2345" in it }) { issues }
+                println("[shelf] aliased npm import rejected a number: $issues")
+            } finally { editCover(original) }
+            val shelf = files.getValue("Shelf.kt")
+            val shelfDoc = readAction { checkNotNull(manager.getDocument(shelf)) }
+            val savedShelf = shelfDoc.text
+            suspend fun editShelf(text: String) = withContext(Dispatchers.EDT) {
+                WriteCommandAction.runWriteCommandAction(project) { shelfDoc.setText(text) }
+                manager.commitDocument(shelfDoc)
+            }
+            try {
+                editShelf(savedShelf.replace("statusLabel(pages.getValue(key)", "statusLabel(\"bad\""))
+                val jsErrors = errors(shelf)
+                check(jsErrors.any { "TS2345" in it && "bad" in it }) { jsErrors }
+                println("[shelf] JSDoc rejected a string: $jsErrors")
+            } finally { editShelf(savedShelf) }
             verifyEditor(project, files.getValue("BookCard.kt"), "h2(book.title)", listOf(
                 "h2(book.<caret>)" to listOf("author", "initial", "key", "pages", "subtitle", "title"),
                 "h2(reading(bookKey).<caret>)" to listOf("current", "progress", "save"),
@@ -330,6 +401,30 @@ class ShelfStarter : ModernApplicationStarter() {
                 check(roots.sourceRoots.size == 2)
             }
             println("[shelf] saved TS API refresh passed without duplicate roots or libraries")
+            suspend fun waitForBindings(previous: Inference?) {
+                withTimeout(65_000) {
+                    while (sync.client === previous || sync.client == null) {
+                        check(sync.failure == null) { sync.failure.orEmpty() }
+                        delay(250)
+                    }
+                }
+                withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
+            }
+            val before = sync.client
+            val pending = original.replace("import npm.vue.capitalize",
+                "import npm.vue.capitalize\nimport npm.vue.ref as stateOf\nimport local.extra.additional") +
+                "\nprivate fun preview(): Int = stateOf(42).value\nprivate fun jsValue(): Double = additional()\n"
+            editCover(pending)
+            waitForBindings(before)
+            val fresh = sync.client
+            val extraErrors = errors(cover)
+            check(extraErrors.isEmpty()) { extraErrors }
+            verifyEditor(project,cover,"stateOf(42).value",listOf("stateOf(42).<caret>" to listOf("value")))
+            check(root.resolve("src/BookCover.kt").readText() == original)
+            editCover(original)
+            waitForBindings(fresh)
+            check(errors(cover).isEmpty())
+            println("[shelf] unsaved npm and local imports resolved, checked and reverted without writing Kotlin")
             withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
             File(root, ".kjs/verified").writeText("OK")
             println("[shelf] PASS")
@@ -573,7 +668,7 @@ class ShelfStarter : ModernApplicationStarter() {
 
     private suspend fun verifyEditor(project: Project, file: KtFile, target: String,
                                      cases: List<Pair<String, List<String>>>, rejected: String? = null,
-                                     expectedTypes: Map<String, String> = emptyMap()) {
+                                     expectedTypes: Map<String, String> = emptyMap(), subset: Boolean = false) {
         val manager = PsiDocumentManager.getInstance(project)
         val doc = readAction { checkNotNull(manager.getDocument(file)) }
         val editor = withContext(Dispatchers.EDT) { EditorFactory.getInstance().createEditor(doc, project) }
@@ -601,7 +696,7 @@ class ShelfStarter : ModernApplicationStarter() {
                     lookups
                 }
                 println("[kjs] completion " + if (items.size > 20) "${items.size} candidates" else items)
-                check(items.keys.toList() == expected) { "Expected $expected, got $items" }
+                check(if (subset) items.keys.containsAll(expected) else items.keys.toList() == expected) { "Expected $expected, got $items" }
                 for (key in expected) if (key in expectedTypes) check(items[key] == expectedTypes[key]) { items }
                 if (rejected != null) {
                     edit(text.replace("<caret>", rejected))

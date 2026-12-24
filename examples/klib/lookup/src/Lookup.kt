@@ -25,3 +25,9 @@ fun badge(rank: dynamic): jsinfer {
 // Same function name and nested shape as the other package, different outer fields.
 @JsExport
 fun preset() = badge(7)
+
+@JsExport
+fun isEntry(value: Any): Boolean = value is Pair<*, *>
+
+@JsExport
+fun entryRank(value: Pair<String, Int>): Int = value.second

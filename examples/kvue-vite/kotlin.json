@@ -2,11 +2,5 @@
   "$schema": "../../schemas/kotlin.schema.json",
   "name": "shelf",
   "platform": "browser",
-  "include": ["src/**/*.kt"],
-  "typescript": {
-    "api": "src/catalog.ts",
-    "npm": {
-      "vue": ["capitalize", "ref", "unref"]
-    }
-  }
+  "include": ["src/**/*.kt"]
 }

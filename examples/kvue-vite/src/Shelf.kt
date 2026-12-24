@@ -4,9 +4,10 @@ import com.IceCreamQAQ.KVUE.Component
 import com.IceCreamQAQ.KVUE.annotation.VueComponent
 import com.IceCreamQAQ.KVUE.kvui.*
 import com.IceCreamQAQ.KVUE.vdom.RenderFun
-import dev.kjs.tables.findBook
-import dev.kjs.tables.reading
-import dev.kjs.tables.select
+import local.catalog.findBook
+import local.catalog.reading
+import local.catalog.select
+import local.readingStatus.statusLabel
 
 internal val filters = arrayOf("全部", "在读", "想读", "已读完")
 
@@ -18,11 +19,7 @@ class Shelf : Component() {
     private var filter by ref("全部")
     private var editing by ref("")
 
-    private fun status(key: String): String = when (pages.getValue(key)) {
-        0.0 -> "想读"
-        findBook(key).pages -> "已读完"
-        else -> "在读"
-    }
+    private fun status(key: String): String = statusLabel(pages.getValue(key), findBook(key).pages)
 
     private val results by computed {
         books.filter { key ->

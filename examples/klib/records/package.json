@@ -8,7 +8,12 @@
   "exports": { ".": { "types": "./dist/records.d.mts", "import": "./dist/records.mjs" } },
   "types": "./dist/records.d.mts",
   "scripts": { "build": "kjs compile" },
-  "devDependencies": { "kjs": "file:../../.." },
+  "peerDependencies": { "@evil-kt/stdlib": "2.5.0" },
+  "peerDependenciesMeta": { "@evil-kt/stdlib": { "optional": true } },
+  "devDependencies": {
+    "kjs": "file:../../..",
+    "@evil-kt/stdlib": "file:../consumer/vendor/evil-kt-stdlib-2.5.0.tgz"
+  },
   "kjs": {
     "format": 1,
     "kotlin": "2.5.0",

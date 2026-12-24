@@ -1,13 +1,16 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
+import { gzipSync } from "node:zlib"
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import test from "node:test"
-import { createServer } from "vite"
+import { build as viteBuild, createServer } from "vite"
 import { installConsumer, stageConsumer, stageTypeScript } from "../scripts/klib.mjs"
 import { developmentSession } from "../tool/index.mjs"
 import { openIdeaProject } from "../tool/idea.mjs"
+import { locate } from "../lib/packages.js"
 
 const read = path => readFileSync(path,"utf8")
 const write = (path, data) => writeFileSync(path,typeof data === "string" ? data : JSON.stringify(data))
@@ -29,6 +32,9 @@ test("the same two npm tarballs support TypeScript 6 and Kotlin in unrelated pro
     assert.ok(!existsSync(join(client,"node_modules/kjs")))
     assert.ok(!existsSync(join(client,"kotlin.json")))
     assert.match(invoke(client,tsc,"--version"),/Version 6\./)
+    const runtime = join(client,"node_modules/@evil-kt/stdlib/dist")
+    for (const name of readdirSync(runtime)) if (name.endsWith(".klib"))
+      renameSync(join(runtime,name),join(root,name))
     for (const name of ["records","lookup"]) {
       const pkg = join(client,"node_modules/@kjs-example",name)
       const manifest = JSON.parse(read(join(pkg,"package.json")))
@@ -37,14 +43,18 @@ test("the same two npm tarballs support TypeScript 6 and Kotlin in unrelated pro
       const types = read(join(pkg,manifest.types))
       assert.doesNotMatch(types, leaks)
       assert.doesNotMatch(types, /class Pair\b|\bany\b/)
+      assert.match(types,/import type \{ Pair \} from "@evil-kt\/stdlib"/)
+      const js = read(join(pkg,manifest.exports["."].import))
+      assert.match(js,/from "@evil-kt\/stdlib"/)
+      assert.doesNotMatch(js,/class Pair\b|kotlin-kotlin-stdlib|function initMetadataForClass|__kjsStdlibPairLayout|\.kjs\/stage-/)
       renameSync(join(pkg,"dist",name+".klib"), join(root,name+".klib"))
       assert.deepEqual(readdirSync(join(pkg,"dist")).sort(),[name+".d.mts",name+".mjs"])
     }
     invoke(client,tsc)
-    assert.equal(invoke(client,"dist/main.js").trim(), "Ada/4 KJS/7 editor")
+    assert.equal(invoke(client,"dist/main.js").trim(), "Ada/4 KJS/7 editor\nShared Kotlin Pair Ada 4")
     const names = invoke(client,"--input-type=module","-e",
       'import * as r from "@kjs-example/records"; console.log(Object.keys(r).sort().join(","))')
-    assert.equal(names.trim(), "preset,record")
+    assert.equal(names.trim(), "entry,preset,record")
   })
 
   await t.test("check actual TS diagnostics with all expected-error comments removed", () => {
@@ -55,11 +65,56 @@ test("the same two npm tarballs support TypeScript 6 and Kotlin in unrelated pro
     write(file,original)
     assert.notEqual(run.status,0)
     const diagnostics = run.stdout.split("\n").filter(l=>l.includes("error TS"))
-    assert.equal(diagnostics.length,10,run.stdout)
+    assert.equal(diagnostics.length,12,run.stdout)
     assert.ok(diagnostics.every(line=>line.includes("inference.test.ts(")),run.stdout)
     for (const code of [2339,2345,2322,2540,18048]) assert.match(run.stdout,new RegExp("TS"+code+":"))
     assert.match(run.stdout,/email/)
     console.log("tsc diagnostics",diagnostics.map(l=>l.match(/error (TS\d+)/)[1]).join(" "))
+  })
+
+  await t.test("Node and Vite share Pair and Kotlin rejects an instance from a second runtime", async t => {
+    const modules = join(client,"node_modules")
+    const runtime = join(modules,"@evil-kt/stdlib/dist/stdlib.mjs")
+    const installed = realpathSync(runtime)
+    for (const module of ["records","lookup"]) {
+      const pkg = join(modules,"@kjs-example",module)
+      const dep = JSON.parse(read(join(pkg,"package.json")))
+      assert.equal(dep.peerDependencies["@evil-kt/stdlib"],"2.5.0")
+      assert.ok(!existsSync(join(pkg,"node_modules/@evil-kt/stdlib")))
+      assert.equal(join(locate(pkg, "@evil-kt/stdlib"),"dist/stdlib.mjs"),installed)
+    }
+    const load = path => import(pathToFileURL(path))
+    const {Pair} = await load(runtime)
+    const a = await load(join(modules,"@kjs-example/records/dist/records.mjs"))
+    const b = await load(join(modules,"@kjs-example/lookup/dist/lookup.mjs"))
+    const item = a.entry("shared",12)
+    assert.equal(item.constructor,Pair)
+    assert.equal(b.isEntry(item),true)
+    assert.equal(b.entryRank(item),12)
+    assert.equal(b.isEntry({first:"shared",second:12}),false)
+    const other = await import(pathToFileURL(runtime).href+"?second-copy")
+    assert.notEqual(other.Pair,Pair)
+    assert.equal(b.isEntry(new other.Pair("shared",12)),false)
+    // vite.build sets NODE_ENV=production. Do not let it suppress the
+    // Kotlin consumer's devDependencies when the next test runs npm ci.
+    const previous = process.env.NODE_ENV
+    t.after(() => {
+      if (previous === undefined) delete process.env.NODE_ENV
+      else process.env.NODE_ENV = previous
+    })
+    const result = await viteBuild({root:client,configFile:false,logLevel:"error",
+      build:{write:false,target:"es2020",minify:true,rolldownOptions:{input:join(client,"src/main.ts")}}})
+    const chunks = result.output.filter(x=>x.type==="chunk")
+    assert.equal(chunks.length,1)
+    const [chunk] = chunks
+    assert.equal(chunk.moduleIds.filter(p=>p.endsWith("/@evil-kt/stdlib/dist/stdlib.mjs")).length,1)
+    assert.deepEqual(chunk.imports,[])
+    const file = join(client,"vite.mjs")
+    write(file,chunk.code)
+    assert.match(invoke(client,file),/Shared Kotlin Pair Ada 4/)
+    const bytes = Buffer.byteLength(chunk.code), gzip = gzipSync(chunk.code).length
+    console.log("[stdlib] Vite bytes", bytes, "gzip", gzip)
+    assert.ok(bytes < 14000 && gzip < 4000, "unrelated stdlib code retained in the two-package app")
   })
 
   await t.test("Kotlin facade exports retain positional rows, nested imported types, names and ordinary declarations", async () => {
@@ -159,7 +214,7 @@ profile.email`)
       root, configFile:false, appType:"custom", logLevel:"error",
       server:{ middlewareMode:true, hmr:false, watch:null },
       optimizeDeps:{noDiscovery:true},
-      resolve:{alias:{ "virtual:kjs-api":join(root,"src/catalog.ts"), "virtual:kotlin":first.js }}
+      resolve:{alias:{ ...first.localModules, "virtual:kotlin":first.js }}
     })
     try {
       const app = await server.ssrLoadModule("/.kjs/dev/shelf.mjs")

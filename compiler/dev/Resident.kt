@@ -18,7 +18,7 @@ import org.jetbrains.kotlin.ir.IrBuiltIns
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.backend.js.*
 import org.jetbrains.kotlin.ir.backend.js.ic.*
-import org.jetbrains.kotlin.ir.backend.js.transformers.irToJs.JsIrProgramFragments
+import org.jetbrains.kotlin.ir.backend.js.transformers.irToJs.*
 import org.jetbrains.kotlin.ir.backend.js.utils.serialization.deserializeJsIrProgramFragment
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.declarations.impl.IrModuleFragmentImpl
@@ -41,7 +41,17 @@ private typealias Context = PlatformDependentICContext<JsModuleArtifact, JsSrcFi
 // Kotlin 2.5.0 JS IC normally discards the linker graph after producing the
 // fragments. Intercept the real IC pipeline at the last pre-lowering boundary.
 // A Resident belongs to a single compiler process and a single set of KLIBs.
-internal class Resident(private val delegate: JsICContext = JsICContext(JsGenerationGranularity.PER_MODULE)) : Context by delegate {
+internal class Resident(
+    private val fileIndex: File? = null,
+    private val granularity: JsGenerationGranularity = if (fileIndex != null) JsGenerationGranularity.PER_FILE else JsGenerationGranularity.PER_MODULE,
+    private val delegate: JsICContext = JsICContext(granularity)
+) : Context by delegate {
+    private var fileEmitter: FileEmitter? = null
+    var emitted: List<String> = emptyList()
+        private set
+    var deleted: List<String> = emptyList()
+        private set
+    private val fileSymbols = mutableMapOf<String,MutableSet<IdSignature>>()
     private lateinit var backend: JsIrBackendContext
     private val symbols = mutableMapOf<IdSignature, IrSymbol>()
     private val defaults = mutableMapOf<IrFunction, Map<Int, IrExpressionBody>>()
@@ -58,6 +68,12 @@ internal class Resident(private val delegate: JsICContext = JsICContext(JsGenera
         val compiler = delegate.createCompiler(mainModule, irBuiltIns, configuration, context)
         return IrCompilerICInterface { modules, dirty ->
             val collect = object : IrVisitorVoid() {
+                private var path: String? = null
+                override fun visitFile(declaration: IrFile) {
+                    path = declaration.fileEntry.name.takeIf { declaration.module === mainModule }
+                    declaration.acceptChildrenVoid(this)
+                    path = null
+                }
                 override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
                 override fun visitDeclarationReference(expression: IrDeclarationReference) {
                     val symbol = expression.symbol
@@ -66,7 +82,10 @@ internal class Resident(private val delegate: JsICContext = JsICContext(JsGenera
                 }
                 override fun visitDeclaration(declaration: IrDeclarationBase) {
                     val symbol = declaration.symbol
-                    symbol.signature?.let { if (it.isPubliclyVisible) symbols[it] = symbol }
+                    symbol.signature?.let { id -> if (id.isPubliclyVisible) {
+                        symbols[id] = symbol
+                        path?.let { fileSymbols.getOrPut(it) { mutableSetOf() } += id }
+                    } }
                     if (declaration is IrOverridableDeclaration<*> && declaration.isFakeOverride)
                         symbol.signature?.let { inherited.add(it) }
                     if (declaration is IrFunction) {
@@ -104,15 +123,31 @@ internal class Resident(private val delegate: JsICContext = JsICContext(JsGenera
         }
         check(pipeline.execute(args, Services.EMPTY, messages) == ExitCode.OK)
         archived.clear()
+        if (fileIndex != null) fileEmitter = FileEmitter(backend.configuration, artifacts, fileIndex)
     }
 
-    fun refresh(klib: File, changed: String, fragment: SerializedIrFile? = null): List<Long> {
+    private fun forget(paths: Set<String>) {
+        for (path in paths) for (id in fileSymbols.remove(path).orEmpty()) {
+            (symbols.remove(id)?.owner as? IrFunction)?.let(defaults::remove)
+            inherited.remove(id)
+        }
+    }
+
+    fun refresh(klib: File, changed: Set<String>, fragments: List<SerializedIrFile>?, exports: Set<String>,
+                removed: Set<String>): List<Long> {
         val before = System.nanoTime()
+        if (changed.isEmpty()) {
+            val emitter = checkNotNull(fileEmitter)
+            emitted = emitter.update(emptyMap(),exports,removed)
+            deleted = emitter.deleted
+            forget(removed)
+            return listOf(0L,0L,(System.nanoTime()-before)/1_000_000)
+        }
         // Only the dirty file is needed. Keep the module identity and ABI from
         // the original library when the frontend supplied an in-memory fragment.
-        val library = if (fragment != null) checkNotNull(backend.irModule.kotlinLibrary)
+        val library = if (fragments != null) checkNotNull(backend.irModule.kotlinLibrary)
             else KlibLoader { libraryPaths(listOf(klib.absolutePath)) }.load().librariesStdlibFirst.single()
-        val ir = if (fragment != null) klibIrComponentFromFiles(listOf(fragment)) else library.irOrFail
+        val ir = if (fragments != null) klibIrComponentFromFiles(fragments) else library.irOrFail
         val factory = backend.irFactory
         val table = SymbolTable(null, factory)
         val module = IrModuleFragmentImpl(backend.irModule.descriptor)
@@ -120,39 +155,80 @@ internal class Resident(private val delegate: JsICContext = JsICContext(JsGenera
         val interner = IrInterningService()
         val referenced = mutableSetOf<IrFunction>()
         val entries = FileEntryDeserializer(interner)
-        val file = (factory.stageController as WholeWorldStageController).withInitialIr {
-            (0 until ir.irFileCount).firstNotNullOf { i ->
+        val owners = mutableMapOf<IdSignature,IrSymbolDeserializer>()
+        val freshSymbols = mutableMapOf<String,MutableMap<IdSignature,IrSymbol>>()
+        val freshDefaults = mutableMapOf<IrFunction, Map<Int,IrExpressionBody>>()
+        val freshInherited = mutableSetOf<IdSignature>()
+        val files = (factory.stageController as WholeWorldStageController).withInitialIr {
+            // Register the entire dirty group before reading any bodies.
+            // A caller may precede the declaration, including in cycles.
+            val sources = (0 until ir.irFileCount).mapNotNull { i ->
                 val proto = ProtoFile.parseFrom(ir.irFile(i).codedInputStream, ExtensionRegistryLite.getEmptyRegistry())
                 val reader = IrLibraryFileFromBytes(IrKlibBytesSource(ir, i))
                 val f = reader.createFile(module, proto, entries)
-                if (f.fileEntry.name != changed) return@firstNotNullOf null
+                if (f.fileEntry.name !in changed) return@mapNotNull null
                 module.files.add(f)
-                lateinit var local: IrSymbolDeserializer
-                lateinit var source: IrFileDeserializerImpl
-                local = IrSymbolDeserializer(table, reader, f.symbol, {}, interner,
+                val local = IrSymbolDeserializer(table, reader, f.symbol, {}, interner,
                     deserializedSymbolPostProcessor = { s, sig, owner ->
                         if (sig.isLocal) s.privateSignature = IdSignature.CompositeSignature(IdSignature.FileSignature(owner), sig)
                         s
                     }) { signature, kind ->
-                    if (signature !in inherited && signature.topLevelSignature() in source.reversedSignatureIndex)
-                        local.deserializeSymbolWithOwnerInCurrentFile(signature, kind)
+                    val owner = owners[signature.topLevelSignature()]
+                    if (signature !in inherited && owner != null)
+                        owner.deserializeSymbolWithOwnerInCurrentFile(signature, kind)
                     else (symbols[signature] ?: error("Missing external symbol $signature")).also {
                         (it.owner as? IrFunction)?.let(referenced::add)
                     }
                 }
                 val declarations = IrDeclarationDeserializer(backend.irBuiltIns.unitType, backend.irBuiltIns.nothingType, table, factory,
                     reader, f, IrDeserializationSettings(), local, { _, _ -> }, { true }, null, interner, entries)
-                source = IrFileDeserializerImpl(f, reader, proto, local, declarations)
+                val source = IrFileDeserializerImpl(f, reader, proto, local, declarations)
+                for (id in source.reversedSignatureIndex.keys) owners[id] = local
+                source
+            }
+            check(sources.size == changed.size) { "Missing dirty IR input" }
+            for (source in sources) {
                 source.deserializeFileImplicitDataIfFirstUse()
                 source.reversedSignatureIndex.keys.forEach { source.deserializeDeclaration(it) }
-                f
             }
+            // Fake overrides are synthesized by the initial linker and are
+            // absent from a single serialized source fragment. Retain their
+            // bound symbols while the owning class survives, even on a move.
+            // Supertype/layout changes go through a fresh link in SourceAbi.
+            val paths = sources.associate { it.symbolDeserializer to it.file.fileEntry.name }
+            for (path in changed + removed) for (id in fileSymbols[path].orEmpty()) {
+                if (id !in inherited) continue
+                val owner = owners[id.topLevelSignature()] ?: continue
+                val symbol = symbols.getValue(id)
+                freshSymbols.getOrPut(paths.getValue(owner)) { mutableMapOf() }[id] = symbol
+                freshInherited.add(id)
+                (symbol.owner as? IrFunction)?.let { fn -> defaults[fn]?.let { freshDefaults[fn] = it } }
+            }
+            if (fileEmitter != null) for (source in sources) {
+                val next = freshSymbols.getOrPut(source.file.fileEntry.name) { mutableMapOf() }
+                source.file.acceptChildrenVoid(object : IrVisitorVoid() {
+                    override fun visitElement(element: IrElement) = element.acceptChildrenVoid(this)
+                    override fun visitDeclaration(declaration: IrDeclarationBase) {
+                        val id = declaration.symbol.signature
+                        if (id != null && id.isPubliclyVisible) {
+                            next[id] = declaration.symbol
+                            if (declaration is IrOverridableDeclaration<*> && declaration.isFakeOverride) freshInherited.add(id)
+                            if (declaration is IrFunction) {
+                                val values = declaration.parameters.mapIndexedNotNull { i,p -> p.defaultValue?.let { i to it } }.toMap()
+                                if (values.isNotEmpty()) freshDefaults[declaration] = values
+                            }
+                        }
+                        declaration.acceptChildrenVoid(this)
+                    }
+                })
+            }
+            sources.map { it.file }
         }
         val loaded = System.nanoTime()
         // JS default-argument lowering removes default values. Expose their
         // presence to the injector for this round and always undo it afterwards.
         val restored = mutableListOf<IrValueParameter>()
-        val fragments = try {
+        val generated = try {
             for (fn in referenced) for ((i, value) in defaults[fn].orEmpty()) {
                 val param = fn.parameters[i]
                 if (param.defaultValue == null) {
@@ -160,17 +236,31 @@ internal class Resident(private val delegate: JsICContext = JsICContext(JsGenera
                     restored.add(param)
                 }
             }
-            JsIrCompilerWithIC(module, backend, JsGenerationGranularity.PER_MODULE)
-                .compile(listOf(module), listOf(file)).single().invoke()
+            JsIrCompilerWithIC(module, backend, granularity)
+                .compile(listOf(module), files).map { it() }
         } finally {
             restored.forEach { it.defaultValue = null }
         }
         val lowered = System.nanoTime()
+        check(generated.size == files.size)
+        fileEmitter?.let {
+            emitted = it.update(files.map { f -> f.fileEntry.name }.zip(generated).toMap(),exports,removed)
+            deleted = it.deleted
+            forget(changed + removed)
+            inherited.addAll(freshInherited)
+            for ((path,functions) in freshSymbols) {
+                symbols.putAll(functions)
+                fileSymbols[path] = functions.keys.toMutableSet()
+            }
+            defaults.putAll(freshDefaults)
+            return listOf(loaded - before, lowered - loaded, System.nanoTime() - lowered).map { it / 1_000_000 }
+        }
         val main = artifacts.last()
-        check(main.fileArtifacts.any { it.srcFilePath == changed })
+        val path = changed.single()
+        check(main.fileArtifacts.any { it.srcFilePath == path })
         // The JS cross-module resolver mutates ASTs during assembly. Keep only
         // pristine serialized overrides, one per touched file since priming.
-        changes[changed] = ByteArrayOutputStream().also { fragments.serialize(it) }.toByteArray()
+        changes[path] = ByteArrayOutputStream().also { generated.single().serialize(it) }.toByteArray()
         val fresh = JsModuleArtifact(backend.irModule.name.asString(), main.fileArtifacts.map { original ->
             val path = original.srcFilePath
             changes[path]?.let { JsSrcFileArtifact(path, deserializeJsIrProgramFragment(it)) } ?: original

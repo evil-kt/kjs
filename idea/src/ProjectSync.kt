@@ -19,6 +19,14 @@ import com.intellij.openapi.application.writeAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.editor.event.DocumentEvent
+import com.intellij.openapi.editor.event.DocumentListener
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorOpenRequest
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.wm.WindowManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.util.text.StringUtil
@@ -129,6 +137,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     @Volatile private var process: Process? = null
     private var listening = false
     private var delayed: Job? = null
+    private var editorRefresh: Job? = null
+    private var editorImports: Map<String,String> = emptyMap()
     private var lastInputs: ByteArray? = null
 
     @Synchronized
@@ -136,6 +146,13 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         if (!listening) {
             listening = true
             val bus = ApplicationManager.getApplication().messageBus.connect(this)
+            EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
+                override fun documentChanged(event: DocumentEvent) {
+                    val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
+                    if (file.extension != "kt" || models.none { model -> model.kotlinFiles.any { it.path == file.path } }) return
+                    schedule(root, 650, editorOnly = true)
+                }
+            }, this)
             bus.subscribe(TrustedProjectsListener.TOPIC, object : TrustedProjectsListener {
                 override fun onProjectTrusted(project: Project) {
                     if (project === this@ProjectSync.project) schedule(root, 0)
@@ -158,10 +175,40 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         if (TrustedProjects.isProjectTrusted(project)) schedule(root, 0)
     }
 
+    // Request only new imports. For the current model, aliases and removals
+    // already resolve against K2's live document. A save replaces the model
+    // with the exact on-disk set. No editor contents go to the Vite process.
+    private suspend fun additions(): Map<String,String> {
+        val files = models.flatMap { it.kotlinFiles }.associateBy { it.path }
+        val buffers = readAction {
+            val manager = FileDocumentManager.getInstance()
+            manager.unsavedDocuments.mapNotNull { doc ->
+                val file = files[manager.getFile(doc)?.path] ?: return@mapNotNull null
+                file to doc.immutableCharSequence.toString()
+            }
+        }
+        val result = mutableMapOf<String,String>()
+        for ((file,text) in buffers) {
+            if (!file.isFile || "import" !in text) continue
+            val saved = file.readText().replace("\r\n","\n")
+            val extra = readAction {
+                val factory = KtPsiFactory(project,false)
+                fun imports(source: String) = factory.createFile(source).importDirectives.mapNotNull { directive ->
+                    val target = directive.importedFqName ?: return@mapNotNull null
+                    if (target.asString().substringBefore('.') !in setOf("local","npm","node")) return@mapNotNull null
+                    directive.importedReference?.text?.let { "import " + it + if (directive.isAllUnder) ".*" else "" }
+                }.toSet()
+                imports(text) - imports(saved)
+            }
+            if (extra.isNotEmpty()) result[file.path] = extra.sorted().joinToString("\n")
+        }
+        return result
+    }
+
     @Synchronized
-    private fun schedule(root: File, delayMs: Long) {
-        delayed?.cancel()
-        delayed = scope.launch(Dispatchers.IO) {
+    private fun schedule(root: File, delayMs: Long, editorOnly: Boolean = false) {
+        if (editorOnly) editorRefresh?.cancel() else delayed?.cancel()
+        val refresh = scope.launch(Dispatchers.IO) {
             delay(delayMs)
             lock.withLock {
                 try {
@@ -170,13 +217,16 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         disconnect()
                         return@withLock
                     }
-                    if (delayMs > 0 && process?.isAlive == true && failure == null && inputs(root).contentEquals(lastInputs)) {
+                    val extra = additions()
+                    if (editorOnly && extra == editorImports) return@withLock
+                    if (!editorOnly && delayMs > 0 && extra == editorImports && process?.isAlive == true && failure == null && inputs(root).contentEquals(lastInputs)) {
                         skippedSyncs++
                         return@withLock
                     }
                     failure = null
-                    sync(root)
-                    lastInputs = inputs(root)
+                    sync(root, extra)
+                    editorImports = extra
+                    if (!editorOnly) lastInputs = inputs(root)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -188,6 +238,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 }
             }
         }
+        if (editorOnly) editorRefresh = refresh else delayed = refresh
     }
 
     // Use exactly the CLI's PSI rule for edits that leave generated declarations
@@ -215,7 +266,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         return hash.digest()
     }
 
-    private suspend fun sync(root: File) {
+    private suspend fun sync(root: File, extra: Map<String,String>) {
         check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
         val pkg = manifest(root)
         if (!isProject(root)) return
@@ -228,11 +279,19 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         check(bridge != null && bridge.isFile) { "Install kjs with npm ci, then use Tools → Sync kjs Project." }
         val node = System.getenv("KJS_NODE") ?: PathEnvironmentVariableUtil.findInPath("node")?.absolutePath ?: "node"
         val child = ProcessBuilder(node, bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
+            environment()["KJS_IDEA_NAVIGATION"] = "1"
+            environment().remove("KJS_IDEA_IMPORTS")
+            if (extra.isNotEmpty()) environment()["KJS_IDEA_IMPORTS"] = "1"
             PropertiesComponent.getInstance(project).getValue(ENV_KEY)?.let { environment()["KJS_IDEA_ENV"] = it }
             environment().remove("KJS_SOCKET")
         }.start()
         val reader = child.inputStream.bufferedReader()
         try {
+            if (extra.isNotEmpty()) {
+                val payload = JsonObject().apply { extra.forEach { (path,text) -> addProperty(path,text) } }
+                child.outputStream.write((payload.toString()+"\n").toByteArray())
+                child.outputStream.flush()
+            }
             val tail = ArrayDeque<String>()
             suspend fun next(): JsonObject? {
                 while (true) {
@@ -307,6 +366,11 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         val event = next() ?: break
                         if (process !== child) break
                         when (event["event"].asString) {
+                            "navigate" -> {
+                                try { navigate(child,event) }
+                                catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { log.warn("Cannot open kjs diagnostic", e) }
+                            }
                             "types" -> {
                                 val path = event["path"].asString
                                 fs.refreshAndFindFileByPath(path)
@@ -329,6 +393,25 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         }
     }
 
+    private suspend fun navigate(child: Process, event: JsonObject) {
+        val file = File(event["file"].asString)
+        if (file.extension != "kt" || file.canonicalFile != file || models.none { file in it.kotlinFiles }) return
+        val target = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file) ?: return
+        val document = readAction { FileDocumentManager.getInstance().getDocument(target) } ?: return
+        withContext(Dispatchers.EDT) {
+            if (project.isDisposed || process !== child || !TrustedProjects.isProjectTrusted(project)) return@withContext
+            val line = event["line"].asInt - 1
+            val column = event["column"].asInt - 1
+            if (line !in 0 until document.lineCount || column < 0) return@withContext
+            val start = document.getLineStartOffset(line)
+            val offset = start + column.coerceAtMost(document.getLineEndOffset(line) - start)
+            val descriptor = OpenFileDescriptor(project, target, offset)
+            FileEditorManager.getInstance(project).openTextEditor(descriptor, FileEditorOpenRequest.withFocus(true))
+            if (!ApplicationManager.getApplication().isHeadlessEnvironment)
+                WindowManager.getInstance().getFrame(project)?.toFront()
+        }
+    }
+
     private fun stop(child: Process) {
         runCatching { child.outputStream.close() }
         if (child.isAlive) child.onExit().orTimeout(4, TimeUnit.SECONDS).exceptionally {
@@ -337,6 +420,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     }
 
     private fun disconnect() {
+        editorImports = emptyMap()
         clients = emptyMap()
         models = emptyList()
         environments = emptyList()

@@ -22,6 +22,12 @@ import org.jetbrains.kotlin.config.*
 import org.jetbrains.kotlin.diagnostics.impl.DiagnosticsCollectorImpl
 import org.jetbrains.kotlin.fir.*
 import org.jetbrains.kotlin.fir.analysis.checkers.CliOnlyLanguageVersionSettingsCheckers
+import org.jetbrains.kotlin.fir.declarations.FirFile
+import org.jetbrains.kotlin.fir.declarations.FirNamedFunction
+import org.jetbrains.kotlin.fir.declarations.FirProperty
+import org.jetbrains.kotlin.fir.declarations.FirCallableDeclaration
+import org.jetbrains.kotlin.fir.declarations.FirRegularClass
+import org.jetbrains.kotlin.fir.types.*
 import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrar
 import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrarAdapter
 import org.jetbrains.kotlin.fir.pipeline.*
@@ -41,22 +47,79 @@ import org.jetbrains.kotlin.library.SerializedIrFile
 
 // One resolved project and its library sessions live as long as the PSI
 // declaration contract. Never re-resolve a mutable FirFile from an older round.
-internal class FirWorkspace : IncrementalDataProvider {
+internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvider {
     override val compiledPackageParts = mutableMapOf<File, TranslationResultValue>()
     override val serializedIrFiles = mutableMapOf<File, IrTranslationResultValue>()
     override val serializedIrInlineFiles = mutableMapOf<File, IrTranslationResultValue>()
     private lateinit var base: WebFrontendPipelineArtifact
     private val seed get() = base.frontendOutput.outputs.single()
-    val sourceCount get() = seed.fir.size
+    val sourceCount get() = current.size
     val libraryCount get() = seed.session.moduleData.dependencies.map { it.session }.distinct().size
     private var view: Pair<Set<File>, FirSymbolProvider>? = null
     private val pending = linkedSetOf<File>()
+    private val results = mutableMapOf<File,Map<Lookup,ConeKotlinType>>()
+    private val current = mutableMapOf<File,FirFile>()
+    val initialLookups = SourceLookups()
 
-    data class Round(val files: List<File>, val fragment: SerializedIrFile?, val stages: List<Long>)
+    // An inferred expression body is safe to omit from the PSI contract only
+    // if we re-check its type against the original session before IR lowering.
+    // Leave overloads, type parameters, projections and complex results cold.
+    class ResultChanged : RuntimeException()
+    fun checkedResults(file: File) = results[file].orEmpty().keys
+        .filter { it.scope == current[file]?.packageDirective?.packageFqName?.asString() }
+        .mapTo(mutableSetOf()) { it.name }
+    @OptIn(org.jetbrains.kotlin.fir.declarations.DirectDeclarationsAccess::class)
+    private fun simpleResults(file: FirFile): Map<Lookup,ConeKotlinType> {
+        val allowed = setOf("kotlin.String","kotlin.Boolean","kotlin.Byte","kotlin.Short","kotlin.Int",
+            "kotlin.Long","kotlin.Float","kotlin.Double","kotlin.Char","kotlin.Unit")
+        val functions = (file.declarations + file.declarations.filterIsInstance<FirRegularClass>().flatMap { it.declarations })
+            .filterIsInstance<FirCallableDeclaration>().filter { it is FirNamedFunction || it is FirProperty }
+            .groupBy {
+                val id = checkNotNull(it.symbol.callableId)
+                Lookup(id.classId?.asSingleFqName()?.asString() ?: id.packageName.asString(),id.callableName.asString())
+            }
+        return buildMap {
+            for ((name, overloads) in functions) {
+                val fn = overloads.singleOrNull() ?: continue
+                val type = (fn.returnTypeRef as? FirResolvedTypeRef)?.coneType as? ConeClassLikeType ?: continue
+                if (type.attributes.none() && type.classId?.asSingleFqName()?.asString() in allowed)
+                    put(name,type)
+            }
+        }
+    }
+
+    data class Round(val files: List<File>, val fragments: List<SerializedIrFile>?, val stages: List<Long>,
+                     val lookups: SourceLookups, val resolved: List<FirFile>)
+
+    fun accept(round: Round, plan: SourceAbi.Plan) {
+        // A body-only edit leaves the cached declaration environment valid.
+        if (plan.names.isEmpty() && plan.edits.isEmpty() && plan.removed.isEmpty()) return
+        for (path in plan.removed) {
+            current.remove(path)
+            results.remove(path)
+            pending.remove(path)
+            compiledPackageParts.remove(path)
+            serializedIrFiles.remove(path)
+            serializedIrInlineFiles.remove(path)
+        }
+        for (file in round.resolved) {
+            val path = File(checkNotNull(file.sourceFile?.path))
+            if (path !in plan.edits && simpleResults(file) == results[path]) continue
+            current[path] = file
+            results[path] = simpleResults(file)
+        }
+        view = null
+    }
 
     fun prime(js: K2JSCompiler, args: K2JSCompilerArguments, files: List<File>, messages: MessageCollector, disposable: Disposable) {
         val result = IncrementalResultsConsumerImpl()
         val services = Services.Builder().apply { register(IncrementalResultsConsumer::class.java, result) }.build()
+        val trace = object : PipelinePhase<ConfigurationPipelineArtifact, ConfigurationPipelineArtifact>("RecordLookups") {
+            override fun executePhase(input: ConfigurationPipelineArtifact): ConfigurationPipelineArtifact {
+                if (perFile) input.configuration.lookupTracker = initialLookups
+                return input
+            }
+        }
         val capture = object : PipelinePhase<WebFrontendPipelineArtifact, WebFrontendPipelineArtifact>("RetainFir") {
             override fun executePhase(input: WebFrontendPipelineArtifact): WebFrontendPipelineArtifact {
                 base = input
@@ -66,7 +129,7 @@ internal class FirWorkspace : IncrementalDataProvider {
         val pipeline = object : AbstractCliPipeline<K2JSCompilerArguments>() {
             override val defaultPerformanceManager = js.defaultPerformanceManager
             override fun createCompoundPhase(arguments: K2JSCompilerArguments) =
-                JsConfigurationPhase then WebFrontendPipelinePhase then capture then
+                JsConfigurationPhase then trace then WebFrontendPipelinePhase then capture then
                     FrontendFilesForPluginsGenerationPipelinePhase() then WebFir2IrPipelinePhase then
                     WebKlibInliningPipelinePhase then WebKlibSerializationPipelinePhase
         }
@@ -75,6 +138,10 @@ internal class FirWorkspace : IncrementalDataProvider {
         val code = pipeline.executeAndReturnPipeLineArtifact(args, services, messages, disposable).exitCode
         check(code == ExitCode.OK && !messages.hasErrors()) { "Kotlin frontend failed: $code" }
         save(result)
+        for (file in seed.fir) file.sourceFile?.path?.let {
+            current[File(it)] = file
+            if (perFile) results[File(it)] = simpleResults(file)
+        }
         check(serializedIrFiles.keys.containsAll(files)) { "Incomplete FIR workspace" }
     }
 
@@ -93,10 +160,7 @@ internal class FirWorkspace : IncrementalDataProvider {
         val source = parent.firProvider as FirProviderImpl
         val clean = view?.takeIf { it.first == dirty }?.second ?: run {
             val index = FirProviderImpl(parent, source.kotlinScopeProvider)
-            for (file in seed.fir) {
-                val path = file.sourceFile?.path
-                if (path == null || File(path) !in dirty) index.recordFile(file)
-            }
+            for ((path,file) in current) if (path !in dirty) index.recordFile(file)
             index.symbolProvider.also { view = dirty to it }
         }
         fun filtered(provider: FirSymbolProvider): FirSymbolProvider {
@@ -110,34 +174,59 @@ internal class FirWorkspace : IncrementalDataProvider {
         session.register(DEPENDENCIES_SYMBOL_PROVIDER_QUALIFIED_KEY, filtered(session.dependenciesSymbolProvider))
     }
 
-    fun update(edits: List<File>, messages: MessageCollector, memory: Boolean): Round {
+    fun update(edits: List<File>, messages: MessageCollector, memory: Boolean,
+               abi: SourceAbi? = null, plan: SourceAbi.Plan? = null): Round {
         val start = System.nanoTime()
         // A disk rebase has to include every in-memory change since the last archive.
         val dirty = if (memory) edits else (edits + pending).distinct()
+        if (dirty.isEmpty() && plan != null && plan.removed.isNotEmpty())
+            return Round(emptyList(),emptyList(),listOf(0L,0L,0L,0L),SourceLookups(),emptyList())
         val result = IncrementalResultsConsumerImpl()
         val collector = DiagnosticsCollectorImpl()
+        val tracker = SourceLookups()
         val config = base.configuration.copy().apply {
             messageCollector = messages
+            if (perFile) lookupTracker = tracker
             diagnosticsCollector = collector
             incrementalResultsConsumer = result
             incrementalDataProvider = this@FirWorkspace
         }
         val parent = seed.session
         val old = parent.moduleData
-        val module = FirSourceModuleData(old.name, old.dependencies, old.dependsOnDependencies, old.friendDependencies + old, old.platform)
+        val friends = (old.friendDependencies + old).toMutableList()
+        val module = FirSourceModuleData(old.name, old.dependencies, old.dependsOnDependencies, friends, old.platform)
         @Suppress("UNCHECKED_CAST")
         val plugins = config.extensionsStorage!![FirExtensionRegistrarAdapter] as List<FirExtensionRegistrar>
         val session = FirJsSessionFactory.createSourceSession(module, plugins, config, KmpModuleKind.SingleModule) {
             registerComponent(FirBuiltinSyntheticFunctionInterfaceProvider::class, parent.syntheticFunctionInterfacesSymbolProvider)
             useCheckers(CliOnlyLanguageVersionSettingsCheckers)
         }
-        bindCleanSources(session, dirty.toSet())
+        val excluded = dirty.toSet() + plan?.removed.orEmpty()
+        bindCleanSources(session, excluded)
+        // Only grant internal visibility after the provider graph is built.
+        // Including an older edit session as a provider would bring all its
+        // previous overloads back, even for files excluded from the view.
+        friends.addAll(current.filterKeys { it !in excluded }.values.map { it.moduleData }.distinct().filter { it !== old })
         val opened = System.nanoTime()
         try {
             val output = buildResolveAndCheckFirViaLightTree(session, dirty.map(::KtIoFileSourceFile), collector, null)
             val outputs = listOf(output)
             outputs.runPlatformCheckers(collector)
             check(!collector.hasErrors) { "Kotlin resolution failed" }
+            if (perFile) for (file in output.fir) {
+                val path = file.sourceFile?.path?.let(::File) ?: continue
+                val after = simpleResults(file)
+                if (abi != null && plan != null) abi.checkResults(plan,path,after.keys)
+                val before = results[path] ?: continue
+                if (before == after) continue
+                if (plan == null || abi == null) throw ResultChanged()
+                for (name in before.keys + after.keys)
+                    if (before[name] != after[name]) abi.inferredChange(plan,path,name)
+            }
+            if (abi != null && plan != null) {
+                abi.includeUsers(plan)
+                if (plan.files.size > dirty.size) return update(plan.files.toList(),messages,memory,abi,plan)
+            }
             val resolved = System.nanoTime()
             val input = WebFrontendPipelineArtifact(AllModulesFrontendOutput(outputs), config, base.resolvedLibraries, false)
             val generated = FrontendFilesForPluginsGenerationPipelinePhase<WebFrontendPipelineArtifact>().executePhase(input)
@@ -148,8 +237,8 @@ internal class FirWorkspace : IncrementalDataProvider {
             val fragment = if (memory) {
                 val reporter = KtDiagnosticReporterWithImplicitIrBasedContext(collector, config.languageVersionSettings)
                 val serializer = JsIrModuleSerializer(IrSerializationSettings(config), reporter, lowered.result.irBuiltIns)
-                serializer.serializedIrModule(lowered.result.irModuleFragment).files.single().also {
-                    check(it.path == dirty.single().path) { "Unexpected IR file: ${it.path}" }
+                serializer.serializedIrModule(lowered.result.irModuleFragment).files.toList().also { files ->
+                    check(files.map { File(it.path) }.toSet() == dirty.toSet()) { "Unexpected IR files" }
                 }
             } else {
                 WebKlibSerializationPipelinePhase.executePhase(lowered)
@@ -161,7 +250,7 @@ internal class FirWorkspace : IncrementalDataProvider {
                 pending.clear()
             }
             val stages = listOf(opened - start, resolved - opened, converted - resolved, System.nanoTime() - converted)
-            return Round(dirty, fragment, stages.map { it / 1_000_000 })
+            return Round(dirty, fragment, stages.map { it / 1_000_000 },tracker,output.fir)
         } finally {
             FirDiagnosticsCompilerResultsReporter.reportToMessageCollector(collector, config)
         }

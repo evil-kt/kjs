@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs"
-import { join, basename, dirname } from "node:path"
+import { join, basename, dirname, relative, sep } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics, packageName } from "../lib/bindings.js"
 import { typeContext, valueBinding } from "./typescript.mjs"
+import { importSources } from "./project.mjs"
+import { importError, runtimeExport } from "./imports.mjs"
 
 const defaultOptions = {
   strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
@@ -92,20 +94,41 @@ function render(module, pkg, label, functions) {
   ].join("\n")
 }
 
-export function projectApi(p) {
+export function projectApi(p, previous, { idea = false } = {}) {
+  if (!p.imports) importSources(p,{allowEmpty:true})
+  const modules = p.imports.entries
   const tsContext = typeContext(p)
-  if (!p.api && !Object.keys(p.npm).length && !p.globals.length) {
+  if (!p.api && !Object.keys(p.npm).length && !p.globals.length && !modules.length) {
     return { base: p.src, kotlin: "", header: "", npm: new Map(), inputs: [...tsContext.inputs, ...tsContext.roots],
       context: tsContext, empty: true }
   }
   return generate(p.api ?? join(p.root, "__empty.ts"), p.npm, { vite: true, empty: !p.api,
-    context: tsContext, globals: p.globals, suffix: p.multi ? "/" + p.name : "", sidecar: p.sidecar })
+    context: tsContext, globals: p.globals, suffix: p.multi ? "/" + p.name : "", sidecar: p.sidecar, previous, modules, idea })
 }
 
-export function generate(source, packages = {}, { vite = false, empty = false, context, globals = [], suffix = "", sidecar } = {}) {
+function localSpecifier(base, path) {
+  const specifier = relative(base,path).split(sep).join("/").replace(/\.ts$/, ".js").replace(/\.mts$/, ".mjs")
+  return specifier.startsWith("../") ? specifier : "./" + specifier
+}
+
+function isolated(path, input, options) {
+  if (!ts.preProcessFile(input).importedFiles.some(f => /^virtual:kotlin(\/|$)|\.kt$/.test(f.fileName))) return
+  const result = ts.transpileDeclaration(input, {fileName:path,
+    compilerOptions:{...options, allowJs:false, checkJs:false},reportDiagnostics:true})
+  checkDiagnostics("Cannot isolate TS exports in the Kotlin cycle: "+path,result.diagnostics ?? [])
+  return result.outputText
+}
+
+export function generate(source, packages = {}, { vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], idea = false } = {}) {
   if (!ts.version.startsWith("6.")) throw new Error("Expected TypeScript 6")
   const base = dirname(source)
   const options = { ...(context?.options ?? defaultOptions) }
+  // Prefer declarations. For a direct JS-only dependency also let TS read
+  // its JS and JSDoc, without walking the entire installed dependency tree.
+  if (options.allowJs && modules.some(entry=>entry.pkg.startsWith("npm."))) {
+    options.maxNodeModuleJsDepth ??= 1
+    context = {...context,options:{...context.options,maxNodeModuleJsDepth:options.maxNodeModuleJsDepth}}
+  }
   // TS checks output collisions even when emit() only writes to a callback.
   // Use the same root as the project's final TS check. Keep declaration-only
   // cycle isolation independent of any virtual JS output paths.
@@ -114,29 +137,63 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
     if (context?.root) options.rootDir = context.root
   }
   const moduleId = sidecar ? "./" + sidecar : vite ? "virtual:kjs-api" + suffix : "./db.mjs"
-  const imports = Object.entries(packages).map(([alias, entry]) => namespace(alias, entry)).join("\n")
+  const configured = Object.entries(packages).map(([alias, entry]) => namespace(alias, entry))
+  const imports = [...configured], boundary = [...configured]
+  const entries = new Map(modules.map(m=>[m.alias,m]))
+  const cycles = new Map(), declarations = {}, completions = {}
+  const localFiles = new Set()
+  const namespaces = {...packages}
+  for (const entry of modules) {
+    const {source:path,alias,module} = entry
+    namespaces[alias] = {package:module,exports:entry.exports}
+    // Also supports export-assignment declarations (e.g. node:path) for
+    // which TypeScript rejects the shorter export * as namespace syntax.
+    const expose = specifier => "import * as "+alias+" from "+JSON.stringify(specifier)+"; export { "+alias+" }"
+    if (path) {
+      localFiles.add(path)
+      const header = isolated(path,readFileSync(path,"utf8"),options)
+      if (header !== undefined) cycles.set(path,header)
+      imports.push(expose(localSpecifier(base,path)))
+      // Use a sibling declaration per source so relative type references,
+      // private names and equal export names in two modules stay independent.
+      boundary.push(expose(localSpecifier(base,join(dirname(path),alias+".js"))))
+    } else {
+      imports.push(expose(module))
+      boundary.push(expose(module))
+    }
+  }
   const index = join(base, "__kjs_imports.ts")
   const host = ts.createCompilerHost(options)
   const load = host.getSourceFile
   const input = empty ? "export {}" : readFileSync(source, "utf8")
   // If this entry imports Kotlin, only use its isolated declaration for the
   // first pass. A normal, fully checked TS program follows Kotlin linking.
-  const cycle = vite && ts.preProcessFile(input).importedFiles.some(f => /^virtual:kotlin(\/|$)/.test(f.fileName))
-  let header, js
+  let header = vite ? isolated(source,input,options) : undefined, js
+  const cycle = header !== undefined
   if (cycle) {
-    const result = ts.transpileDeclaration(input, { fileName: source,
-      compilerOptions: { ...(context?.options ?? defaultOptions), allowJs: false, checkJs: false }, reportDiagnostics: true })
-    checkDiagnostics("Cannot isolate TS exports in the Kotlin cycle", result.diagnostics ?? [])
-    header = result.outputText
+    // Reuse only the isolated first pass. The worker still fingerprints its
+    // dependencies and checks the updated implementation against Kotlin.
+    if (!modules.length && previous?.cycle && previous.declaration === header) return previous
     source = join(base, "__kjs_exports.d.ts")
   }
   host.getSourceFile = (path, ...args) => {
-    if (path === index) return ts.createSourceFile(index, imports, ts.ScriptTarget.ES2022, true)
+    if (path === index) return ts.createSourceFile(index, imports.join("\n"), ts.ScriptTarget.ES2022, true)
+    if (cycles.has(path)) {
+      const file = ts.createSourceFile(path,cycles.get(path),ts.ScriptTarget.ES2022,true,ts.ScriptKind.TS)
+      file.isDeclarationFile = true
+      return file
+    }
     if (path === source && (empty || cycle)) return ts.createSourceFile(source, header ?? input, ts.ScriptTarget.ES2022, true)
     return load(path, ...args)
   }
   const program = ts.createProgram([source, index, ...(context?.roots ?? [])], options, host)
-  checkDiagnostics("Invalid TS API", ts.getPreEmitDiagnostics(program))
+  const diagnostics = ts.getPreEmitDiagnostics(program)
+  for (const d of diagnostics) if (d.file?.fileName === index && d.start !== undefined) {
+    const statement = d.file.statements.find(s=>d.start>=s.getStart() && d.start<s.end)
+    const entry = entries.get(statement?.importClause?.namedBindings?.name.text)
+    if (entry) throw importError(entry.sites.values().next().value,ts.flattenDiagnosticMessageText(d.messageText," "))
+  }
+  checkDiagnostics("Invalid TS API", diagnostics)
   const checker = program.getTypeChecker()
   const file = program.getSourceFile(source)
   const exports = checker.getExportsOfModule(checker.getSymbolAtLocation(file))
@@ -158,16 +215,38 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
   })].join("\n\n") : ""
   const npm = new Map()
   for (const statement of program.getSourceFile(index).statements) {
-    const alias = statement.exportClause.name.text
-    const entry = packages[alias]
+    if (!statement.moduleSpecifier) continue
+    const alias = (statement.importClause?.namedBindings ?? statement.exportClause).name.text
+    const imported = entries.get(alias)
+    const entry = namespaces[alias]
     const mod = checker.getSymbolAtLocation(statement.moduleSpecifier)
     const members = checker.getExportsOfModule(mod)
+    const runtime = symbol => runtimeExport(checker,symbol)
+    if (imported && idea) completions[imported.pkg] = members.filter(runtime).map(s=>s.name).sort()
     const lines = (entry.exports ?? members.map(m => m.name)).map(name => {
       const symbol = members.find(s => s.name === name)
+      if (imported && (!symbol || !runtime(symbol))) {
+        // Preserve the rest of the IDE model. K2 reports the unresolved
+        // import on its original identifier, including in an unsaved edit.
+        if (idea || !entry.exports) return
+        throw importError(imported.sites.get(name), "No named value export '"+name+"' in "+imported.pkg)
+      }
       if (!symbol) throw new Error(`No named export ${entry.package}.${name}`)
       return line(symbol, alias, !entry.exports)
     }).filter(Boolean)
-    npm.set(alias, render(entry.package, "dev.kjs.npm." + packageName(alias), entry.package, lines))
+    npm.set(alias, render(entry.package, imported?.kotlin ?? "dev.kjs.npm." + packageName(alias), imported?.pkg ?? entry.package, lines))
+    if (imported?.source) {
+      const path = imported.source
+      const declaration = join(dirname(path),alias+".d.ts")
+      if (cycles.has(path)) declarations[declaration] = cycles.get(path)
+      else {
+        const file = program.getSourceFile(path)
+        if (!file) throw importError(imported.sites.values().next().value,"TypeScript did not resolve "+path)
+        const result = program.emit(file,(f,text)=>{ if (/\.d\.m?ts$/.test(f)) declarations[declaration]=text },undefined,true)
+        checkDiagnostics("Cannot emit "+path,result.diagnostics)
+        if (!declarations[declaration]) throw importError(imported.sites.values().next().value,"No declaration for "+path)
+      }
+    }
   }
   if (!cycle) {
     const emitted = program.emit(file, (path, contents) => {
@@ -179,8 +258,9 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
   if (!header) throw new Error("Missing declaration file for " + source)
   // A dependency can change a result type without changing the entry's text.
   const inputs = program.getSourceFiles().filter(f => !program.isSourceFileDefaultLibrary(f) &&
-    f.fileName !== source && f.fileName !== index).map(f => f.fileName)
-  return { kotlin, ambient, js: vite ? undefined : js, declaration: header, header: header + "\n" + imports,
-    npm, base, cycle, context: context ?? { npm: packages, options: defaultOptions },
+    f.fileName !== source && f.fileName !== index && !localFiles.has(f.fileName)).map(f => f.fileName)
+  return { kotlin, ambient, js: vite ? undefined : js, declaration: header, header: header + "\n" + boundary.join("\n"),
+    npm, base, cycle, cycles, completions, context: { ...(context ?? {options:defaultOptions}), npm:namespaces, declarations,
+      imports:Object.fromEntries(modules.map(m=>[m.pkg,m.alias])) },
     inputs: [...inputs, ...(context?.inputs ?? [])] }
 }

@@ -51,7 +51,7 @@ class ExpectedKeys : CompletionContributor() {
                 contract != null -> Binding(name, contract, symbol.asSingleFqName().asString())
                 pkg == "dev.kjs.tables" -> Binding(name)
                 pkg.startsWith("dev.kjs.npm.") -> Binding(pkg.removePrefix("dev.kjs.npm.") + "." + name)
-                else -> return@analyze emptyList()
+                else -> client.importedBinding(pkg, name) ?: return@analyze emptyList()
             }
             client.expectedKeys(target, index, path).filter { it.text !in used }
         }

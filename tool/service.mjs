@@ -8,6 +8,7 @@ import { createInference } from "./infer.mjs"
 import { node, version, encodeTree } from "./type-ir.mjs"
 import { checkerCall } from "./type-wire.mjs"
 import { snapshotLibrary } from "./klib.mjs"
+import { completeImport } from "./imports.mjs"
 
 // The CLI and each trusted IDE project own separate inference workers.
 export async function withInference(header, action, base, context) {
@@ -43,7 +44,8 @@ if (!isMainThread && workerData?.endpoint) {
   const plan = projectionModule && !header && !contracts.length && !workerData.context.roots?.length
     ? node("plan", version, node("definitions", noUncheckedIndexedAccess ? "unchecked" : ""))
     : inference().plan()
-  const snapshot = node("snapshot", version, node("environment", environment, ...(projectionModule ? [node("module", projectionModule)] : [])),
+  const imports = Object.entries(workerData.context?.imports ?? {}).map(([pkg,alias])=>node("import",pkg,node("alias",alias)))
+  const snapshot = node("snapshot", version, node("environment", environment, ...imports, ...(projectionModule ? [node("module", projectionModule)] : [])),
     node("fallback", fallback, node("exactOptional", exactOptionalPropertyTypes)),
     plan, ...contracts.map(s => node("contract", s, inference().contractPlan(s))), ...libraries.map(snapshotLibrary))
   const payload = encodeTree(snapshot)
@@ -60,8 +62,13 @@ if (!isMainThread && workerData?.endpoint) {
       if (!request.endsWith("\n")) return
       try {
         const input = JSON.parse(request)
-        const compiler = inference()
         if (input.version !== version || input.environment !== environment) throw new Error("Mismatched TS snapshot")
+        if (input.op === "imports") {
+          const names = completeImport(workerData.context,input.name)
+          socket.end(encodeTree(node("imports","",...names.map(name=>node("name",name)))))
+          return
+        }
+        const compiler = inference()
         const result = input.op === "plan" ? compiler.contractPlan(input.signature) : checkerCall(compiler, input)
         socket.end(encodeTree(result))
       } catch (e) {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { basename, join, relative } from "node:path"
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { basename, dirname, join, relative, sep } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics } from "../lib/bindings.js"
 import { provision } from "../lib/toolchain.js"
@@ -10,47 +10,77 @@ import { compileWithInference } from "./compiler.mjs"
 import { projectionLibraries } from "./klib.mjs"
 import { processKotlin } from "./ksp.mjs"
 import { componentBridge, componentRevision } from "./hmr.mjs"
-import { environmentsAt, selectProject, sources } from "./project.mjs"
+import { environmentsAt, selectProject, sources, importSources } from "./project.mjs"
 
-export function checkTS(project, scripts, types, api) {
+export function checkTS(project, scripts, types, api, cache) {
   if (!scripts.length) return
   const { options: opts, roots } = typeContext(project)
   const paths = Object.fromEntries(Object.entries(project.tsModules).map(([k, v]) => [k, [v]]))
-  const program = ts.createProgram([...new Set([...scripts, ...roots])], { ...opts, rootDir: project.root, noEmit: false, declaration: true,
+  // Check against this build's freshly staged declarations. Never resolve a
+  // removed .kt export through a stale dev, production or IDE rootDirs entry.
+  const direct = project.perFile && {
+    allowArbitraryExtensions: true,
+    rootDirs: [project.root,join(dirname(types),"kt"), ...(opts.rootDirs ?? []).filter(dir =>
+      dir !== project.root && !dir.startsWith(join(project.root,".kjs")+sep) && !dir.startsWith(join(project.root,".kjs-idea")+sep))]
+  }
+  const options = { ...opts, rootDir: project.root, noEmit: false, declaration: true,
+    ...direct,
     emitDeclarationOnly: true, noEmitOnError: true, outDir: join(project.cache, "types"),
-    paths: { ...opts.paths, ...paths, "virtual:kotlin": [types], ["virtual:kotlin/" + project.name]: [types] } })
+    paths: { ...opts.paths, ...paths, "virtual:kotlin": [types], ["virtual:kotlin/" + project.name]: [types] } }
+  const host = ts.createCompilerHost(options)
+  const old = cache?.program
+  const load = host.getSourceFile
+  if (old) {
+    // Keep one previous Program in the Vite worker. Reuse parsed files by
+    // actual content, including the generated per-source declarations.
+    host.getSourceFile = (path,language,onError,fresh) => {
+      const file = !fresh && old.getSourceFile(path)
+      if (file && file.text === host.readFile(path) &&
+          file.impliedNodeFormat === language.impliedNodeFormat) return file
+      return load(path,language,onError,fresh)
+    }
+  }
+  const program = ts.createProgram([...new Set([...scripts,...roots])],options,host,old)
+  host.getSourceFile = load
   checkDiagnostics("TypeScript check failed", ts.getPreEmitDiagnostics(program))
-  if (api.cycle) {
+  const cycles = new Map(api.cycles)
+  if (api.cycle) cycles.set(project.api,api.declaration)
+  for (const [source,header] of cycles) {
     let final
-    const result = program.emit(program.getSourceFile(project.api), (path, data) => {
+    const result = program.emit(program.getSourceFile(source), (path, data) => {
       if (/\.d\.m?ts$/.test(path)) final = data
     }, undefined, true)
     checkDiagnostics("TS declaration check failed", result.diagnostics)
-    if (!final || final.trim() !== api.declaration.trim()) throw new Error("TS API changed after resolving Kotlin")
+    if (!final || final.trim() !== header.trim()) throw new Error("TS API changed after resolving Kotlin: "+source)
   }
+  if (cache) cache.program = program
 }
 
 export function fingerprint(project, kotlin, api) {
   const hash = createHash("sha256")
   const add = data => hash.update(data).update("\0")
   add(api.header)
+  add(project.imports?.key ?? "")
+  add(JSON.stringify(api.context.declarations ?? {}))
   add(api.kotlin)
   add(api.ambient ?? "")
   add(JSON.stringify([...api.npm]))
-  add(JSON.stringify([project.name, project.config, project.platform, project.kind, project.ts?.options]))
+  // A warm build may reuse the API without having called typeContext on
+  // this project object yet, especially when there is no tsconfig.json.
+  add(JSON.stringify([project.name, project.config, project.platform, project.kind, typeContext(project).options]))
   add(JSON.stringify(project.tools))
-  if (project.sidecar) add(readFileSync(project.api))
+  for (const file of Object.values(project.imports?.sidecars ?? {})) add(readFileSync(file))
   for (const file of [project.manifest, ...api.inputs, ...project.platform.sources, ...project.tools.moduleLibraries,
     join(project.root, "package-lock.json"), join(project.root, "node_modules/.package-lock.json")]) {
     if (existsSync(file)) add(readFileSync(file))
   }
   for (const file of ["toolchain.lock.json", "package.json", "lib/kotlin.js", "lib/toolchain.js", "lib/packages.js", "tool/compiler.mjs",
     "tool/infer.mjs", "tool/service.mjs", "tool/type-ir.mjs", "tool/declaration-facts.mjs", "tool/type-wire.mjs", "tool/ksp.mjs", "tool/api.mjs", "tool/compile.mjs",
-    "tool/config.mjs", "tool/project.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "compiler/overlay/Overlay.kt", "tool/klib.mjs", "tool/declarations.mjs",
+    "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "compiler/overlay/Overlay.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
     ...readdirSync(new URL("../compiler/fir/", import.meta.url)).filter(f => f.endsWith(".kt")).sort().map(f => "compiler/fir/" + f),
-    "tool/hmr.mjs", ...(project.hmr ?
+    "tool/hmr.mjs", "tool/file-modules.mjs", ...(project.hmr ?
       ["compiler/dev/Incremental.kt", "compiler/dev/Resident.kt", "compiler/dev/FirWorkspace.kt", "compiler/dev/Contract.kt",
-        "tool/incremental.mjs", "tool/literals.mjs"] : [])]) {
+        "compiler/dev/FileEmitter.kt", "compiler/dev/SourceAbi.kt", "compiler/dev/MemberHmr.kt", "tool/incremental.mjs", "tool/literals.mjs"] : [])]) {
     add(readFileSync(new URL("../" + file, import.meta.url)))
   }
   const shared = hash.copy().digest("hex")
@@ -108,26 +138,65 @@ export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sourc
 
 async function emitLocalApi(p, out) {
   const { rolldown } = await import("rolldown")
+  const entries = p.perFile && JSON.parse(readFileSync(join(out,"kt-modules.json"),"utf8"))
+  // Bundle the local modules as one graph. Sibling imports must not duplicate
+  // a stateful dependency. Keep the legacy single-entry filename unchanged.
+  const input = p.imports.sidecars
+  const multiple = Object.keys(input).length > 1
+  const es = p.tools.compilerOptions.moduleKind === "es"
   const bundle = await rolldown({
-    cwd: p.root, input: p.api,
+    cwd: p.root, input, preserveEntrySignatures:"strict",
+    plugins: entries ? [{
+      name:"kjs:local-api",
+      resolveId(id,importer) {
+        if (!importer || !id.startsWith(".") || !id.endsWith(".kt")) return
+        const source = relative(p.root,join(dirname(importer),id)).split(sep).join("/")
+        if (!Object.hasOwn(entries,source)) throw Error("No public Kotlin/JS module for "+id)
+        return {id:"./"+entries[source],external:true}
+      }
+    }] : [],
     platform: p.platform.names.some(n => n === "node" || n === "bun") ? "node" : "browser",
     external: id => !id.startsWith(".") && !id.startsWith("/") && !id.startsWith("\0")
   })
   try {
-    await bundle.write({ file: join(out, p.sidecar), format: p.sidecar.endsWith(".mjs") ? "es" : "cjs",
-      codeSplitting: false, sourcemap: p.tools.compilerOptions.sourceMap,
+    await bundle.write({ dir:out, entryFileNames:"[name]", format:es ? "es" : "cjs",
+      chunkFileNames:p.module+".api-[hash]."+(es?"mjs":"cjs"),
+      codeSplitting: multiple, sourcemap: p.tools.compilerOptions.sourceMap,
       paths: { "virtual:kotlin": "./" + basename(p.js), ["virtual:kotlin/" + p.name]: "./" + basename(p.js) } })
   } finally { await bundle.close() }
 }
 
-function artifacts(p, changed) {
+function artifacts(p, changed, previous) {
   const linked = p.kind === "application" || p.kind === "library"
-  const result = { name: p.name, changed, kind: p.kind, ...(p.kind === "check" ? {} : { klib: join(p.output, basename(p.klib)) }),
+  const result = { name: p.name, changed, kind: p.kind, localModules:p.imports.locals, ...(p.kind === "check" ? {} : { klib: join(p.output, basename(p.klib)) }),
     ...(linked ? { js: p.js, ...(p.tools.compilerOptions.generateDts ? { types: p.types } : {}) } : {}) }
   if (p.outputDir && p.kind !== "check") {
     mkdirSync(p.outputDir, { recursive: true })
-    const sidecar = p.sidecar && join(p.output, p.sidecar)
-    for (const path of linked ? [result.js, result.types, result.js + ".map", sidecar, sidecar && sidecar + ".map",
+    if (linked && p.perFile) {
+      const exported = /\.(?:mjs|mjs\.map|d\.mts)$/
+      for (const file of readdirSync(p.output,{recursive:true})) {
+        if (!exported.test(file)) continue
+        const from = join(p.output,file), to = join(p.outputDir,file)
+        if (!existsSync(to) || !readFileSync(from).equals(readFileSync(to))) cpSync(from,to)
+      }
+      // An output directory can also contain user files. Retire only the
+      // previous build's unchanged artifacts inside the same physical dir.
+      const dest = realpathSync(p.outputDir)
+      const oldDir = previous && join(previous,"output-dir")
+      if (oldDir && existsSync(oldDir) && readFileSync(oldDir,"utf8")===dest) {
+        for (const file of readdirSync(previous,{recursive:true})) {
+          if (!exported.test(file) || existsSync(join(p.output,file))) continue
+          const to = join(dest,file)
+          if (existsSync(to) && realpathSync(to)===to && readFileSync(join(previous,file)).equals(readFileSync(to)))
+            rmSync(to)
+        }
+      }
+      writeFileSync(join(p.output,"output-dir"),dest)
+      if (p.config.output?.includeKlib) cpSync(result.klib,join(p.outputDir,basename(result.klib)))
+      return result
+    }
+    const sidecars = readdirSync(p.output).filter(f=>f.startsWith(p.module+".") && /\.api(?:-[\w-]+)?\.[cm]js(?:\.map)?$/.test(f))
+    for (const path of linked ? [result.js, result.types, result.js + ".map", ...sidecars.map(f=>join(p.output,f)),
       p.config.output?.includeKlib && result.klib] : [p.klib]) {
       if (path && existsSync(path)) cpSync(path, join(p.outputDir, basename(path)))
     }
@@ -154,14 +223,16 @@ export function dependencyProject(p) {
 }
 
 export async function compileEnvironment(p, force = false) {
-  const { kotlin, scripts } = sources(p)
+  const { kotlin, scripts } = importSources(p)
   mkdirSync(p.cache, { recursive: true })
   const api = projectApi(p)
   const { key, shared } = fingerprint(p, kotlin, api)
   const stamp = join(p.output, "key")
   const linked = ["application", "library"].includes(p.kind)
+  const sidecars = Object.keys(p.imports.sidecars)
   const needed = [stamp, ...(p.kind === "check" ? [] : [join(p.output, basename(p.klib))]),
-    ...(linked ? [p.js, ...(p.sidecar ? [join(p.output, p.sidecar)] : []), ...(p.tools.compilerOptions.generateDts ? [p.types] : [])] : [])]
+    ...(linked ? [p.js, ...(p.perFile ? [join(p.output,"kt-modules.json")] : []),
+      ...sidecars.map(f=>join(p.output,f)), ...(p.tools.compilerOptions.generateDts ? [p.types] : [])] : [])]
   if (!force && needed.every(file => existsSync(file)) && readFileSync(stamp, "utf8") === key) {
     checkTS(p, scripts, p.types, api)
     console.log("[kjs] Kotlin cache hit, TS checked")
@@ -174,11 +245,11 @@ export async function compileEnvironment(p, force = false) {
     const gen = join(work, "bindings")
     const components = prepareInputs(p, api, tools, work, false, kotlin)
     console.log(`[kjs] ${kotlin.length} Kotlin, ${components.length} KSP, ${api.files.length} JS bindings`)
-    const bridge = p.hmr ? componentBridge(components, work, tools.hmr) : null
+    const bridge = p.hmr && tools.hmr ? componentBridge(components, work, tools.hmr) : null
     const componentIndex = bridge?.source ? join(work, "components.tsv") : undefined
     const inputs = [...kotlin, ...components]
     if (bridge?.source) inputs.push(bridge.source)
-    await compileWithInference(api, inputs, p.module, work, out, { ...tools, tools, componentIndex, kind: p.kind })
+    await compileWithInference(api, inputs, p.module, work, out, { ...tools, tools, componentIndex, kind: p.kind, sidecars })
     const types = join(out, basename(p.types))
     if (linked && !existsSync(join(out, basename(p.js)))) throw new Error("Missing JS output for " + p.name)
     if (linked && tools.compilerOptions.generateDts && !existsSync(types)) writeFileSync(types, "export {}\n")
@@ -188,7 +259,7 @@ export async function compileEnvironment(p, force = false) {
       writeFileSync(types, declarations.replace(/^export declare function __kjsComponents\(\): .*\n?/m, ""))
     }
     checkTS(p, scripts, types, api)
-    if (linked && p.sidecar) await emitLocalApi(p, out)
+    if (linked && sidecars.length) await emitLocalApi(p, out)
     if (bridge) {
       if (fingerprint(p, kotlin, api).key !== key) throw new Error("Kotlin sources changed during compilation")
       const revision = componentIndex && existsSync(componentIndex)
@@ -201,7 +272,7 @@ export async function compileEnvironment(p, force = false) {
     if (components.length) renameSync(join(work, "generated"), join(out, "generated"))
     writeFileSync(join(out, "key"), key)
     publish(out, p.output, work)
-  return artifacts(p, true)
+    return artifacts(p,true,join(work,"previous"))
   } finally {
     rmSync(work, { force: true, recursive: true })
   }

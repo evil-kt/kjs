@@ -240,6 +240,17 @@ internal class Inference(private val endpoint: String?,
         return request(query, "member", ",\"member\":" + quote(key) + witness)
     }
     private val snapshot by lazy { TypeSnapshot(endpoint ?: throw IOException("No TS inference service")) }
+    // The same source package / declaration identity is used by FIR and by
+    // the IDE's contextual completion. Kotlin aliases never enter the TS key.
+    fun importedBinding(pkg: String, name: String): Binding? {
+        if (endpoint == null) return null
+        return snapshot.imports[pkg]?.let { Binding("$it.$name") }
+    }
+    private val candidates = java.util.concurrent.ConcurrentHashMap<String,List<String>>()
+    fun importCandidates(pkg: String): List<String> = candidates.computeIfAbsent(pkg) {
+        val query = Query(snapshot.environment, TypeCall(Binding(it), emptyList()), CallSite())
+        request(query,"imports","").parts.map { part -> part.text }
+    }
     val exactOptional get() = snapshot.exactOptional
     private val cache = Collections.synchronizedMap(object : LinkedHashMap<TypeCall, Outcome>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TypeCall, Outcome>?) = size > 512

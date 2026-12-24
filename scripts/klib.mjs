@@ -10,6 +10,8 @@ import { create, extract } from "tar"
 const root = resolve(import.meta.dirname, "..")
 const examples = join(root, "examples/klib")
 const manifest = cwd => JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"))
+const stdlib = manifest(join(root,"packages/stdlib"))
+const runtimeFile = "evil-kt-stdlib-" + stdlib.version + ".tgz"
 const write = (cwd, value) => writeFileSync(join(cwd, "package.json"), JSON.stringify(value, null, 2) + "\n")
 const install = ["install", "--no-fund", "--no-audit", "--ignore-scripts"]
 const npm = (cwd, ...args) => execFileSync("npm", args, { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 })
@@ -31,6 +33,7 @@ function packLibrary(name, vendor, tool) {
     writeFileSync(configFile, JSON.stringify(config))
     const pkg = manifest(cwd)
     pkg.devDependencies.kjs = "file:" + tool
+    pkg.devDependencies[stdlib.name] = "file:" + join(vendor,runtimeFile)
     write(cwd, pkg)
     npm(cwd, ...install, "--package-lock=false")
     execFileSync(process.execPath, ["node_modules/kjs/bin/kjs.mjs", "compile"], { cwd, stdio: "inherit" })
@@ -48,10 +51,11 @@ function packLibrary(name, vendor, tool) {
   }
 }
 
-export function stageConsumer(project) {
+export function stageConsumer(project, { reference = false } = {}) {
   const vendor = join(project, "vendor")
   mkdirSync(vendor, { recursive: true })
   const tool = join(vendor, npm(root, "pack", "--silent", "--ignore-scripts", "--pack-destination", vendor).trim())
+  execFileSync(process.execPath,[join(root,"packages/stdlib/pack.mjs"),vendor,...(reference?["--reference"]:[])],{cwd:root,stdio:"inherit"})
   for (const name of ["records", "lookup"]) packLibrary(name, vendor, tool)
   copy(join(examples, "consumer"), project, ["package.json", "kotlin.json", "src", "run.mjs", "README.md", ".gitignore"])
   const pkg = manifest(project)
@@ -65,9 +69,17 @@ export function installConsumer(project) {
   npm(project, "ci", "--ignore-scripts", "--no-fund", "--no-audit")
 }
 
-export function stageTypeScript(project, vendor) {
+export function stageTypeScript(project, vendor, { vite = false } = {}) {
   copy(join(examples,"typescript"), project, ["src", "tsconfig.json", "package.json", "README.md", ".gitignore"])
   const pkg = manifest(project)
+  if (vite) {
+    const inputs = join(examples,"vite")
+    copy(inputs,project,["README.md","bench.mjs"])
+    cpSync(join(inputs,"compare.ts"),join(project,"src/compare.ts"))
+    pkg.name = "stdlib-vite"
+    pkg.devDependencies.vite = manifest(root).dependencies.vite
+    pkg.scripts.bench = "node bench.mjs"
+  }
   for (const [name, path] of Object.entries(pkg.dependencies)) {
     const file = basename(path)
     mkdirSync(join(project,"vendor"), { recursive:true })
@@ -120,15 +132,18 @@ async function run(mode) {
       const release = join(root, "release")
       mkdirSync(release, { recursive: true })
       cpSync(tool, join(release, basename(tool)))
+      cpSync(join(vendor,runtimeFile),join(release,runtimeFile))
+      cpSync(join(vendor,runtimeFile),join(examples,"consumer/vendor",runtimeFile))
       const declarations = join(release,"declarations")
       mkdirSync(declarations, { recursive:true })
+      await extract({file:join(vendor,runtimeFile), cwd:declarations, strip:2, filter:path=>path.endsWith(".d.mts")})
       for (const dep of Object.values(manifest(project).dependencies)) {
         const file = join(vendor,basename(dep))
         cpSync(file, join(examples, "consumer/vendor", basename(dep)))
         await extract({file, cwd:declarations, strip:2, filter:path=>path.endsWith(".d.mts")})
       }
       const file = join(release, "klib-starter.tar.gz")
-      await create({ cwd: dir, file, gzip: true, portable: true }, [basename(project)])
+      await create({ cwd: dir, file, gzip: true, portable: true, filter:path=>basename(path)!==runtimeFile }, [basename(project)])
       console.log("[klib]", file)
       const tsFile = join(release, "typescript-consumer.tar.gz")
       await create({ cwd:dir, file:tsFile, gzip:true, portable:true }, [basename(ts)])
@@ -136,6 +151,7 @@ async function run(mode) {
     } else {
       const cwd = mode === "typescript" ? ts : project
       installConsumer(cwd)
+      if (mode === "typescript") console.log(npm(cwd, "ls", stdlib.name).trim())
       execFileSync("npm", ["run", "demo"], { cwd, stdio: "inherit" })
     }
   } finally {

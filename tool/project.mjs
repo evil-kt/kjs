@@ -3,8 +3,10 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { globSync } from "tinyglobby"
 import picomatch from "picomatch"
 import { typeContext } from "./typescript.mjs"
+import { discoverImports } from "./imports.mjs"
 import { validateVersions, versions } from "../lib/toolchain.js"
 import { resolveKotlinPackages, uniqueLibraries } from "../lib/packages.js"
+import { resolveStdlib } from "./stdlib.mjs"
 import { enumValue, projectRoot, readEnvironment, readJSON, record, resolvePlatforms, strings, validate } from "./config.mjs"
 
 const ignored = ["**/node_modules/**", "**/.git/**", "**/.kjs/**", "**/.kjs-idea/**", "**/dist/**", "**/.idea/**"]
@@ -64,6 +66,10 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
   const kind = enumValue("output.type", config.output?.type ?? "library", ["library", "application", "klib", "check"])
   const platform = resolvePlatforms(root, pkg, legacy ? ["browser"] : config.platform ?? [])
   const compiler = compilerSettings(platform, config)
+  const perFile = compiler.freeCompilerArgs?.includes("-Xir-per-file") ?? false
+  if (perFile && (compiler.moduleKind !== "es" || compiler.target === "es5" ||
+    compiler.freeCompilerArgs.includes("-Xir-per-module"))) throw Error("-Xir-per-file requires ESM, ES2015+ and no -Xir-per-module")
+  const sharedStdlib = config.output?.stdlib && resolveStdlib(root, pkg, config.output.stdlib, compiler, kind, platform.names)
   if (kind === "application" && !config.compilerOptions?.main) compiler.main = "call"
   const lists = {}
   for (const k of ["dependencies", "ksp", "compilerPlugins", "trustedPlugins", "dependsOn", "friends"]) {
@@ -76,7 +82,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
     if (!/^[\w.-]+$/.test(id)) throw new Error("Invalid compiler plugin id " + id)
     compilerPluginOptions[id] = stringMap(opts, id)
   }
-  const tools = { runtime: config.runtime ?? "managed", kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
+  const tools = { sharedStdlib, runtime: config.runtime ?? "managed", kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
     ksp: legacy ? config.ksp : undefined, packages, platforms: platform.names,
     libraries: config.libraries, platformLibraries: platform.libraries, compilerOptions: compiler,
     kspOptions: stringMap(config.kspOptions, "kspOptions"), compilerPluginOptions, projection: config.compilerPlugins === undefined ||
@@ -98,7 +104,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
   const fallback = enumValue("typescript.fallback", config.typescript?.fallback ?? "typescript", ["typescript", "dynamic", "error"])
   const cache = multi ? join(root, ".kjs/modules", name) : join(root, ".kjs")
   const hmr = dev && tools.projection && kind === "library" && !config.output?.dir && platform.names.includes("browser") && compiler.moduleKind === "es" &&
-    compiler.generateDts && packages.some(pkg => pkg.hmr)
+    compiler.generateDts && (packages.some(pkg => pkg.hmr) || perFile && platform.names.includes("kotlin"))
   const output = join(cache, hmr ? "dev" : "current")
   const es = compiler.moduleKind === "es"
   const file = module + (es ? ".mjs" : ".js")
@@ -107,15 +113,17 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
   const tsconfig = config.typescript?.config ?? (!multi && existsSync(join(root,"tsconfig.json")) ? join(root,"tsconfig.json") : undefined)
   if (tsconfig && !existsSync(tsconfig)) throw new Error("Missing tsconfig " + tsconfig)
   const watches = [...new Set([...inputs, ...platform.sources, ...packages.map(pkg => pkg.manifest),
+    ...(sharedStdlib ? [sharedStdlib.manifest,sharedStdlib.klib,sharedStdlib.layout,sharedStdlib.js,
+      ...(sharedStdlib.perFile ? [sharedStdlib.perFile] : [])] : []),
     join(root, "package.json"), ...(tsconfig ? [tsconfig] : [])])]
   const outputDir = config.output?.dir
   if (outputDir && (outputDir === root || [".kjs", ".kjs-idea", "node_modules"].some(folder =>
     outputDir === join(root,folder) || outputDir.startsWith(join(root,folder) + sep)))) throw new Error("Invalid output.dir " + outputDir)
   if (outputDir && outputDir.startsWith(root + sep)) exclude.push(relative(root, outputDir) + "/**")
-  const standalone = api && (kind === "application" || outputDir || !platform.names.includes("browser"))
-  const sidecar = standalone ? module + (es ? ".api.mjs" : ".api.cjs") : undefined
-  return { root, name, module, src, roots, include, exclude, cache, output, outputDir, kind, api, npm, tools, hmr, multi, fallback,
-    legacy, manifest: join(root,"package.json"), watches, config, platform, tsconfig, globals, sidecar,
+  const standalone = kind === "application" || !!outputDir || !platform.names.includes("browser")
+  const sidecar = api && standalone ? module + (es ? ".api.mjs" : ".api.cjs") : undefined
+  return { root, name, module, src, roots, include, exclude, cache, output, outputDir, kind, api, npm, tools, hmr, perFile, multi, fallback,
+    legacy, manifest: join(root,"package.json"), manifestData:pkg, watches, config, platform, tsconfig, globals, standalone, sidecar,
     dependsOn: lists.dependsOn ?? [], friends: lists.friends ?? [], dependencies: [],
     js: join(output, file), types: join(output, dts), klib: join(cache, "current", module + ".klib") }
 }
@@ -194,4 +202,12 @@ export function sources(p, { allowEmpty = false } = {}) {
     (relative(p.root,dir) || ".") + (dir === p.root ? "/*.{mts,ts,js,mjs,tsx,jsx}" : "/**/*.{mts,ts,js,mjs,tsx,jsx}"))))
   if (!kotlin.length && !allowEmpty) throw new Error("No Kotlin sources for " + p.name + " matching " + p.include.join(", "))
   return { kotlin, scripts: [...new Set([...scripts, ...(p.api ? [p.api] : [])])] }
+}
+
+// Keep discovery out of setup, file watchers and diagnostics. In particular,
+// a broken import must not prevent the dev server from starting or recovering.
+export function importSources(p, options) {
+  const files = sources(p, options)
+  discoverImports(p,files.kotlin,files.scripts,options)
+  return files
 }

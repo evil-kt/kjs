@@ -4,7 +4,7 @@ import com.IceCreamQAQ.KVUE.Component
 import com.IceCreamQAQ.KVUE.annotation.*
 import com.IceCreamQAQ.KVUE.kvui.*
 import com.IceCreamQAQ.KVUE.vdom.RenderFun
-import dev.kjs.npm.vue.capitalize
+import npm.vue.capitalize
 
 @VueComponent
 class BookCover : Component() {

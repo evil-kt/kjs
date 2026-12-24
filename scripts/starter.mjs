@@ -3,15 +3,22 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { create } from "tar"
+import { addShelfImports, addShelfStdlib } from "./shelf-project.mjs"
+import { treeShelf } from "./shelf-tree.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const release = join(root, "release")
 const jso = process.argv.includes("--jso")
 const types = process.argv.includes("--types")
 const example = types ? "type-system" : jso ? "kvue-jso" : "kvue-vite"
+const tree = !types && !jso && process.argv.includes("--tree")
+const direct = tree || (!types && !jso && process.argv.includes("--imports"))
+const perFile = direct || (!types && !jso && process.argv.includes("--files"))
+const shared = perFile || (!types && !jso && process.argv.includes("--shared"))
+const folder = tree ? "kvue-vite-tree" : direct ? "kvue-vite-imports" : perFile ? "kvue-vite-files" : shared ? "kvue-vite-shared" : example
 const sample = join(root, "examples", example)
 const stage = mkdtempSync(join(tmpdir(), "kjs-starter-"))
-const project = join(stage, example)
+const project = join(stage, folder)
 const manifest = path => JSON.parse(readFileSync(join(path, "package.json"), "utf8"))
 const tool = manifest(root)
 const name = tool.name + "-" + tool.version + ".tgz"
@@ -33,13 +40,16 @@ try {
     pkg.dependencies["@icecreamqaq/kvue"] = manifest(join(root, "examples/kvue-vite")).dependencies["@icecreamqaq/kvue"]
   }
   const kotlin = JSON.parse(readFileSync(join(project, "kotlin.json"), "utf8"))
+  if (shared) addShelfStdlib(project,pkg,kotlin,perFile)
+  if (direct) addShelfImports(project,pkg)
+  if (tree) treeShelf(project)
   kotlin.$schema = "./node_modules/kjs/schemas/kotlin.schema.json"
   writeFileSync(join(project, "kotlin.json"), JSON.stringify(kotlin, null, 2) + "\n")
   pkg.devDependencies.kjs = "file:./vendor/" + name
   writeFileSync(join(project, "package.json"), JSON.stringify(pkg, null, 2) + "\n")
   npm(project, "install", "--package-lock-only", "--no-fund", "--no-audit", "--ignore-scripts")
-  const output = join(release, example + "-starter.tar.gz")
-  await create({ cwd: stage, file: output, gzip: true, portable: true }, [example])
+  const output = join(release, folder + "-starter.tar.gz")
+  await create({ cwd: stage, file: output, gzip: true, portable: true }, [folder])
   console.log("Starter → " + output)
 } finally {
   rmSync(stage, { force: true, recursive: true })

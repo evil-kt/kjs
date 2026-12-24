@@ -8,6 +8,10 @@
 
 插件只为已信任的 `kotlin.json` 工程和旧式 `package.json.kjs` 工程启动本地 `node_modules/kjs/tool/idea.mjs`。该程序读取 npm 包清单、执行配置启用的 KSP 处理器并启动项目专用的 TypeScript 6 推断服务。Kotlin 编译器插件在生成反向声明的编译进程运行。IDEA 索引 KLIB 与生成源码。新环境默认自动发现匹配的 npm 处理器和编译器插件。可用 `trustedPlugins` 限制允许执行的包。重新安装依赖后可以使用 **Tools → Sync kjs Project**。缺少 Node 时，在启动 IDEA 的环境中指定 `KJS_NODE` 绝对路径。
 
+## 从 Vite 跳转
+
+使用 `npx kjs idea` 在本机打开运行 Vite 的同一工程。项目完成同步后，点击 [Vite 浮层](../docs/vite-diagnostics.md) 中的 Kotlin 文件位置。插件会在当前项目中打开对应文件并定位到出错字符。`npm run test:idea:overlay` 可验证真实 IDEA 编辑器中的文件和光标位置。
+
 ## TypeScript 调用与期望键
 
 `npm run idea:types` 打开[类型示例](../examples/type-system/README.md)。IDE 与 CLI 共用 `kjs-ts-3` 声明快照格式和 `typescript.fallback` 策略。升级时请配套更新工程里的 kjs 与插件。打开 [Views.kt](../examples/type-system/src/Views.kt)，可直接查看 `deep.count`、`shallow.count.value` 和 `watch` 回调的类型。`npm run test:idea:types` 检查嵌套候选键、联合记录、只读属性、双 Lambda 回调、宽对象和配置切换。测试还会检查实际的 Vue 调用日志，防止正确的补全结果掩盖额外的 TS 请求。更多细节见[类型系统说明](../docs/type-system.md)。
@@ -27,6 +31,8 @@
 | JS 库 | Kotlin 标准库与 DOM 兼容库 2.5.0，KVUE Runtime 和 KVUI 0.0.2，均为 `kotlin.js` 类型 |
 | npm 来源 | 3 个 KLIB、5 个 KSP 类路径条目和 2 个编译器插件类路径条目均来自 `node_modules/@icecreamqaq/kvue`，两条类路径共享一个诊断库 |
 | K2 检查 | 七个应用 Kotlin 文件无错误 |
+| [透明导入](../docs/transparent-imports.md) | `local.catalog.` 补全三个具名函数，`local.readingStatus.` 补全 `statusLabel`。`npm.vue.` 包含 `ref`、`computed`、`watch`，仅为已导入的 `capitalize` 生成绑定 |
+| 未保存的新 import | 临时导入 `npm.vue.ref as stateOf` 和本地 JS 函数，`stateOf(42).` 补全 `value: Int`，撤销后自动恢复。`capitalize` 的别名传入数字时报告 TS2345 |
 | `findBook(bookKey).` | `author`、`initial`、`key`、`pages`、`subtitle`、`title` |
 | `reading(bookKey).` | `current`、`progress`、`save` |
 | `select(arrayOf("key", "title"))` | 回调参数只补全 `key`、`title`。访问 `author` 报未解析引用，回调类型无法确定时同时出现类型推断诊断 |
@@ -44,6 +50,6 @@
 ## 当前边界
 
 - 每次打开一个包含 `src` 的应用目录。npm 依赖可以位于 workspace 的上级 `node_modules`。目前不从 monorepo 顶层递归导入全部子项目。
-- Kotlin 调用 TS 的分析只需要清单中的 `kjs.api` 和 `kjs.npm` 等配置。TS 引用 Kotlin 时，`virtual:kotlin` 由 Vite 解析，TS 编辑器还需要模板中的 `paths` 映射。
+- Kotlin 直接导入 JS/TS 具名值时，按环境读取源文件和 npm 清单。新增导入需要短暂的模型同步。TS 引用 Kotlin 时，`virtual:kotlin` 由 Vite 解析，TS 编辑器还需要模板中的 `paths` 映射。
 - 首次导入、声明变化和 TS 保存后的同步需要运行 Node 与 KSP。Kotlin 编辑器可在反向声明生成前开始工作。编译错误可能导致反向声明暂时停留在上次成功版本。
 - 依赖 IDEA 和 Kotlin 内部 API，插件限定 263 系列。应用构建、检查和热更新继续使用 npm 脚本。

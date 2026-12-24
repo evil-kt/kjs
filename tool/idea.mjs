@@ -4,17 +4,20 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { basename, join, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 import { randomUUID } from "node:crypto"
+import { createInterface } from "node:readline"
 import { provision } from "../lib/toolchain.js"
 import { projectApi } from "./api.mjs"
+import { importCatalog } from "./imports.mjs"
 import { prepareInputs, publish, compileEnvironment } from "./compile.mjs"
 import { compileWithInference } from "./compiler.mjs"
-import { environmentsAt, selectProject, sources } from "./project.mjs"
+import { environmentsAt, selectProject, importSources } from "./project.mjs"
 import { globSync } from "tinyglobby"
 import { startInference } from "./service.mjs"
+import { startNavigation } from "./idea-navigation.mjs"
 
 // IDEA owns each source tree once. When environments overlap, make the user's
 // selection the owner. The CLI still builds every requested variant.
-export async function openIdeaProject(root, send) {
+export async function openIdeaProject(root, send, additions) {
   const graph = environmentsAt(root)
   root = graph[0].root
   const selected = selectProject(graph, graph.find(p => p.name === process.env.KJS_IDEA_ENV)?.name)
@@ -43,12 +46,13 @@ export async function openIdeaProject(root, send) {
     const required = new Set(active.flatMap(p => p.dependencies))
     for (const dep of graph) if (required.has(dep)) await compileEnvironment({ ...dep, outputDir: undefined })
     for (const p of active) {
-      const { kotlin, scripts } = sources(p, { allowEmpty: true })
-      const api = projectApi(p)
+      const { kotlin, scripts } = importSources(p, { allowEmpty: true, idea:true, additions })
+      const api = projectApi(p, undefined, {idea:true})
       const tools = await provision(p.tools)
       const scratch = join(work, p.name + "-build")
       mkdirSync(scratch)
       const components = prepareInputs(p, api, tools, scratch, false, kotlin)
+      api.context.catalog = importCatalog(p,scripts,api.completions)
       const sub = p.multi ? p.name : ""
       const generated = join(next, sub, "kotlin")
       mkdirSync(generated, { recursive: true })
@@ -74,17 +78,25 @@ export async function openIdeaProject(root, send) {
         processors: tools.processors, compilerPlugins: tools.plugins,
         bindings: api.files.map(f => basename(f)), components: components.length })
       if (["library", "application"].includes(p.kind) && tools.compilerOptions.generateDts &&
-          scripts.some(f => readFileSync(f, "utf8").includes("virtual:kotlin"))) {
+          scripts.some(f => /virtual:kotlin|\.kt["']/.test(readFileSync(f, "utf8")))) {
         declarations.push(async () => {
           const out = join(scratch, "types")
           await compileWithInference(api, [...kotlin, ...components], p.module, scratch, out, { ...tools, tools, kind: p.kind })
           const path = join(output, types)
           if (readFileSync(join(output, marker), "utf8") === generation) {
+            if (p.perFile) {
+              for (const child of globSync(["**/*.d.mts","kt/**/*.d.kt.ts"],{cwd:out})) {
+                if (child !== basename(p.types)) cpSync(join(out,child),join(output,sub,child))
+              }
+            }
             renameSync(join(out, basename(p.types)), path)
             send({ event: "types", module: p.name, path })
           }
         })
       }
+    }
+    if (process.env.KJS_IDEA_NAVIGATION === "1") {
+      services.push(await startNavigation(next,new Set(models.flatMap(m=>m.files)),send))
     }
     publish(next, output, work)
     send({ event: "model", projection: "ts-view-1", ...models[0], models, selected: selected.name, environments: graph.map(p => p.name) })
@@ -110,7 +122,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     process.stdin.resume()
   })
   try {
-    const service = await openIdeaProject(process.cwd(), send)
+    let additions
+    if (process.env.KJS_IDEA_IMPORTS === "1") {
+      const lines = createInterface({input:process.stdin})
+      for await (const line of lines) {
+        additions = new Map(Object.entries(JSON.parse(line)))
+        break
+      }
+      process.stdin.resume()
+    }
+    const service = await openIdeaProject(process.cwd(), send, additions)
     await closed
     await service.close()
   } catch (e) {

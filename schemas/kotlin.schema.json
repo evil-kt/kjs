@@ -179,6 +179,11 @@
             "includeKlib": {
               "type": "boolean",
               "description": "Copy the KLIB alongside linked JavaScript and declarations for dual Kotlin and JS packages."
+            },
+            "stdlib": {
+              "type": "string",
+              "minLength": 1,
+              "description": "npm package providing the Kotlin/JS KLIB and the shared ESM runtime. Omit to link the used standard library code into the module."
             }
           },
           "additionalProperties": false

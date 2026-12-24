@@ -49,6 +49,8 @@ export function declarationPlan(program, file, { npm, contract, fixed } = {}) {
   const entries = []
   const exported = new Map()
   const original = s => s && s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s
+  const namespace = symbol => symbol.declarations?.some(d=>ts.isNamespaceExport(d) ||
+    (ts.isExportSpecifier(d) && npm && Object.hasOwn(npm,symbol.name)))
   function expose(symbols, prefix = "") {
     for (const item of symbols) {
       const target = original(item)
@@ -62,7 +64,7 @@ export function declarationPlan(program, file, { npm, contract, fixed } = {}) {
   if (!contract) {
     const all = checker.getExportsOfModule(checker.getSymbolAtLocation(file))
     expose(all)
-    for (const symbol of all) if (symbol.declarations?.some(ts.isNamespaceExport)) {
+    for (const symbol of all) if (namespace(symbol)) {
       expose(checker.getExportsOfModule(original(symbol)), symbol.name + ".")
     }
   }
@@ -320,8 +322,7 @@ export function declarationPlan(program, file, { npm, contract, fixed } = {}) {
     bind("__signature", checker.getSymbolAtLocation(decl.name))
   } else {
     for (const symbol of checker.getExportsOfModule(checker.getSymbolAtLocation(file))) {
-      const ns = symbol.declarations?.find(ts.isNamespaceExport)
-      if (ns) {
+      if (namespace(symbol)) {
         const allowed = npm?.[symbol.name]?.exports
         const target = checker.getAliasedSymbol(symbol)
         for (const member of checker.getExportsOfModule(target)) {

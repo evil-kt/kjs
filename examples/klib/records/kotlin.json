@@ -4,5 +4,5 @@
   "ksp": [],
   "compilerPlugins": ["kjs"],
   "typescript": { "fallback": "error" },
-  "output": { "type": "library", "dir": "dist", "includeKlib": true }
+  "output": { "type": "library", "dir": "dist", "includeKlib": true, "stdlib": "@evil-kt/stdlib" }
 }

@@ -7,6 +7,8 @@ import { cacheRoot, provision } from "../lib/toolchain.js"
 import { withInference } from "./service.mjs"
 import { embedProjections } from "./klib.mjs"
 import { publicModule } from "./declarations.mjs"
+import { linkSharedStdlib } from "./stdlib.mjs"
+import { emitFiles, indexSources } from "./file-modules.mjs"
 
 // Run before the application's own TS check and before committing the output
 // directory. An invalid public contract must not replace a working module.
@@ -24,7 +26,7 @@ export function emitPublicModule(out, name, index, libraries, generateDts = true
 const service = "META-INF/services/org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"
 
 export async function pluginDir(tools, runner = false) {
-  const sources = runner ? ["Incremental.kt", "Resident.kt", "FirWorkspace.kt", "Contract.kt"].map(file => join(import.meta.dirname, "../compiler/dev", file)) :
+  const sources = runner ? ["Incremental.kt", "Resident.kt", "FileEmitter.kt", "FirWorkspace.kt", "Contract.kt", "SourceAbi.kt", "MemberHmr.kt"].map(file => join(import.meta.dirname, "../compiler/dev", file)) :
     readdirSync(join(import.meta.dirname, "../compiler/fir")).filter(f => f.endsWith(".kt")).sort().map(file =>
       join(import.meta.dirname, "../compiler/fir", file))
   if (!runner) sources.push(join(import.meta.dirname, "../compiler/overlay/Overlay.kt"))
@@ -42,7 +44,7 @@ export async function pluginDir(tools, runner = false) {
       const {java,compiler} = tools ?? await provision()
       execFileSync(java, ["-cp", [temp,...compiler].join(delimiter), "dev.kjs.compiler.OverlayKt", join(temp,"overlay")])
       mkdirSync(join(temp, "META-INF/services"), { recursive: true })
-      writeFileSync(join(temp, service), "dev.kjs.query.QueryCliRegistrar\n")
+      writeFileSync(join(temp, service), "dev.kjs.query.QueryCliRegistrar\ndev.kjs.query.JsFileRegistrar\n")
     }
     try { renameSync(temp, dest) }
     catch (error) { if (!existsSync(marker)) throw error }
@@ -53,6 +55,26 @@ export async function pluginDir(tools, runner = false) {
 }
 
 export async function compileWithInference(api, sources, name, work, out, extra) {
+  const runtime = extra?.tools?.sharedStdlib
+  if (extra?.tools?.compilerOptions.freeCompilerArgs?.includes("-Xir-per-file") &&
+      !extra.discoverOnly && ["application","library"].includes(extra.kind)) {
+    const split = join(work,"files")
+    const index = await compileModule(api,sources,name,work,split,{...extra,perFile:true})
+    emitFiles({split,out,name,runtime,index,libraries:api.context?.libraries,types:extra.tools.compilerOptions.generateDts,
+      api:extra.sidecars?.length ? new Set(extra.sidecars) : undefined})
+    indexSources(work,out,api.context.root,sources)
+    return
+  }
+  if (runtime && !extra.discoverOnly && ["application","library"].includes(extra.kind)) {
+    const split = join(work,"split")
+    await compileModule(api,sources,name,work,split,extra)
+    await linkSharedStdlib(runtime,split,out,name,extra.sidecars)
+    return
+  }
+  return compileModule(api,sources,name,work,out,extra)
+}
+
+async function compileModule(api, sources, name, work, out, extra) {
   if (extra?.tools?.projection === false || (api.empty && !extra?.componentIndex)) {
     return compileKotlin([...api.files, ...sources], name, work, out, undefined, undefined, extra)
   }
@@ -64,6 +86,7 @@ export async function compileWithInference(api, sources, name, work, out, extra)
   if (index) {
     const libraries = api.context.libraries
     const data = existsSync(index) ? embedProjections(join(out, name + ".klib"), index, name, libraries) : null
+    if (extra.perFile) return data
     const settings = extra.tools.compilerOptions
     if (extra.kind !== "klib" && settings.moduleKind === "es")
       emitPublicModule(out, name, data, libraries, settings.generateDts)

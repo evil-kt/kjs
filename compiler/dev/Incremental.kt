@@ -11,6 +11,9 @@ import org.jetbrains.kotlin.build.report.DoNothingICReporter
 import org.jetbrains.kotlin.build.report.ICReporter
 import org.jetbrains.kotlin.cli.common.ExitCode
 import org.jetbrains.kotlin.cli.common.messages.MessageRenderer
+import org.jetbrains.kotlin.cli.common.messages.MessageCollector
+import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
+import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSourceLocation
 import org.jetbrains.kotlin.cli.common.messages.PrintingMessageCollector
 import org.jetbrains.kotlin.cli.js.K2JSCompiler
 import org.jetbrains.kotlin.cli.extensionsStorage
@@ -37,21 +40,29 @@ fun main(args: Array<String>) {
     val commonFlags = readFlags()
     val frontendFlags = readFlags()
     val linkFlags = readFlags()
-    val files = args.drop(cursor).map(::File)
+    val perFile = "-Xir-per-file" in linkFlags
+    val filesIndex = if (perFile) File(root, "modules.tsv") else null
+    // Match the published stdlib's layout without exposing the link-only
+    // declarations to the source session, KSP or the reference frontend.
+    val linkLibraries = System.getProperty("kjs.stdlibLayout")?.let { libraries + File.pathSeparator + it } ?: libraries
+    val initialFiles = args.drop(cursor).map(::File)
     val disposable = Disposer.newDisposable()
     val config = CompilerConfiguration().apply { extensionsStorage = CompilerPluginRegistrar.ExtensionStorage() }
     val env = KotlinCoreEnvironment.createForProduction(disposable, config, EnvironmentConfigFiles.JS_CONFIG_FILES)
     val psi = KtPsiFactory(env.project)
     val bodyProperty = System.getProperty("kjs.bodyProperty")
     val bodyFactory = System.getProperty("kjs.bodyFactory")
-    fun contract(text: String) = psi.contract(text, bodyProperty, bodyFactory)
     val contracts = mutableMapOf<File, List<String>>()
     var previous = emptyMap<File, String>()
     val changed = linkedSetOf<String>()
     var incremental = true
     var failed = false
     val useResident = System.getenv("KJS_RESIDENT_IR") != "0"
-    val workspace = if (System.getenv("KJS_RESIDENT_FIR") == "0") null else FirWorkspace()
+    val workspace = if (System.getenv("KJS_RESIDENT_FIR") == "0") null else FirWorkspace(perFile)
+    val abi = if (perFile && useResident && workspace != null && !java.lang.Boolean.getBoolean("kjs.unknownProcessor"))
+        SourceAbi(psi,bodyProperty,bodyFactory) else null
+    fun contract(file: File, text: String) = psi.contract(text, bodyProperty, bodyFactory, perFile,
+        if (perFile) workspace?.checkedResults(file).orEmpty() else emptySet())
     val verifyFrontend = System.getenv("KJS_VERIFY_FIR") == "1"
     val verify = verifyFrontend || System.getenv("KJS_VERIFY_IR") == "1"
     val klib = File(root, "klib/$name.klib")
@@ -67,21 +78,42 @@ fun main(args: Array<String>) {
     }
     try {
         for (line in System.`in`.bufferedReader().lineSequence()) {
-            if (line != "build") break
+            if (line != "build" && !line.startsWith("build\t")) break
+            val request = line.split('\t')
+            fun decodeField(index: Int) = request.getOrNull(index)?.takeIf { it.isNotEmpty() }
+                ?.let { String(Base64.getDecoder().decode(it),Charsets.UTF_8) }
+            val files = if (request.size > 2) decodeField(2)?.split('\u0000')?.map(::File).orEmpty() else initialFiles
+            val focus = decodeField(1)?.let(::File)
             val log = ByteArrayOutputStream()
+            var diagnostic = ""
             try {
                 val start = System.nanoTime()
                 val next = files.associateWith { it.readText().replace("\r\n", "\n").replace('\r', '\n') }
-                if (contracts.isEmpty()) {
-                    next.forEach { (f, text) -> contracts[f] = contract(text) }
-                } else if (next.any { (f, text) -> text != previous[f] && contracts[f] != contract(text) }) {
-                    println("KJS\treset")
-                    continue
+                val removed = previous.keys - next.keys
+                val added = if (previous.isEmpty() && resident == null) emptySet() else next.keys - previous.keys
+                val tree = removed.isNotEmpty() || added.isNotEmpty()
+                if (tree && (abi == null || rounds >= 128 || (verify && !verifyFrontend)))
+                    throw Rebuild("Changed source set requires a fresh session")
+                val dirty = files.filter { previous[it] != next[it] }
+                val structural = if (contracts.isEmpty() && resident == null) emptySet() else
+                    dirty.filterTo(linkedSetOf()) { contracts[it] != contract(it,next.getValue(it)) }
+                if (structural.isNotEmpty() && abi == null) throw Rebuild("Kotlin declaration contract changed")
+                val printer = PrintingMessageCollector(PrintStream(log), MessageRenderer.PLAIN_FULL_PATHS, false)
+                val messages = object : MessageCollector by printer {
+                    override fun report(severity: CompilerMessageSeverity, message: String, location: CompilerMessageSourceLocation?) {
+                        // Keep the full CLI log, but give Vite the compiler's own
+                        // range and message, independent of terminal formatting.
+                        if (diagnostic.isEmpty() && severity.isError && location != null &&
+                            location.line > 0 && location.column > 0) {
+                            diagnostic = listOf(encode(location.path),location.line,location.column,
+                                location.lineEnd,location.columnEnd,encode(message)).joinToString("\t")
+                        }
+                        printer.report(severity,message,location)
+                    }
                 }
-                val messages = PrintingMessageCollector(PrintStream(log), MessageRenderer.PLAIN_FULL_PATHS, false)
                 val js = K2JSCompiler()
-                fun arguments(vararg flags: String) = js.createArguments().also {
-                    js.parseArguments(arrayOf("-libraries", libraries, *commonFlags,
+                fun arguments(vararg flags: String, classpath: String = libraries) = js.createArguments().also {
+                    js.parseArguments(arrayOf("-libraries", classpath, *commonFlags,
                         "-ir-output-name", name, *flags), it)
                 }
                 fun frontend(prefix: String = "") = arguments("-ir-output-dir", "$base/${prefix}klib", *frontendFlags,
@@ -89,24 +121,32 @@ fun main(args: Array<String>) {
                 incremental = true
                 failed = false
                 changed.clear()
-                val edits = files.filter { previous[it] != next[it] }
+                // Other files may still have JS-only text edits. A resident
+                // body update can leave these in their own modules.
+                val edits = if (!tree && focus != null && focus in dirty && structural.all { it == focus }) listOf(focus) else dirty
                 val active = resident
+                val plan = if (active != null) abi?.plan(edits,structural,next,removed,previous) else null
                 var firRound: FirWorkspace.Round? = null
                 if (workspace == null) {
                     makeJsIncrementally(File(root, "ic"), files, frontend(), File(root, "history.bin"), messages, reporter)
-                } else if (previous.isEmpty()) {
+                } else if (previous.isEmpty() && active == null) {
                     workspace.prime(js, frontend(), files, messages, disposable)
+                    abi?.prime(next,workspace.initialLookups)
                     incremental = false
                     changed.addAll(files.map { it.absolutePath })
                 } else {
-                    val memory = active != null && edits.size == 1 && rounds < 128 && (!verify || verifyFrontend)
-                    firRound = workspace.update(edits, messages, memory)
+                    val memory = active != null && (edits.size == 1 || plan != null) && rounds < 128 && (!verify || verifyFrontend)
+                    firRound = workspace.update(if (memory) plan?.files?.toList() ?: edits else dirty,
+                        messages,memory,if (memory) abi else null,if (memory) plan else null)
                     changed.addAll(firRound.files.map { it.absolutePath })
                 }
                 check(!failed && !messages.hasErrors()) { "Kotlin frontend failed" }
+                if (contracts.isEmpty() && active == null) next.forEach { (f,text) -> contracts[f] = contract(f,text) }
                 val linked = System.nanoTime()
-                fun backend(prefix: String = "", library: File = klib) = arguments("-Xir-produce-js", "-Xir-per-module", *linkFlags,
-                    "-Xcache-directory=$base/${prefix}js-cache", "-Xinclude=$library", "-ir-output-dir", "$base/${prefix}out")
+                fun backend(prefix: String = "", library: File = klib) = arguments("-Xir-produce-js",
+                    *(if (perFile) emptyArray() else arrayOf("-Xir-per-module")), *linkFlags,
+                    "-Xcache-directory=$base/${prefix}js-cache", "-Xinclude=$library", "-ir-output-dir", "$base/${prefix}out",
+                    classpath = linkLibraries)
                 val edited = changed.singleOrNull()
                 val component = edited != null && index?.takeIf { it.isFile }?.useLines { rows ->
                     rows.any { it.substringAfterLast('\t') == edited }
@@ -114,9 +154,11 @@ fun main(args: Array<String>) {
                 var backendMode = "standard"
                 var stages = emptyList<Long>()
                 var reason = ""
-                if (active != null && incremental && component && rounds < 128) {
+                var emitted = emptyList<String>()
+                if (active != null && incremental && (changed.isNotEmpty() || tree) && (perFile || component) && rounds < 128) {
                     try {
-                        stages = active.refresh(klib, checkNotNull(edited), firRound?.fragment)
+                        stages = active.refresh(klib, changed, firRound?.fragments,plan?.exports.orEmpty(),removed.map { it.path }.toSet())
+                        emitted = active.emitted
                         backendMode = "resident"
                         rounds++
                     } catch (e: Exception) {
@@ -126,13 +168,20 @@ fun main(args: Array<String>) {
                     }
                 }
                 if (backendMode != "resident") {
+                    if (perFile && previous.isNotEmpty()) {
+                        // A new dependency edge or a different component
+                        // contract may require other files to export symbols.
+                        // Re-prime from all current inputs, including text edits.
+                        println("KJS\treset\t" + encode(reason.ifEmpty { "Full link required" }))
+                        continue
+                    }
                     resident = null
-                    if (firRound?.fragment != null) {
-                        firRound = checkNotNull(workspace).update(edits, messages, false)
+                    if (firRound?.fragments != null) {
+                        firRound = checkNotNull(workspace).update(dirty, messages, false)
                         changed.addAll(firRound.files.map { it.absolutePath })
                     }
                     if (useResident) {
-                        val seed = Resident()
+                        val seed = Resident(filesIndex)
                         seed.prime(js, backend(), messages)
                         resident = seed
                         backendMode = if (active == null) "prime" else "rebase"
@@ -143,7 +192,7 @@ fun main(args: Array<String>) {
                 }
                 check(!messages.hasErrors()) { "Kotlin/JS link failed" }
                 val end = System.nanoTime()
-                if (verify) {
+                if (verify && files.isNotEmpty()) {
                     var reference = klib
                     if (verifyFrontend) {
                         // The reference compiler owns its file history, output and plugin sidecars.
@@ -151,7 +200,10 @@ fun main(args: Array<String>) {
                         val saved = listOf("kjs.componentIndex", "kjs.textSlots").associateWith { System.getProperty(it) }
                         try {
                             saved.forEach { (key, path) -> if (path != null) System.setProperty(key, "$path.reference") }
-                            makeJsIncrementally(File(root, "reference-ic"), files, frontend("reference-"),
+                            if (perFile) {
+                                val referenceArgs = frontend("reference-").apply { freeArgs = files.map { it.path } }
+                                check(js.exec(messages,Services.EMPTY,referenceArgs) == ExitCode.OK) { "Reference frontend failed" }
+                            } else makeJsIncrementally(File(root, "reference-ic"), files, frontend("reference-"),
                                 File(root, "reference-history.bin"), messages)
                             check(!messages.hasErrors()) { "Reference frontend failed" }
                         } finally {
@@ -159,28 +211,72 @@ fun main(args: Array<String>) {
                         }
                         reference = File(root, "reference-klib/$name.klib")
                     }
+                    // A warm PER_FILE linker can omit unchanged output proxies.
+                    // Force the reference link to materialize the entire graph.
+                    if (perFile) {
+                        File(root,"verify-js-cache").deleteRecursively()
+                        if (tree) File(root,"verify-out").deleteRecursively()
+                    }
                     check(K2JSCompiler().exec(messages, Services.EMPTY, backend("verify-", reference)) == ExitCode.OK)
-                    for (ext in listOf("mjs", "d.mts")) {
-                        val real = File(root, "out/$name.$ext")
-                        val ref = File(root, "verify-out/$name.$ext")
-                        check(real.readBytes().contentEquals(ref.readBytes())) { "Resident output differs from K2JS for ${real.name}" }
+                    val outputs = if (!tree && emitted.isNotEmpty() && dirty.any { it.absolutePath !in changed }) emitted
+                    else if (perFile) File(root,"out").walkTopDown()
+                        .filter { it.isFile && (it.name.endsWith(".mjs") || it.name.endsWith(".d.mts")) }
+                        .map { it.relativeTo(File(root,"out")).path }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toList()
+                    else listOf("$name.mjs", "$name.d.mts")
+                    if (tree) {
+                        val expected = File(root,"verify-out").walkTopDown()
+                            .filter { it.isFile && (it.name.endsWith(".mjs") || it.name.endsWith(".d.mts")) }
+                            .map { it.relativeTo(File(root,"verify-out")).path }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toSet()
+                        check(outputs.toSet() == expected) { "K2JS module mismatch: extra ${outputs-expected}, missing ${expected-outputs.toSet()}" }
+                    }
+                    for (path in outputs) {
+                        val real = File(root, "out/$path")
+                        val ref = File(root, "verify-out/$path")
+                        check(real.readBytes().contentEquals(ref.readBytes())) {
+                            val a = real.readLines()
+                            val b = ref.readLines()
+                            val diff = (0 until maxOf(a.size,b.size)).first { a.getOrNull(it) != b.getOrNull(it) }
+                            "Resident output differs from K2JS for $path:${diff+1}\n" +
+                                "resident: " + a.drop(diff).take(5).joinToString("\n") +
+                                "\nreference: " + b.drop(diff).take(5).joinToString("\n")
+                        }
                     }
                 }
-                previous = next
+                var impact = ""
+                if (plan != null && abi != null && workspace != null && firRound != null) {
+                    workspace.accept(firRound,plan)
+                    abi.commit(plan,firRound.lookups)
+                    if (!tree && edits.size==1 && !plan.imports && plan.exports.isEmpty()) {
+                        val file = edits.single()
+                        impact = abi.memberImpact(file,previous.getValue(file),next)
+                    }
+                    for (f in removed) contracts.remove(f)
+                    for (f in plan.files) contracts[f] = contract(f,next.getValue(f))
+                }
+                previous = if (!tree && emitted.isNotEmpty() && focus != null)
+                    previous + changed.map { File(it) }.associateWith { next.getValue(it) } else next
                 val firMode = when {
                     workspace == null -> "standard"
                     firRound == null -> "prime"
-                    firRound.fragment != null -> "resident"
+                    firRound.fragments != null -> "resident"
                     else -> "archive"
                 }
                 println(listOf("KJS", "ok", (linked - start) / 1000000, (end - linked) / 1000000,
                     incremental, encode(changed.joinToString("\u0000")), encode(log.toString()), backendMode,
                     resident?.moduleCount ?: 0, resident?.symbolCount ?: 0, stages.joinToString(","), encode(reason),
                     firMode, workspace?.sourceCount ?: 0, workspace?.libraryCount ?: 0,
-                    firRound?.stages?.joinToString(",").orEmpty()).joinToString("\t"))
+                    firRound?.stages?.joinToString(",").orEmpty(), encode(emitted.joinToString("\u0000")),
+                    encode(plan?.names?.joinToString("\u0000") { "${it.scope}.${it.name}" }.orEmpty()),
+                    plan?.imports == true,encode(added.joinToString("\u0000") { it.path }),
+                    encode(removed.joinToString("\u0000") { it.path }),
+                    encode(resident?.deleted.orEmpty().joinToString("\u0000")),encode(impact)).joinToString("\t"))
+            } catch (e: Rebuild) {
+                println("KJS\treset\t" + encode(e.why) + "\tclean")
+            } catch (_: FirWorkspace.ResultChanged) {
+                println("KJS\treset\t" + encode("Inferred result type changed"))
             } catch (e: Throwable) {
                 val reason = log.toString().ifEmpty { e.stackTraceToString() }
-                println("KJS\terror\t" + encode(reason))
+                println("KJS\terror\t" + encode(reason) + "\t" + diagnostic)
             }
         }
     } finally {

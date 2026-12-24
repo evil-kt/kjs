@@ -125,7 +125,7 @@ function contract(symbol) {
 
 // Change only the ESM export binding. Kotlin-to-Kotlin calls keep their
 // original array ABI. Never edit the compiled function body or evaluate it.
-function adaptExports(js, bridges, omitted) {
+function adaptExports(js, bridges, omitted, pairModule) {
   if (!bridges.size && !omitted.size) return js
   const file = parse(js, "module.mjs")
   const exports = new Map(), clauses = []
@@ -152,10 +152,11 @@ function adaptExports(js, bridges, omitted) {
         // In the per-module dev build Pair is exported by the stdlib ESM.
         const stdlib = file.statements.find(s => ts.isImportDeclaration(s) &&
           s.moduleSpecifier.text === "./kotlin-kotlin-stdlib.mjs")
-        if (!stdlib) throw Error("Missing exported Kotlin Pair constructor for " + name)
+        if (!stdlib && !pairModule) throw Error("Missing exported Kotlin Pair constructor for " + name)
         pair = "__kjsPair"
         while (js.includes(pair)) pair += "_"
-        wrappers.push("import { Pair as " + pair + " } from " + stdlib.moduleSpecifier.getText(file) + ";")
+        wrappers.push("import { Pair as " + pair + " } from " +
+          (pairModule ? JSON.stringify(pairModule) : stdlib.moduleSpecifier.getText(file)) + ";")
       }
       array += ".map(([a, b]) => new " + pair + "(a, b))"
     }
@@ -204,7 +205,7 @@ function cleanHelpers(source, paired, omitted) {
   return edits(source,file.statements.filter(s => !keep.has(s)).map(s => [s.pos,s.end,""])).trimStart()
 }
 
-export function publicModule(js, types, index, libraries = []) {
+export function publicModule(js, types, index, libraries = [], pairModule) {
   const own = new Map()
   const inherited = new Set()
   let paired = false
@@ -264,5 +265,5 @@ export function publicModule(js, types, index, libraries = []) {
       types = cleanHelpers(types, paired, inherited)
     }
   }
-  return { js: adaptExports(js, bridges, inherited), types }
+  return { js: adaptExports(js, bridges, inherited, pairModule), types }
 }

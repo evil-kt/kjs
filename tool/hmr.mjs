@@ -8,7 +8,7 @@ function digest(input) {
 
 // Only inspect KSP's generated public API. Do not depend on JS name mangling,
 // initialization order, or the source file being named after its component.
-export function componentBridge(generated, work, adapter, incremental = false) {
+export function componentBridge(generated, work, adapter, incremental = false, perFile = false) {
   const entries = []
   for (const path of generated) {
     const text = readFileSync(path, "utf8")
@@ -19,16 +19,23 @@ export function componentBridge(generated, work, adapter, incremental = false) {
     entries.push({
       name: prefix.replaceAll("`", "") + def[4],
       reference: prefix + def[1] + "." + def[2] + "." + adapter.value,
+      factory: path,
       contract: digest(text),
     })
   }
   entries.sort((a, b) => a.name.localeCompare(b.name))
   if (!entries.length) return { entries }
   const source = join(work, "KjsHmr.kt")
+  // A component importing the registry for every literal would create a
+  // cycle through all six KSP factories. File-local edits already patch the
+  // fallback argument, so the lookup has no mutable module-wide state.
+  const literals = incremental && perFile ? join(work,"KjsText.kt") : undefined
+  if (literals) writeFileSync(literals,
+    "package dev.kjs.hmr\nfun kjsText(id: String, original: String): String = original\n")
   writeFileSync(source, [
     "@file:OptIn(kotlin.js.ExperimentalJsExport::class)",
     "package dev.kjs.hmr",
-    ...(incremental ? [
+    ...(incremental && !perFile ? [
       "private var textOverrides: dynamic = null",
       "@JsExport",
       "fun __kjsSetText(values: dynamic) { textOverrides = values }",
@@ -41,7 +48,7 @@ export function componentBridge(generated, work, adapter, incremental = false) {
     "    return components",
     "}", "",
   ].join("\n"))
-  return { entries, source }
+  return { entries, source, literals }
 }
 
 // Version each component independently. Changes outside these class ranges,

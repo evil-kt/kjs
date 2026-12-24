@@ -1,6 +1,11 @@
 import { parentPort, workerData } from "node:worker_threads"
 import { compileProject } from "./compile.mjs"
 
+function report(err) {
+  // Error's custom properties do not survive structured cloning.
+  parentPort.postMessage({error:err instanceof Error ? err : new Error(String(err)),location:err?.location})
+}
+
 if (workerData.live) {
   const { developmentCompiler } = await import("./incremental.mjs")
   const session = developmentCompiler(workerData.root, workerData.env)
@@ -13,10 +18,10 @@ if (workerData.live) {
         return
       }
       try { parentPort.postMessage({ result: await session.build(options) }) }
-      catch (err) { parentPort.postMessage({ error: err.stack ?? err.message }) }
+      catch (err) { report(err) }
     })
   })
 } else {
   try { parentPort.postMessage({ result: await compileProject(workerData.root, workerData.options) }) }
-  catch (err) { parentPort.postMessage({ error: err.stack ?? err.message }) }
+  catch (err) { report(err) }
 }

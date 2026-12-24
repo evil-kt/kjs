@@ -1,0 +1,130 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { projectAt, importSources } from "../tool/project.mjs"
+import { kotlinImports, completeImport, importCatalog } from "../tool/imports.mjs"
+import { projectApi } from "../tool/api.mjs"
+import { createInference } from "../tool/infer.mjs"
+
+test("only Kotlin import directives create requests, retaining original names, source lines and aliases",()=>{
+  const text = `@file:Suppress("import npm.fake.other")
+/* outer /* import local.missing.nope */ nested */
+package demo
+import npm.\`@demo\`.\`my-lib\`.data.pick as chosen; import local.catalog.select
+// import node.fs.existsSync
+import local.nested /* comment */ . book . *
+import ordinary.module.Name
+import node.path.basename
+fun main() {
+  println("""
+import npm.other.fake
+""")
+}`
+  const items=kotlinImports(text.replaceAll("\n","\r\n"),"src/Main.kt")
+  assert.deepEqual(items.map(e=>[e.parts.join("."),e.name,e.line]),[
+    ["npm.@demo.my-lib.data","pick",4],["local.catalog","select",4],["local.nested.book","*",6],["node.path","basename",8]
+  ])
+  for (const e of items) assert.ok(text.split("\n")[e.line-1].slice(e.column-1).startsWith(e.name))
+})
+
+test("shelf import candidates include Vue names that are absent from bindings and the JVM call plan",()=>{
+  const root=resolve(import.meta.dirname,"../examples/kvue-vite")
+  const p=projectAt(root)
+  assert.equal(p.config.typescript,undefined)
+  const {scripts}=importSources(p)
+  const api=projectApi(p,undefined,{idea:true})
+  const context={...api.context,catalog:importCatalog(p,scripts,api.completions)}
+  const imports=context.imports
+  assert.deepEqual(Object.keys(imports),["local.catalog","local.readingStatus","npm.vue"])
+  assert.deepEqual(completeImport(context,"local.catalog"),["findBook","reading","select"])
+  assert.ok(completeImport(context,"npm.vue").includes("ref"))
+  assert.ok(completeImport(context,"npm").includes("vue"))
+  assert.ok(!completeImport(context,"npm.vue").includes("Ref"))
+  assert.deepEqual(completeImport(context,"local.missing"),[])
+  const vue=api.npm.get(imports["npm.vue"])
+  assert.match(vue,/fun capitalize\(/)
+  assert.doesNotMatch(vue,/fun ref\(/)
+  const checker = createInference(api.header,api.base,context)
+  try {
+    const names = checker.plan().slice(3).map(v=>v[1])
+    assert.ok(names.includes(imports["local.catalog"]+".select"))
+    assert.ok(names.includes(imports["local.readingStatus"]+".statusLabel"))
+    assert.deepEqual(names.filter(n=>n.startsWith(imports["npm.vue"]+".")),[imports["npm.vue"]+".capitalize"])
+  } finally { checker.dispose() }
+})
+
+function fixture(t) {
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"imports-")))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const put=(name,data)=>{
+    const path=join(root,name)
+    mkdirSync(dirname(path),{recursive:true})
+    writeFileSync(path,typeof data==="string"?data:JSON.stringify(data))
+  }
+  put("package.json",{name:"example",type:"module"})
+  put("kotlin.json",{platform:"browser"})
+  put("src/catalog.ts","export interface Item { key:string }; export const total=4; export function item(): Item { return { key:'a' }}")
+  return {root,put}
+}
+
+test("star imports and re-exports skip type-only symbols, and the legacy API remains available",t=>{
+  const {root,put}=fixture(t)
+  put("src/public.ts",'export { item as find, total } from "./catalog.js"; export type { Item } from "./catalog.js"')
+  put("src/other.ts","export function legacy() { return 0 }")
+  put("kotlin.json",{platform:"browser",typescript:{api:"src/other.ts"}})
+  put("src/Main.kt","import local.public.*\nimport local.public.find as findItem\nimport dev.kjs.tables.legacy")
+  const api=projectApi(projectAt(root))
+  assert.match(api.kotlin,/fun legacy\(/)
+  const [value]=api.npm.values()
+  assert.match(value,/package local.public/)
+  assert.match(value,/fun find\(/)
+  assert.match(value,/val `total`: Double/)
+  assert.doesNotMatch(value,/Item|findItem/)
+  assert.equal(api.npm.size,1)
+})
+
+test("diagnostics refer to Kotlin imports, keep the environment boundary and reject ambiguous local paths",t=>{
+  const {root,put}=fixture(t)
+  const fails = (name,message)=>{
+    put("src/Main.kt","package demo\nimport "+name+"\nfun main() {}")
+    assert.throws(()=>projectApi(projectAt(root)),e=>{
+      assert.match(e.message,message)
+      assert.equal(e.location.file,join(root,"src/Main.kt"))
+      assert.equal(e.location.line,2)
+      return true
+    })
+  }
+  fails("npm.notinstalled.label",/package.json/)
+  fails("local.missing.label",/Cannot find local/)
+  fails("local.catalog.unknown",/No named value export/)
+  fails("local.catalog.Item",/No named value export/)
+  fails("local.catalog.default",/Expected a named/)
+  fails("node.notreal.fn",/Unknown Node module/)
+  put("src/catalog.js","export const item=12")
+  fails("local.catalog.item",/Ambiguous local module/)
+  put("package.json",{name:"example",type:"module",dependencies:{dep:"1"}})
+  put("node_modules/dep/package.json",{name:"dep",version:"1.0.0"})
+  put("kotlin.json",{platform:"browser",dependencies:[]})
+  fails("npm.dep.label",/excluded by dependencies/)
+})
+
+test("imports are grouped per environment and editor requests never alter files on disk",t=>{
+  const {root,put}=fixture(t)
+  put("kotlin.json",["src","other"].map(name=>({name,platform:"browser",include:[name+"/**/*.kt"]})))
+  put("src/Main.kt","import local.catalog.item")
+  put("other/Main.kt","import local.catalog.total")
+  put("other/catalog.ts","export const total='hello'")
+  const one=projectAt(root,{env:"src"}), two=projectAt(root,{env:"other"})
+  const before=projectApi(one)
+  const other=projectApi(two)
+  assert.match([...other.npm.values()][0],/`total`: String/)
+  assert.doesNotMatch([...before.npm.values()][0],/total/)
+  const path=join(root,"src/Main.kt")
+  const original=readFileSync(path,"utf8")
+  importSources(one,{idea:true,additions:new Map([[path,"import local.catalog.total"]])})
+  assert.match([...projectApi(one).npm.values()][0],/`total`: Double/)
+  assert.equal(readFileSync(path,"utf8"),original)
+  assert.doesNotMatch([...projectApi(projectAt(root,{env:"src"})).npm.values()][0],/total/)
+})

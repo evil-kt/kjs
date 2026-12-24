@@ -19,3 +19,7 @@ fun record(vararg entries: Pair<dynamic, dynamic>): jsinfer {
 // The inferred return type, including the nested Kotlin Int, is part of this KLIB.
 @JsExport
 fun preset() = record("name" to "Ada", "meta" to record("rank" to 3))
+
+// A real Kotlin object crossing the ESM boundary, unlike a plain JS record.
+@JsExport
+fun entry(name: String, rank: Int): Pair<String, Int> = name to rank

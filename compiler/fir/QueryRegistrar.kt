@@ -72,7 +72,7 @@ open class QueryRegistrar : FirExtensionRegistrar() {
 private val signatureId = ClassId.topLevel(FqName("dev.kjs.JsSignature"))
 internal val inferId = ClassId.topLevel(FqName("dev.kjs.jsinfer"))
 
-private fun FirNamedFunctionSymbol.binding(session: FirSession): Binding? {
+private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: QueryRegistrar): Binding? {
     val pkg = callableId.packageName.asString()
     // Projection operators already have a concrete call signature. They
     // are JS invocation / indexing, never a method named "invoke" or "get".
@@ -92,6 +92,8 @@ private fun FirNamedFunctionSymbol.binding(session: FirSession): Binding? {
         owner != null -> return null
         pkg == "dev.kjs.tables" -> name.asString()
         pkg.startsWith("dev.kjs.npm.") -> pkg.removePrefix("dev.kjs.npm.") + "." + name.asString()
+        fir.status.isExternal && (pkg.startsWith("local.") || pkg.startsWith("npm.") || pkg.startsWith("node.")) ->
+            return registrar.client(session)?.importedBinding(pkg, name.asString())
         else -> return null
     }
     return Binding(target)
@@ -189,7 +191,7 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
                     }
                     return
                 }
-                val binding = symbol.binding(session) ?: return
+                val binding = symbol.binding(session, registrar) ?: return
                 val args = binding.arguments(expression.argumentList.arguments)
                 // K2 already reports an invalid lambda body at the bad member.
                 // An error type is not a second TS argument error.
@@ -256,7 +258,7 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
         mapping.restore(symbol.fir.returnTypeRef)?.let { restored ->
             return CallReturnType(buildResolvedTypeRef { coneType = restored })
         }
-        val binding = symbol.binding(session) ?: return null
+        val binding = symbol.binding(session, registrar) ?: return null
         val client = registrar.client(session) ?: return null
         val args = binding.arguments(callInfo.arguments)
         val response = client.resolve(binding, args, contextual = true,
@@ -308,13 +310,14 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
     // Keep the inferred expression type but dispatch directly to the JS export.
     override fun transform(call: FirFunctionCall, originalSymbol: FirNamedFunctionSymbol): FirFunctionCall {
         val args = call.argumentList.arguments
-        if (args.any { it is FirAnonymousFunctionExpression } && originalSymbol.binding(session) != null) {
+        val binding = if (args.any { it is FirAnonymousFunctionExpression }) originalSymbol.binding(session, registrar) else null
+        if (binding != null) {
             // K2 has now inferred R. Submit the actual function type to TS,
             // then restore parameter identity before the FIR-to-IR conversion.
             val parameters = originalSymbol.fir.valueParameters.associateBy { it.name }
             (call.argumentList as? FirResolvedArgumentList)?.mapping?.replaceAll { _, p -> parameters.getValue(p.name) }
             val client = registrar.client(session)
-            val final = client?.resolve(checkNotNull(originalSymbol.binding(session)), args, site = call.source.site(),
+            val final = client?.resolve(binding, args, site = call.source.site(),
                 typeArguments = call.typeArguments, session=session)
             if (final is Outcome.Resolved) {
                 returnType(final.type, args, client.projection)?.let { call.replaceConeTypeOrNull(it) }

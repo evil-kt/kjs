@@ -1,6 +1,6 @@
 # kjs 技术路线与设计取舍
 
-当前原型 `0.18.0-dts.1`。任务状态、优先级与依赖统一维护在 [TODO.md](TODO.md)。本文记录设计方向和仍需决定的语义，实验边界见[互操作排查记录](docs/interop-findings.md)。
+当前原型 `0.26.0-transparent.1`。任务状态、优先级与依赖统一维护在 [TODO.md](TODO.md)。本文记录设计方向和仍需决定的语义，实验边界见[互操作排查记录](docs/interop-findings.md)。
 
 **让 Kotlin 能自然地调用 JavaScript，也让 JavaScript 能直接使用 Kotlin 生成的值。** 前端统一类型检查，运行时优先消除对象和集合的额外转换。两条线可以并行推进。KVUE 和 ElTable 只用于评估。
 
@@ -17,9 +17,9 @@
 | 方向 | 已有能力 | 尚未打通 |
 | --- | --- | --- |
 | 工程与工具链 | [kotlin.json](examples/environments/kotlin.json) 单环境或数组、平台组合、插件筛选、KLIB 依赖及 friends。已锁定 Kotlin 2.4.21、2.5.0 和 TS 6 | 跨模块同形接口的赋值兼容和热替换仍需细化 |
-| npm 与 KVUE | [KVUE 本地包](packages/kvue/package.json) 声明 KLIB、处理器、插件和 DOM 需求。[书架](examples/kvue-vite/kotlin.json) 已用这些产物运行 | JS 函数主要靠配置指定，尚未做到通用的 Kotlin import 按需发现 |
+| npm 与 KVUE | [KVUE 本地包](packages/kvue/package.json) 声明 KLIB、处理器、插件和 DOM 需求。[书架](examples/kvue-vite/kotlin.json) 通过 Kotlin import 引用本地 JS/TS 和 Vue | 默认导出、纯类型导入、跨语言自动导入仍待补齐 |
 | 类型投影 | [本地求值和回退](docs/type-system.md)已覆盖有限映射、重载与回调、异形记录公共字段、可选字段、访问器及按需成员。IDEA 会按期望类型提示嵌套键 | `jsinfer` 是标记接口。KVUE 原函数仍返回 `dynamic`，需由适配函数提供契约。跨模块和反向声明见下一节 |
-| Vite 和 IDEA | 具名虚拟模块、`vite.config.kt` 引导、组件级 HMR、常驻 FIR/IR、IDEA 分环境导入和分析 | 直接导入 `.kt`、跨语言导航、跨进程复用与更精确的失效范围待做 |
+| Vite 和 IDEA | 具名虚拟模块、`vite.config.kt` 引导、[直接导入 `.kt`](docs/kt-imports.md)、[跨文件热更新](docs/abi-invalidation.md)、[源码增删移动与类成员失效](docs/source-tree.md)、常驻 FIR/IR、IDEA 分环境导入和分析 | 跨语言导航、跨进程复用、跨 KLIB 失效范围待做 |
 
 ## 语言和运行时
 
@@ -48,6 +48,9 @@
 | KL-02 类型契约 | KLIB 原生元数据保留 Kotlin 声明，内嵌的版本化索引关联模块、符号、具体投影、泛型规则、引用和摘要 | 可选、只读、嵌套 `Int`、`Readonly<T>` 和 `T[K]` 在另一个进程恢复 |
 | KL-03 下游使用 | FIR 还原 `@JsView`，JVM 用已导出的规则求解新调用 | [两个 npm 包](examples/klib/README.md) 联合编译、断开服务后的单轮编译、第三个工程消费再导出、真实 IDEA 补全与检查 |
 | KL-06 [TS 导出](docs/typescript-exports.md) | `TsType` 恢复具体签名，保留泛型声明，桥接可变参数 | TS 6 独立消费端精确推导、错误诊断和 JS 运行 |
+| RT-01 [共享运行时](docs/shared-stdlib.md) | 独立编译的 npm 库通过 `output.stdlib` 共享标准库 | Node、Vite 运行，跨包类型检查与体积对照 |
+| RT-02 [Tree Shaking](docs/shared-stdlib.md#tree-shaking) | 将类与自身初始化绑定，保留完整 ESM 导出 | 单个共享模块、三组 Vite 产物大小、元数据与伴生对象回归 |
+| RT-03a [KVUE 书架](benchmarks/kvue-stdlib.md) | 共享运行时复用常驻 FIR 与 IR，开发时提供稳定的模块入口 | 生产包体积、单文件修改、浏览器回执和未保存草稿 |
 
 后续仍要区分同形接口的结构兼容和 Kotlin 的名义类型身份，完善开发服务依赖替换时的失效与诊断。依赖外部声明的递归引用、重载、品牌与按需成员见 KL-05。更多声明位置与运行时参数适配见 KL-07。
 
@@ -85,7 +88,7 @@ val rows = arrayListOf(Row("Ada", 1), Row("Bob", 2))
 - **输入与输出双向推断。** 已能从外层函数的记录参数取得内联对象的期望键，检查缺少的必填项、拼错的键和错误值。重复键按类型联合处理。后续可扩展到更复杂的泛型上下文。
 - **类型精度。** Kotlin `Int` 和 JS `number` 已区分。`any`、`unknown`、`never`、`null`、`undefined` 各有投影视图。推断来源和访问器的独立写入类型仍须通过跨模块契约继续保留。
 - **按需展开成员。** 已验证 `ref → computed → watch`、递归对象与大对象。判别联合依赖 `Extract` 和判空才能收窄，后续按使用频率评估自动分支分析。
-- **透明 import。** 保留现有显式映射作为回退。先支持本地 TS、npm 具名导出及 `node:`，再扩展默认导出、重导出、scope、子路径、别名冲突、类、构造器、可调用对象和索引签名。Kotlin 包名拼写仍待定。
+- **[透明 import](docs/transparent-imports.md)。** 已支持本地 JS/TS、npm 具名导出、scope、子路径、别名及 `node:`，保留原有显式映射。后续扩展默认导出、纯类型引用、复杂重导出、类和构造器。
 - **反向导出。** 对公开函数的投影返回值生成可供 TS 消费的稳定结构声明。允许用户显式保留 `dynamic`。TS 直接 import Kotlin 源文件时，先找到所属环境，再映射到对应导出，避免重复编译和创建模块实例。
 
 ## 贯穿各阶段的开发体验
@@ -93,7 +96,7 @@ val rows = arrayListOf(Row("Ada", 1), Row("Bob", 2))
 | 优先顺序 | 直接影响编辑和构建的工作 |
 | --- | --- |
 | [IDEA](TODO.md#6-idea-开发体验) | 补全与诊断跟随类型能力同步落地。自动导入、参数提示、JSDoc、导航和重构共用模块与符号来源 |
-| [Vite](TODO.md#7-vite-与热更新) | 允许直接导入 `.kt`，与虚拟入口共享模块身份和状态。改动时只替换受影响部分 |
+| [Vite](TODO.md#7-vite-与热更新) | [无状态类的成员级更新](docs/member-hmr.md)已验证。继续细化共享实例、KSP 组件增删、复杂重新导出与共享 TS 模块的失效范围 |
 | [编译服务](TODO.md#8-编译服务与增量编译) | 按环境和版本复用索引、编译进程与只读依赖。区分 TS 实现、签名、Kotlin ABI、inline/常量、KSP 输入和平台配置变化。编辑缓冲区独立 |
 | [工程配置](TODO.md#9-工程配置与依赖) | CLI、Vite、IDEA 使用同一解析结果。说明平台、工具链和插件从哪里来，为什么启用或跳过 |
 | [多工程](TODO.md#10-工作区与本地协作) | 保留 npm workspace 提升与嵌套解析，逐步支持 pnpm、Bun 工作区、根目录导入多个工程及本地 KMP 产物变动通知 |

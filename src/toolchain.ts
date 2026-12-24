@@ -32,6 +32,7 @@ export interface ToolchainOptions {
   kspOptions?: Record<string, string>
   compilerPluginOptions?: Record<string, Record<string, string>>
   moduleLibraries?: string[]
+  sharedStdlib?: { name: string, version: string, klib: string, layout: string, js: string, manifest: string, digest: string }
   friends?: string[]
   projection?: boolean
   /** Additional JS libraries as "group:artifact:version": "<sha256>". */
@@ -184,7 +185,12 @@ export async function provision(options: ToolchainOptions = {}) {
   async function download() {
     for (let pair = queue.shift(); pair; pair = queue.shift()) {
       const [id, hash] = pair
-      files.set(id.split(":")[1], await mavenArtifact(id, hash))
+      const name = id.split(":")[1]
+      if (name === "kotlin-stdlib-js" && options.sharedStdlib) {
+        const lib = inspectLibrary(options.sharedStdlib.klib)
+        if (lib.sha256 !== hash) throw new Error("npm stdlib KLIB does not match Kotlin " + kotlinVersion)
+        files.set(name, lib.path)
+      } else files.set(name, await mavenArtifact(id, hash))
     }
   }
   const [java] = await Promise.all([runtime(options.runtime ?? "system"), ...Array.from({ length: 4 }, download)])
@@ -214,7 +220,7 @@ export async function provision(options: ToolchainOptions = {}) {
     ksp.push(...["symbol-processing-aa-embeddable", "symbol-processing-api",
       "symbol-processing-common-deps", "kotlin-stdlib"].map(get))
   }
-  return { java, compiler, kotlinVersion, stdlib, libraries, classpath, includeStdlib, processors, plugins, ksp, hmr,
+  return { java, compiler, kotlinVersion, stdlib, sharedStdlib:options.sharedStdlib, libraries, classpath, includeStdlib, processors, plugins, ksp, hmr,
     compilerOptions: options.compilerOptions ?? {}, compilerPluginOptions: options.compilerPluginOptions ?? {},
     kspOptions: options.kspOptions ?? {}, friends: options.friends ?? [], projection: options.projection ?? true }
 }

@@ -2,7 +2,7 @@
 
 kjs `0.18.0-dts.1` 的 [KL-01 至 KL-03](../TODO.md#2-跨模块与-klib) 已接入 CLI 和 IDEA。每个业务包提供一份 KLIB、JS 及 [TS 声明](typescript-exports.md)。Kotlin 只使用 KLIB 和用于发现该文件的 npm 清单。消费端使用应用自己的 Kotlin 标准库、kjs 工具链和按版本共享的标记 KLIB。上游源码、TS 声明文件、构建缓存和长驻服务都可以移除。
 
-[两个独立包的示例](../examples/klib/README.md)通过 `npm run pack:klib` 生成带锁文件的独立消费端 `release/klib-starter.tar.gz`。上游用 `["kotlin", "es"]` 编译 TypeScript 6 规则，下游用 `"kotlin"`，无 TS 入口、TS 类型根和平台声明库。`typescript.fallback` 设为 `"error"`，`generateDts` 设为 `false`。
+[两个独立包的示例](../examples/klib/README.md)通过 `npm run pack:klib` 生成带锁文件的独立消费端 `release/klib-starter.tar.gz`。业务库的 JS 入口复用 [@evil-kt/stdlib](shared-stdlib.md)。Kotlin 示例只读取 KLIB，可独立链接。上游用 `["kotlin", "es"]` 编译 TypeScript 6 规则，下游用 `"kotlin"`，无 TS 入口、TS 类型根和平台声明库。`typescript.fallback` 设为 `"error"`，`generateDts` 设为 `false`。
 
 ## 两类信息如何传递
 

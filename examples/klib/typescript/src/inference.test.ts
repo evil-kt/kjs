@@ -1,5 +1,6 @@
-import { record, preset as userPreset } from "@kjs-example/records"
-import { badge, describe, field, preset as badgePreset } from "@kjs-example/lookup"
+import { Pair } from "@evil-kt/stdlib"
+import { entry, record, preset as userPreset } from "@kjs-example/records"
+import { badge, describe, entryRank, field, preset as badgePreset } from "@kjs-example/lookup"
 
 type Equal<X, Y> = (<T>() => T extends X ? 1 : 2) extends (<T>() => T extends Y ? 1 : 2)
   ? (<T>() => T extends Y ? 1 : 2) extends (<T>() => T extends X ? 1 : 2) ? true : false
@@ -16,6 +17,7 @@ const preset = badgePreset()
 const note = field(preset, "note")
 const tuple = ["email", "a@b"] as const
 const key = record(tuple)
+const pair = entry("Ada", 4)
 
 type Checks = [
   Expect<Equal<typeof user, { name: string; meta: { rank: number } }>>,
@@ -26,7 +28,9 @@ type Checks = [
   Expect<Equal<typeof rank, { id: 42; user: typeof user }>>,
   Expect<Equal<typeof note, string | undefined>>,
   Expect<Equal<typeof preset, Readonly<{ code: string; meta: { rank: number }; note?: string }>>>,
-  Expect<Equal<typeof key.email, "a@b">>
+  Expect<Equal<typeof key.email, "a@b">>,
+  Expect<Equal<typeof pair, Pair<string, number>>>,
+  Expect<Equal<Parameters<typeof entryRank>[0], typeof pair>>
 ]
 
 owner.meta.rank = 4
@@ -53,3 +57,7 @@ record(["name"])
 describe({ name: "Ada", meta: { rank: "wrong" } })
 // @ts-expect-error the two presets have independent structures
 describe(preset)
+// @ts-expect-error reversed type parameters are not a Pair<string, number>
+entryRank(new Pair(42, "wrong"))
+// @ts-expect-error a plain object lacks the Kotlin Pair methods
+entryRank({ first: "Ada", second: 4 })

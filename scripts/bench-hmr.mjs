@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { extract } from "tar"
 import { developmentSession } from "../tool/index.mjs"
+import { splitStdlib } from "../tool/stdlib.mjs"
+import { stageShelf } from "./shelf-project.mjs"
 
 // Isolated real compiler benchmark. There is no browser in this measurement.
 const repo = resolve(import.meta.dirname, "..")
@@ -10,7 +13,15 @@ const count = Number(process.argv[2] ?? 6)
 assert.ok(Number.isSafeInteger(count) && count > 0)
 mkdirSync(join(repo, ".kjs"), { recursive: true })
 const root = mkdtempSync(join(repo, ".kjs/bench-"))
-for (const file of ["package.json", "kotlin.json", "tsconfig.json", "src"]) {
+const shared = process.argv.includes("--shared")
+if (shared) {
+  stageShelf(root,true)
+  const runtime = "@evil-kt/stdlib"
+  const pkg = JSON.parse(readFileSync(join(root,"package.json"),"utf8"))
+  const dir = join(root,"node_modules",runtime)
+  mkdirSync(dir,{recursive:true})
+  await extract({file:join(root,pkg.dependencies[runtime].slice("file:".length)),cwd:dir,strip:1})
+} else for (const file of ["package.json", "kotlin.json", "tsconfig.json", "src"]) {
   cpSync(join(sample, file), join(root, file), { recursive: true })
 }
 const verifyFir = process.env.KJS_VERIFY_FIR === "1"
@@ -37,6 +48,10 @@ try {
   if (resident) assert.ok(initial.stats.modules > 1 && initial.stats.symbols > 0)
   const base = read(initial.js)
   assert.doesNotMatch(read(initial.types), /__kjs/)
+  if (shared) {
+    assert.equal(read(join(root,".kjs/dev",splitStdlib)), 'export * from "@evil-kt/stdlib";\n')
+    if (verifyFir) assert.match(read(initial.types),/import type \{ Pair \} from "@evil-kt\/stdlib"/)
+  }
   const components = revision(base).components
   assert.equal(Object.keys(components).length, 6)
   async function edit(replacement, mode) {
@@ -44,6 +59,7 @@ try {
     writeFileSync(file, source.replace(literal, replacement))
     const result = await session.build({})
     const elapsed = Math.round(performance.now() - t)
+    if (shared) assert.deepEqual(result.changedModules,[])
     assert.equal(result.stats.mode, mode)
     const next = read(result.js)
     const rev = revision(next)
