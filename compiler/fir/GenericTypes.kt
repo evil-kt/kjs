@@ -35,7 +35,11 @@ internal fun TypePlan.substitute(t: TsType, vars: Vars): TsType {
     if (t.kind == "param") return vars[t.text] ?: t
     if (t.parts.isEmpty()) return t
     return t.copy(parts = t.parts.mapIndexed { i, child ->
-        val scope = if (t.kind == "map" && i > 0) vars - t.text else vars
+        val scope = when {
+            t.kind == "map" && i > 0 -> vars - t.text
+            t.kind == "signature" -> vars - t[0].parts.map { it.text }.toSet()
+            else -> vars
+        }
         substitute(child, scope)
     })
 }
@@ -65,7 +69,7 @@ internal fun TypePlan.head(t: TsType): TsType {
         if (value.kind != "ref") return value
         val decl = declarations[value.text] ?: return value
         if (decl[1].kind == "record" && decl[1].parts.any { it.kind == "operator" }) return value
-        if (decl[1].kind !in setOf("ref", "record", "fn", "union", "param", "array", "readonlyArray")) return value
+        if (!decl[1].isContainer && !decl[1].isHashCollection && decl[1].kind !in setOf("ref", "record", "fn", "union", "param", "array", "readonlyArray")) return value
         value = body(value)
     }
     unsupported("alias expansion budget")
@@ -219,6 +223,11 @@ internal fun TypePlan.formalFor(formal: TsType, actual: TsType, ops: TypeOperati
         else options.add(entry)
     }
     collect(type,0)
+    if (actual.isPromise) {
+        val choices = options.filter { it.isPromise && (actual.kind=="promise" || it.kind=="promiseLike") }
+        if (choices.size==1 && options.all { it.isPromise || it.kind in setOf("param","null","undefined") })
+            return choices.single()
+    }
     val sequence = options.find { it.kind == "param" }
     if (actual.isSequence && sequence != null && options.all {
         it == sequence || it.kind == "spreadTuple" && it.only == sequence

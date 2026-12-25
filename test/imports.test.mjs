@@ -41,7 +41,7 @@ test("shelf import candidates include Vue names that are absent from bindings an
   assert.deepEqual(completeImport(context,"local.catalog"),["findBook","reading","select"])
   assert.ok(completeImport(context,"npm.vue").includes("ref"))
   assert.ok(completeImport(context,"npm").includes("vue"))
-  assert.ok(!completeImport(context,"npm.vue").includes("Ref"))
+  assert.ok(completeImport(context,"npm.vue").includes("Ref"))
   assert.deepEqual(completeImport(context,"local.missing"),[])
   const vue=api.npm.get(imports["npm.vue"])
   assert.match(vue,/fun capitalize\(/)
@@ -69,7 +69,7 @@ function fixture(t) {
   return {root,put}
 }
 
-test("star imports and re-exports skip type-only symbols, and the legacy API remains available",t=>{
+test("star imports expose types without runtime values and retain the legacy API",t=>{
   const {root,put}=fixture(t)
   put("src/public.ts",'export { item as find, total } from "./catalog.js"; export type { Item } from "./catalog.js"')
   put("src/other.ts","export function legacy() { return 0 }")
@@ -81,7 +81,9 @@ test("star imports and re-exports skip type-only symbols, and the legacy API rem
   assert.match(value,/package local.public/)
   assert.match(value,/fun find\(/)
   assert.match(value,/val `total`: Double/)
-  assert.doesNotMatch(value,/Item|findItem/)
+  assert.match(value,/typealias Item = @dev\.kjs\.JsView/)
+  assert.doesNotMatch(value,/external val Item|findItem/)
+  assert.equal(api.symbols.find(s=>s.export==="Item").value,null)
   assert.equal(api.npm.size,1)
 })
 
@@ -99,8 +101,7 @@ test("diagnostics refer to Kotlin imports, keep the environment boundary and rej
   fails("npm.notinstalled.label",/package.json/)
   fails("local.missing.label",/Cannot find local/)
   fails("local.catalog.unknown",/No named value export/)
-  fails("local.catalog.Item",/No named value export/)
-  fails("local.catalog.default",/Expected a named/)
+  fails("local.catalog.default",/No named value export/)
   fails("node.notreal.fn",/Unknown Node module/)
   put("src/catalog.js","export const item=12")
   fails("local.catalog.item",/Ambiguous local module/)
@@ -127,4 +128,23 @@ test("imports are grouped per environment and editor requests never alter files 
   assert.match([...projectApi(one).npm.values()][0],/`total`: Double/)
   assert.equal(readFileSync(path,"utf8"),original)
   assert.doesNotMatch([...projectApi(projectAt(root,{env:"src"})).npm.values()][0],/total/)
+})
+
+test("call and construct ambiguity is reported on the original import",t=>{
+  const {root,put}=fixture(t)
+  put("src/model.ts",`
+    export interface Both {
+      (s: string): string
+      new (n: number): object
+      newInstance(): void
+    }
+    export declare const hybrid: Both
+  `)
+  put("src/Main.kt","package sample\nimport local.model.hybrid as action")
+  assert.throws(()=>projectApi(projectAt(root)),e=>{
+    assert.match(e.message,/Ambiguous invocation of local.model.hybrid/)
+    assert.equal(e.location.line,2)
+    assert.equal(e.location.column,20)
+    return true
+  })
 })

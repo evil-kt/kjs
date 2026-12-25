@@ -1,0 +1,12 @@
+{
+  "name": "@kjs-example/vue-bindings",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@vue/compiler-sfc": "3.5.44" },
+  "kjs": {
+    "format": 1,
+    "requires": ["browser"],
+    "plugins": ["./vue.mjs", "./kvue.mjs"]
+  }
+}

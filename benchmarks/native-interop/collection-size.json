@@ -1,0 +1,50 @@
+[
+  {
+    "mode": "inline",
+    "cli": "0.31.0-checks.1",
+    "js": 1,
+    "raw": 184411,
+    "gzip": 55903,
+    "inputs": "119a3a46cd36378cb1f4c4ca5f76b275fde9d2df14fd62adb267b8cb23f06023"
+  },
+  {
+    "mode": "inline",
+    "cli": "0.32.0-collections.1",
+    "js": 1,
+    "raw": 171868,
+    "gzip": 52766,
+    "inputs": "119a3a46cd36378cb1f4c4ca5f76b275fde9d2df14fd62adb267b8cb23f06023"
+  },
+  {
+    "mode": "shared",
+    "cli": "0.31.0-checks.1",
+    "js": 1,
+    "raw": 307332,
+    "gzip": 78294,
+    "inputs": "f9e33b075acb1e2eef369834a786696147567e22805fb4262d46b08ad4b8685f"
+  },
+  {
+    "mode": "shared",
+    "cli": "0.32.0-collections.1",
+    "js": 1,
+    "raw": 290430,
+    "gzip": 75203,
+    "inputs": "f9e33b075acb1e2eef369834a786696147567e22805fb4262d46b08ad4b8685f"
+  },
+  {
+    "mode": "files",
+    "cli": "0.31.0-checks.1",
+    "js": 1,
+    "raw": 306468,
+    "gzip": 78205,
+    "inputs": "4619809a372ba25cbfe5a6c10dc3d552eef8d53c4293bb797718a3d3c37e664c"
+  },
+  {
+    "mode": "files",
+    "cli": "0.32.0-collections.1",
+    "js": 1,
+    "raw": 289571,
+    "gzip": 75209,
+    "inputs": "4619809a372ba25cbfe5a6c10dc3d552eef8d53c4293bb797718a3d3c37e664c"
+  }
+]

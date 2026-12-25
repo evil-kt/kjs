@@ -126,14 +126,75 @@ export function fileModule(path, code, {runtime, names, api, text, templates} = 
   return apply(code,edits)
 }
 
-export function publicFile(path,js,body,index,libraries,runtime) {
+// The per-file linker emits one declaration module per Kotlin file but uses
+// unqualified type names across those files. Link types independently of
+// the JS imports. In particular a Promise can refer to a class or a branded
+// collection which has no JS import in this file at all.
+export function declarationLinks(split,runtime,save,files) {
+  const owners=new Map(), saved=new Set()
+  const declarations=(files ?? readdirSync(split,{recursive:true})).filter(f=>f.endsWith(".export.d.mts"))
+  for (const path of declarations) {
+    if (path.startsWith("kotlin_stdlib_layout/")) continue
+    for (const s of parse(path,read(join(split,path))).statements) {
+      if (!s.name || !(ts.isInterfaceDeclaration(s) || ts.isClassDeclaration(s) || ts.isTypeAliasDeclaration(s)) ||
+          !s.modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)) continue
+      const name=s.name.text
+      owners.set(name,owners.has(name) ? null : path)
+    }
+  }
+  return function link(path,body) {
+    if (!body) return body
+    const imports=new Map(), refs=new Set(), local=new Set()
+    const file=parse(path,body)
+    for (const s of file.statements) {
+      if (s.name) local.add(s.name.text)
+      if (ts.isImportDeclaration(s)) for (const e of s.importClause?.namedBindings?.elements ?? []) local.add(e.name.text)
+    }
+    function visit(t) {
+      const id=ts.isTypeReferenceNode(t)?t.typeName:ts.isExpressionWithTypeArguments(t)?t.expression:null
+      if (id && ts.isIdentifier(id) && !local.has(id.text) && owners.has(id.text)) {
+        for (let parent=t;parent;parent=parent.parent)
+          if (parent.typeParameters?.some(p=>p.name.text===id.text)) return ts.forEachChild(t,visit)
+        refs.add(id.text)
+      }
+      ts.forEachChild(t,visit)
+    }
+    visit(file)
+    for (const name of refs) {
+      const source=owners.get(name)
+      if (!source) throw Error("Ambiguous Kotlin type "+name+" in "+path+". Use @JsName to disambiguate it.")
+      let target=source
+      if (runtime && source.startsWith(stdlibDir)) {
+        if (name==="Pair") target=null
+        else {
+          // A shared runtime can have a different set of collection types
+          // than this link. Retain the compiler's exact brands and setters.
+          target="kjs-types/"+source.slice(stdlibDir.length)
+          if (!saved.has(target)) {
+            saved.add(target)
+            save(target,link(target,read(join(split,source))))
+          }
+        }
+      }
+      const from=target ? specifier(path,target.replace(/\.d\.mts$/,".mjs")) : runtime.name
+      if (!imports.has(from)) imports.set(from,[])
+      imports.get(from).push(name)
+    }
+    // In ambient declaration files, "export declare" alone leaves other
+    // declarations implicitly exported too. Keep Nullable, KtSingleton and
+    // generated row aliases local when the package re-exports many files.
+    const boundary=file.statements.some(ts.isExportDeclaration) ? "" : "\nexport {}\n"
+    return [...imports].map(([from,names])=>"import type { "+names.sort().join(", ")+" } from "+JSON.stringify(from)+"\n").join("")+body+boundary
+  }
+}
+
+export function publicFile(path,js,body,index,libraries,runtime,link) {
   const keys = new Set()
   for (const s of parse(path,js).statements) if (ts.isExportDeclaration(s))
     for (const e of s.exportClause?.elements ?? []) keys.add(e.name.text)
-  const selected = index && {...index,symbols:index.symbols.filter(s=>keys.has(s.jsExport?.name))}
+  const selected = index && {...index,symbols:index.symbols.filter(s=>keys.has(s.jsExport?.owner?.split(".")[0] ?? s.jsExport?.name))}
   const result = publicModule(js,body,selected,libraries,runtime?.name ?? specifier(path,splitStdlib))
-  if (runtime && result.types && /\bPair\s*</.test(result.types) && !/\bclass Pair\b/.test(result.types))
-    result.types = "import type { Pair } from "+JSON.stringify(runtime.name)+"\n"+result.types
+  if (result.types && link) result.types=link(path,result.types)
   return {...result,privateBridge:keys.has("__kjsComponents")}
 }
 
@@ -146,6 +207,7 @@ export function emitFiles({split,out,name,runtime,index,libraries=[],types=true,
     writeFileSync(path,content)
   }
   const entry = name+".mjs"
+  const link = types && declarationLinks(split,runtime,save,files)
   const root = parse(entry,read(join(split,entry)))
   const exported = new Set(root.statements.filter(ts.isExportDeclaration)
     .map(s=>s.moduleSpecifier?.text).filter(Boolean).map(p=>posix.normalize(p)))
@@ -159,15 +221,15 @@ export function emitFiles({split,out,name,runtime,index,libraries=[],types=true,
     if (exported.has(path)) {
       const dts = path.slice(0,-4)+".d.mts"
       const body = types && existsSync(join(split,dts)) ? read(join(split,dts)) : undefined
-      const result = publicFile(path,js,body,index,libraries,runtime)
+      const result = publicFile(path,js,body,index,libraries,runtime,link)
       js = result.js
       if (body !== undefined && !(dev && result.privateBridge)) {
         save(dts,result.types)
         declarations.push("export * from "+JSON.stringify(specifier(entry,path))+";")
       }
-    } else if (types && !runtime && path.endsWith(".export.mjs")) {
+    } else if (types && path.endsWith(".export.mjs")) {
       const dts = path.slice(0,-4)+".d.mts"
-      if (existsSync(join(split,dts))) save(dts,read(join(split,dts)))
+      if (existsSync(join(split,dts))) save(dts,link(path,read(join(split,dts))))
     }
     save(path,js)
   }

@@ -2,6 +2,7 @@
 package dev.kjs.query
 
 import com.intellij.codeInsight.completion.*
+import com.intellij.codeInsight.navigation.actions.GotoDeclarationAction
 import com.intellij.codeInsight.lookup.LookupElementPresentation
 import com.intellij.ide.impl.OpenProjectTask
 import com.intellij.ide.impl.ProjectUtil
@@ -65,6 +66,269 @@ class ShelfStarter : ModernApplicationStarter() {
             println("[shelf] model received")
             withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
             val model = checkNotNull(sync.imported)
+            // A model is available before reverse declaration generation
+            // finishes. Wait for the current generation before disposing a
+            // project that imports Kotlin from TypeScript.
+            suspend fun reverseDeclarations(): File {
+                withTimeout(200_000) {
+                    while (sync.declarations == null) {
+                        check(sync.failure == null) { sync.failure.orEmpty() }
+                        delay(200)
+                    }
+                }
+                return File(checkNotNull(sync.declarations))
+            }
+            if (root.name == "shelf-diagnostics") {
+                verifyProjectionDiagnostics(project,root)
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root, ".kjs/verified").writeText("OK")
+                println("[diagnostics] PASS")
+                exitProcess(0)
+            }
+            if (root.name == "shelf-coroutines") {
+                val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Main.kt")))
+                val file = readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
+                val initial = errors(file)
+                check(initial.isEmpty()) { initial }
+                val target = "val title: String = first.await().title"
+                val fields = listOf("author","id","title")
+                verifyEditor(project,file,target,listOf(
+                    "val title = first.await().<caret>" to fields,
+                    "val title = fetchBook(1.0).await().<caret>" to fields,
+                    "val title = fetchBook(1.0).await().author.<caret>" to listOf("name"),
+                    "onBook { save(it); it.<caret> }\n    val title = \"ok\"" to fields
+                ),"email",mapOf("id" to "Double","title" to "String","name" to "String"))
+                verifyEditor(project,file,target,listOf("val title = first.<caret>" to listOf("await","then","catch","finally")),
+                    subset=true,nativeCompletion=true,absent=setOf("id","title"))
+                val manager = PsiDocumentManager.getInstance(project)
+                val doc = readAction { checkNotNull(manager.getDocument(file)) }
+                val clean = doc.text
+                suspend fun replace(text:String) = withContext(Dispatchers.EDT) {
+                    WriteCommandAction.runWriteCommandAction(project) { doc.setText(text) }
+                    manager.commitDocument(doc)
+                }
+                try {
+                    replace(clean+"""
+                        fun fail() {
+                            val book = fetchBook(1.0).await()
+                            book.id = 3.0
+                            onBook { save(it); it.email }
+                            fetchBook(false)
+                        }
+                    """.trimIndent())
+                    val issues=errors(file)
+                    println("[coroutines] " + issues)
+                    check(issues.size==4 && issues.any { "ILLEGAL_SUSPEND_FUNCTION_CALL" in it && "await" in it } &&
+                        issues.any { "VAL_REASSIGNMENT" in it } && issues.any { "UNRESOLVED_REFERENCE on email" in it } &&
+                        issues.any { "false" in it && ("TS2345" in it || "ARGUMENT_TYPE_MISMATCH" in it) })
+                    replace(clean+"""
+                        fun valid() {
+                            val pending: Promise<String> = fetchBook(1.0).then(::save)
+                            onBook(::save)
+                            onBook { save(it) }
+                            onBook { println(it.title) }
+                        }
+                    """.trimIndent())
+                    check(errors(file).isEmpty()) { errors(file) }
+                    val warnings = readAction {
+                        analyze(file) {
+                            file.collectDiagnostics(KaDiagnosticCheckerFilter.EXTENDED_AND_COMMON_CHECKERS)
+                                .filter { it.factoryName=="KJS_IGNORED_PROMISE" }.map { it.psi.text }
+                        }
+                    }
+                    check(warnings.toSet()==setOf("::save","{ save(it) }")) { warnings }
+                } finally { replace(clean) }
+                check(errors(file).isEmpty())
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root, ".kjs/verified").writeText("OK")
+                println("[coroutines] PASS")
+                exitProcess(0)
+            }
+            if (root.name == "shelf-collections") {
+                val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Main.kt")))
+                val file = readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
+                val initial = errors(file)
+                check(initial.isEmpty()) { initial }
+                val target = "val title: String = current.title"
+                verifyEditor(project,file,target,listOf(
+                    "val title = current.<caret>" to listOf("id","title"),
+                    "val title = catalog[\"kt\"]!!.<caret>" to listOf("id","title"),
+                    "val title = archive[\"js\"]!!.<caret>" to listOf("id","title")
+                ),"email",mapOf("id" to "Double","title" to "String"))
+                verifyEditor(project,file,target,listOf(
+                    "val title = catalog.<caret>" to listOf("get","set","delete","has","size","clear")
+                ),subset=true,nativeCompletion=true)
+                verifyEditor(project,file,target,listOf(
+                    "val title = featured.<caret>" to listOf("has","size")
+                ),subset=true,nativeCompletion=true,absent=setOf("add","delete","clear"))
+                val manager = PsiDocumentManager.getInstance(project)
+                val doc = readAction { checkNotNull(manager.getDocument(file)) }
+                val clean = doc.text
+                suspend fun replace(text:String) = withContext(Dispatchers.EDT) {
+                    WriteCommandAction.runWriteCommandAction(project) { doc.setText(text) }
+                    manager.commitDocument(doc)
+                }
+                try {
+                    replace(clean.replace("return catalog","""
+                        featured.add("bad")
+                        addToShelf(mapOf("kt" to 1.0), tags)
+                        catalog[3] = current
+                        current.id = 0.0
+                        return catalog
+                    """.trimIndent()))
+                    val issues=errors(file)
+                    println("[collections] " + issues)
+                    check(issues.size==4 && issues.any { "UNRESOLVED_REFERENCE on add" in it } &&
+                        issues.any { "ReadonlyMap" in it && "TS2345" in it } &&
+                        issues.any { "ARGUMENT_TYPE_MISMATCH" in it && "String" in it } &&
+                        issues.any { "VAL_REASSIGNMENT" in it })
+                } finally { replace(clean) }
+                check(errors(file).isEmpty())
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root, ".kjs/verified").writeText("OK")
+                println("[collections] PASS")
+                exitProcess(0)
+            }
+            if (root.name == "shelf-store") {
+                val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Main.kt")))
+                val file = readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
+                val initial = errors(file)
+                println("[store] initial $initial")
+                check(initial.isEmpty()) { initial }
+                val consumer = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/ArchiveUse.kt")))
+                val archive = readAction { PsiManager.getInstance(project).findFile(consumer) as KtFile }
+                val imported = errors(archive)
+                check(imported.isEmpty()) { imported }
+                verifyEditor(project,archive,"return row.label + code",listOf(
+                    "return row.<caret>" to listOf("id","label")
+                ),"missing",mapOf("id" to "Double","label" to "String"))
+                verifyEditor(project,archive,"return row.label + code",listOf(
+                    "return index.<caret>" to listOf("get"),
+                    "return indexFactory().<caret>" to listOf("invoke")
+                ))
+                println("[store] KLIB-only generics, constructors and members passed")
+                verifyEditor(project,file,"local.store.BookSummary",listOf(
+                    "local.store.<caret>" to listOf("Book","BookSummary","Author","Page","default","Store")
+                ),expectedTypes=mapOf("Book" to "type","Store" to "type + value"),subset=true)
+                verifyEditor(project,file,"fun preview(book: BookSummary): String = book.title",listOf(
+                    "fun preview(book: BookSummary): String = book.<caret>" to listOf("id","title")
+                ),"author",mapOf("id" to "Double","title" to "String"))
+                verifyEditor(project,file,"page.current.title",listOf(
+                    "page.current.<caret>" to listOf("author","id","title")
+                ))
+                verifyEditor(project,file,"page.items[0].name",listOf(
+                    "page.items[0].<caret>" to listOf("name")
+                ))
+                verifyEditor(project,file,"val title: String = first.title",listOf(
+                    "val result = Store.<caret>" to listOf("create","invoke"),
+                    "val result = store.<caret>" to listOf("find","rename"),
+                    "val result = store.find(2.0).<caret>" to listOf("author","id","title")
+                ))
+                verifyEditor(project,file,"val byKey: String = typed.get(\"title\")",listOf(
+                    "val byKey = typed.<caret>" to listOf("get"),
+                    "val byKey = Store.create(js).<caret>" to listOf("get")
+                ))
+                val manager = PsiDocumentManager.getInstance(project)
+                val doc = readAction { checkNotNull(manager.getDocument(file)) }
+                val original = doc.text
+                suspend fun edit(text:String) = withContext(Dispatchers.EDT) {
+                    WriteCommandAction.runWriteCommandAction(project) { doc.setText(text) }
+                    manager.commitDocument(doc)
+                }
+                suspend fun awaitBindings(previous:Inference?) {
+                    withTimeout(90_000) {
+                        while (sync.client === previous || sync.client == null) {
+                            check(sync.failure == null) { sync.failure.orEmpty() }
+                            delay(250)
+                        }
+                    }
+                    withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
+                }
+                try {
+                    for ((expr,expected) in listOf(
+                        "typed.get(\"email\")" to "email",
+                        "first.id = 4.0" to "VAL_REASSIGNMENT",
+                        "store.find(\"wrong\")" to "TS2345",
+                        "BookStore(32)" to "TS2345",
+                        "val bad: Store<String>? = null" to "TS2344",
+                        "fun mismatch(authors: Page<Author>): Page<JsBook> = authors" to "Page<Author>",
+                        "val bad: String = typed.get(\"id\")" to "TYPE_MISMATCH",
+                        "val bad = any is JsBook" to "CANNOT_CHECK_FOR_EXTERNAL_INTERFACE"
+                    )) {
+                        edit(original.replace("return books","$expr\n    return books"))
+                        val issues = errors(file)
+                        println("[store] $expr → $issues")
+                        check(issues.any { expected in it }) { issues }
+                    }
+                    val before = checkNotNull(sync.client)
+                    val added = original.replace("import local.store.Store", """
+                        import local.store.Store
+                        import local.extra.More
+                        import local.extra.Book as Alternate
+                        import local.reexport.Catalog
+                        import local.reexport.Reading as Entry
+                        import npm.vue.Ref
+                        import npm.vue.ref
+                    """.trimIndent()) +
+                        "\nfun added(x: More, y: Entry, z: Catalog): String = x.isbn + y.title + z.find(1.0).title\n" +
+                        "fun reactive(x: JsBook): String { val cell: Ref<JsBook> = ref(x); cell.value = x; return cell.value.title }\n" +
+                        "fun localCell(x: Book): Ref<Book> = ref(x)\n" +
+                        "fun editions(value: Alternate): String = value.edition\n"
+                    edit(added)
+                    awaitBindings(before)
+                    val next = errors(file)
+                    check(next.isEmpty()) { next }
+                    verifyEditor(project,file,"x.isbn",listOf("x.<caret>" to listOf("isbn")))
+                    verifyEditor(project,file,"cell.value.title",listOf(
+                        "cell.value.<caret>" to listOf("author","id","title")
+                    ))
+                    verifyEditor(project,file,"value.edition",listOf("value.<caret>" to listOf("edition")))
+                    check(File(root,"src/Main.kt").readText()==original)
+                    withContext(Dispatchers.EDT) {
+                        val editor = EditorFactory.getInstance().createEditor(doc,project)
+                        try {
+                            for ((use,source) in listOf(
+                                "y: Entry" to "store.ts",
+                                "z: Catalog" to "store.ts",
+                                "value: Alternate" to "extra.ts",
+                                "book: JsBook" to "store.ts"
+                            )) {
+                                val pos = doc.text.indexOf(use)
+                                check(pos>=0) { use }
+                                val at = pos + use.indexOf(": ") + 3
+                                val targets = GotoDeclarationAction.findAllTargetElements(project,editor,at).orEmpty()
+                                println("[store] go to $use → " + targets.map { it.containingFile.name })
+                                check(targets.any { it.containingFile.name==source }) { "$use → $source" }
+                            }
+                        } finally { EditorFactory.getInstance().releaseEditor(editor) }
+                    }
+                    readAction {
+                        val folder=File(root,".kjs-idea/kotlin/bindings")
+                        val bridge=folder.listFiles()!!.single { it.readText().contains("package local.reexport") }
+                        val generated=PsiManager.getInstance(project).findFile(checkNotNull(LocalFileSystem.getInstance().findFileByIoFile(bridge))) as KtFile
+                        for (name in listOf("Catalog","Reading")) {
+                            val target=generated.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedDeclaration>().first { it.name==name }
+                            val source=checkNotNull(sync.references.generated(target)) { name }
+                            check(source.containingFile.name=="store.ts") { source }
+                        }
+                    }
+                    val current=sync.client
+                    edit(original)
+                    awaitBindings(current)
+                } finally { if (doc.text!=original) edit(original) }
+                check(errors(file).isEmpty())
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root, ".kjs/verified").writeText("OK")
+                println("[store] PASS")
+                exitProcess(0)
+            }
+            if (root.name == "shelf-references") {
+                verifySourceReferences(project,root,sync)
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root, ".kjs/verified").writeText("OK")
+                println("[references] PASS")
+                exitProcess(0)
+            }
             if (root.name == "shelf-overlay") {
                 val file = root.resolve("src/HeaderTitle.kt")
                 val expected = file.readText().indexOf("noSuchTitle")
@@ -146,6 +410,56 @@ class ShelfStarter : ModernApplicationStarter() {
                 withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
                 File(root, ".kjs/verified").writeText("OK")
                 println("[query] PASS")
+                exitProcess(0)
+            }
+            if (root.name == "shelf-bindings") {
+                val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/App.kt")))
+                val file = readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
+                val initial = errors(file)
+                check(initial.isEmpty()) { initial }
+                val call = "holder.value(book = findBook(2.0), disabled = false, onSelect = { book -> selected = book.title })"
+                val manager = PsiDocumentManager.getInstance(project)
+                val doc = readAction { checkNotNull(manager.getDocument(file)) }
+                val original = doc.text
+                suspend fun edit(text: String) = withContext(Dispatchers.EDT) {
+                    WriteCommandAction.runWriteCommandAction(project) { doc.setText(original.replace(call,text)) }
+                    manager.commitDocument(doc)
+                }
+                verifyEditor(project,file,"`components/BookCard.vue`.default",listOf(
+                    "`components/BookCard.vue`.<caret>" to listOf("default")
+                ))
+                verifyEditor(project,file,call,listOf(
+                    "holder.value(<caret>)" to listOf("book","disabled","onSelect"),
+                    "holder.value(book=findBook(1.0), <caret>)" to listOf("disabled","onSelect")
+                ))
+                verifyEditor(project,file,call,listOf(
+                    "holder.value.<caret>" to listOf("invoke"),
+                    "holder.value(book = findBook(2.0), onSelect = { it.<caret> })" to listOf("author","id","title"),
+                    "holder.value(book = findBook(2.0), onSelect = { book -> selected = book.<caret> })" to listOf("author","id","title"),
+                    "getCard()(book = findBook(2.0), onSelect = { book -> selected = book.<caret> })" to listOf("author","id","title")
+                ))
+                try {
+                    for ((expr,expected) in listOf(
+                        "holder.value()" to "book",
+                        "holder.value(book=findBook(2.0),disabled=1)" to "Boolean",
+                        "holder.value(book=findBook(2.0),onSelect={ it.email })" to "email"
+                    )) {
+                        edit(expr)
+                        val issues = errors(file)
+                        println("[bindings] $issues")
+                        check(issues.any { expected in it })
+                    }
+                } finally { edit(call) }
+                check(errors(file).isEmpty())
+                val entry = reverseDeclarations()
+                val adapter = entry.parentFile.resolve("kt/src/App.d.kt.ts")
+                val implementation = entry.parentFile.resolve("kotlin_cards/cards/App.export.d.mts")
+                check("App.export.mjs" in entry.readText() && "App.export.mjs" in adapter.readText())
+                check("function bookshelf(" in implementation.readText())
+                println("[bindings] reverse declarations and App.kt adapter ready")
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root, ".kjs/verified").writeText("OK")
+                println("[bindings] PASS")
                 exitProcess(0)
             }
             if (root.name == "shelf-klib") {
@@ -355,13 +669,7 @@ class ShelfStarter : ModernApplicationStarter() {
                 "select(arrayOf(\"key\", \"title\")) { book -> book.<caret> }" to listOf("key", "title"),
                 "select(arrayOf(\"key\", \"author\")) { book -> book.<caret> }" to listOf("author", "key"),
             ), "author")
-            withTimeout(200_000) {
-                while (sync.declarations == null) {
-                    check(sync.failure == null) { sync.failure.orEmpty() }
-                    delay(300)
-                }
-            }
-            val dts = File(sync.declarations!!).readText()
+            val dts = reverseDeclarations().readText()
             check("function percentage(" in dts && "function bookshelf(" in dts)
             println("[shelf] reverse declarations ready")
             val first = checkNotNull(sync.client)
@@ -424,6 +732,7 @@ class ShelfStarter : ModernApplicationStarter() {
             editCover(original)
             waitForBindings(fresh)
             check(errors(cover).isEmpty())
+            check("function bookshelf(" in reverseDeclarations().readText())
             println("[shelf] unsaved npm and local imports resolved, checked and reverted without writing Kotlin")
             withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
             File(root, ".kjs/verified").writeText("OK")
@@ -668,7 +977,8 @@ class ShelfStarter : ModernApplicationStarter() {
 
     private suspend fun verifyEditor(project: Project, file: KtFile, target: String,
                                      cases: List<Pair<String, List<String>>>, rejected: String? = null,
-                                     expectedTypes: Map<String, String> = emptyMap(), subset: Boolean = false) {
+                                     expectedTypes: Map<String, String> = emptyMap(), subset: Boolean = false,
+                                     nativeCompletion: Boolean = false, absent: Set<String> = emptySet()) {
         val manager = PsiDocumentManager.getInstance(project)
         val doc = readAction { checkNotNull(manager.getDocument(file)) }
         val editor = withContext(Dispatchers.EDT) { EditorFactory.getInstance().createEditor(doc, project) }
@@ -684,8 +994,11 @@ class ShelfStarter : ModernApplicationStarter() {
                 val offset = text.indexOf("<caret>")
                 edit(text.replace("<caret>", "IntellijIdeaRulezzz"))
                 val items = readAction {
-                    val parameters = CompletionParameters(checkNotNull(file.findElementAt(offset)), file,
-                        CompletionType.BASIC, offset, 1, editor, CompletionProcess { false })
+                    // Native K2 contributors analyse the dummy identifier
+                    // in a dangling PSI copy while retaining the real editor.
+                    val parameters = if (nativeCompletion) editorParameters(file,editor,offset,file.copy() as KtFile)
+                        else CompletionParameters(checkNotNull(file.findElementAt(offset)), file,
+                            CompletionType.BASIC, offset, 1, editor, CompletionProcess { false })
                     val lookups = sortedMapOf<String, String?>()
                     CompletionService.getCompletionService().getVariantsFromContributors(parameters, null) {
                         val item = it.lookupElement
@@ -697,6 +1010,7 @@ class ShelfStarter : ModernApplicationStarter() {
                 }
                 println("[kjs] completion " + if (items.size > 20) "${items.size} candidates" else items)
                 check(if (subset) items.keys.containsAll(expected) else items.keys.toList() == expected) { "Expected $expected, got $items" }
+                check(items.keys.none { it in absent }) { "Unexpected candidates: "+items.keys.intersect(absent) }
                 for (key in expected) if (key in expectedTypes) check(items[key] == expectedTypes[key]) { items }
                 if (rejected != null) {
                     edit(text.replace("<caret>", rejected))

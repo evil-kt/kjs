@@ -1,0 +1,327 @@
+package dev.kjs.query
+
+import com.intellij.codeInsight.TargetElementUtil
+import com.intellij.codeInsight.template.impl.TemplateManagerImpl
+import com.intellij.codeInsight.navigation.actions.GotoDeclarationAction
+import com.intellij.openapi.actionSystem.*
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.readAction
+import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.command.undo.UndoManager
+import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.PsiManager
+import com.intellij.psi.search.searches.ReferencesSearch
+import com.intellij.refactoring.rename.RenameProcessor
+import com.intellij.refactoring.rename.RenamePsiElementProcessor
+import com.intellij.refactoring.rename.RenameDialog
+import com.intellij.refactoring.rename.RenamerFactory
+import com.intellij.ui.UiInterceptors
+import kotlinx.coroutines.*
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtFile
+import java.io.File
+
+internal suspend fun verifySourceReferences(project: Project,root:File,sync:ProjectSync) {
+    suspend fun awaitIndex():ReferenceSnapshot = withTimeout(90000) {
+        while (sync.references.current==null) {
+            check(sync.failure==null && sync.references.failure==null) { "Sync ${sync.failure}, references ${sync.references.failure}" }
+            delay(150)
+        }
+        checkNotNull(sync.references.current)
+    }
+    val initial = awaitIndex()
+    println("[references] mapped ${initial.uses.groupingBy { it.key.owner+"."+it.key.name }.eachCount()} issues=${initial.problems}")
+    check(initial.problems.isEmpty())
+    val manager = PsiDocumentManager.getInstance(project)
+    val files = listOf("Book.kt","Reader.kt","catalog.ts","reader.js","BookCard.vue","labels.ts").associateWith {
+        val path = File(root,"src/$it")
+        val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(path))
+        readAction { checkNotNull(PsiManager.getInstance(project).findFile(vf)) }
+    }
+    val docs = readAction { files.mapValues { checkNotNull(manager.getDocument(it.value)) } }
+    // Inspect only kjs contributions. The JS plugin is free to offer other
+    // operations at a local declaration or a shorthand destructuring key.
+    fun assertOption(name:String, expr:String, word:String, property:String? = null) {
+        val factory = RenamerFactory.EP_NAME.extensionList.filterIsInstance<KjsPropertyRenamers>().single()
+        val doc = docs.getValue(name)
+        val editor = EditorFactory.getInstance().createEditor(doc,project)
+        try {
+            val offset = doc.text.indexOf(expr).also { check(it>=0) } + expr.lastIndexOf(word).also { check(it>=0) }
+            val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT,project).add(CommonDataKeys.EDITOR,editor).build()
+            for (at in listOf(offset,offset+word.length)) {
+                editor.caretModel.moveToOffset(at)
+                val choices = factory.createRenamers(context).map { it.presentableText }
+                check(choices == listOfNotNull(property?.let { "Rename Kotlin property '$it'" })) { "$expr at $at: $choices" }
+            }
+        } finally { EditorFactory.getInstance().releaseEditor(editor) }
+    }
+    val reader = docs.getValue("reader.js")
+    withContext(Dispatchers.EDT) {
+        WriteCommandAction.runWriteCommandAction(project) { reader.insertString(0,"// 📚 draft\n") }
+        manager.commitDocument(reader)
+    }
+    val draft = awaitIndex()
+    check(draft.revision > initial.revision)
+    val before = docs.mapValues { it.value.text }
+    val field = readAction {
+        val cls = (files.getValue("Book.kt") as KtFile).declarations.filterIsInstance<KtClass>().first { it.name=="Book" }
+        cls.primaryConstructorParameters.first { it.name=="title" }
+    }
+    val ts = docs.getValue("catalog.ts")
+    fun blocked(name:String,expected:String) {
+        val issue=runCatching {
+            RenameProcessor(project,field,name,false,false).prepareRenaming(field,name,linkedMapOf())
+        }.exceptionOrNull()
+        check(issue is com.intellij.util.IncorrectOperationException && expected in issue.message.orEmpty()) { "$issue" }
+        println("[references] blocked: "+issue.message)
+    }
+    withContext(Dispatchers.EDT) {
+        WriteCommandAction.runWriteCommandAction(project) {
+            ts.insertString(ts.textLength,"\nfunction ambiguous(x: Volume | Album) { return x.title }\n")
+            check(sync.references.current==null)
+            val stale = runCatching { sync.references.checkRename(field,"displayName") }.exceptionOrNull()
+            check(stale is com.intellij.util.IncorrectOperationException && "updating" in stale.message.orEmpty())
+        }
+        manager.commitDocument(ts)
+    }
+    check(awaitIndex().uses.any { it.form==UsageForm.UNCERTAIN })
+    withContext(Dispatchers.EDT) {
+        assertOption("catalog.ts","x.title","title")
+        assertOption("reader.js","book.title","title")
+        blocked("displayName","Ambiguous")
+        WriteCommandAction.runWriteCommandAction(project) { ts.setText(before.getValue("catalog.ts")) }
+        manager.commitDocument(ts)
+    }
+    check(awaitIndex().uses.none { it.form==UsageForm.UNCERTAIN })
+    withContext(Dispatchers.EDT) {
+        assertOption("catalog.ts","preview.title","title","Book.title")
+        assertOption("catalog.ts","album.title","title","Album.title")
+        assertOption("catalog.ts","book.code","code")
+        assertOption("catalog.ts","summary.title","title")
+        assertOption("catalog.ts","[title,","title")
+        assertOption("catalog.ts","current()","current")
+        assertOption("reader.js","unrelated.title","title")
+        assertOption("reader.js","\"title\"","title")
+        assertOption("labels.ts","decorate(text","decorate")
+        assertOption("Book.kt","val title","title")
+        println("[references] name isolation, local symbols, fixed names and caret boundaries passed")
+    }
+    val found = readAction {
+        ReferencesSearch.search(field).findAll().map { ref->
+            val name=ref.element.containingFile.name
+            println("[references] $name ${ref.rangeInElement} ${ref.javaClass.simpleName} → ${ref.resolve()}")
+            name
+        }
+    }
+    for ((path,count) in mapOf("catalog.ts" to 5,"reader.js" to 1,"BookCard.vue" to 2))
+        check(found.count { it==path }==count) { "$path $found" }
+    withContext(Dispatchers.EDT) {
+        for ((name,pattern) in listOf("catalog.ts" to "preview.title","reader.js" to "book.title","BookCard.vue" to "book.title","Book.kt" to "decorate(title)")) {
+            val doc = docs.getValue(name)
+            val editor = EditorFactory.getInstance().createEditor(doc,project)
+            try {
+                val at = doc.text.lastIndexOf(pattern)+if (name=="Book.kt") 2 else pattern.indexOf('.')+2
+                val targets = GotoDeclarationAction.findAllTargetElements(project,editor,at).orEmpty()
+                println("[references] goto $name → "+targets.map { it.toString()+"@"+it.containingFile.name })
+                if (name=="Book.kt") check(targets.any { it.containingFile.name=="labels.ts" })
+                else check(targets.any { it==field })
+            } finally { EditorFactory.getInstance().releaseEditor(editor) }
+        }
+        println("[references] processor "+RenamePsiElementProcessor.forElement(field))
+        check(RenamePsiElementProcessor.allForElement(field).any { it is KjsRenameGuard })
+        blocked("code","already exists")
+        check(docs.mapValues { it.value.text }==before)
+    }
+    val rename = withContext(Dispatchers.EDT) { RenameProcessor(project,field,"displayName",false,false) }
+    withContext(Dispatchers.Default) {
+        readAction {
+            val preview = rename.findUsages()
+            println("[references] preview = "+preview.map { it.element?.containingFile?.name })
+            check(preview.count { it.element?.containingFile?.name in listOf("reader.js","catalog.ts","BookCard.vue") }==8)
+        }
+    }
+    withContext(Dispatchers.EDT) {
+        rename.setPreviewUsages(false)
+        rename.run()
+        manager.commitAllDocuments()
+    }
+    val after = docs.mapValues { it.value.text }
+    for ((key,src) in after) println("[references] $key = "+src.take(440).replace("\n"," "))
+    check("val displayName:" in after.getValue("Book.kt"))
+    check("book.displayName" in after.getValue("Reader.kt") && "album.title" in after.getValue("Reader.kt"))
+    check("displayName: title" in after.getValue("catalog.ts"))
+    check("book[\"displayName\"]" in after.getValue("catalog.ts"))
+    check("Pick<Volume, \"displayName\">" in after.getValue("catalog.ts"))
+    check("preview.displayName, album.title, summary.title" in after.getValue("catalog.ts"))
+    check("{ title: book.displayName }" in after.getValue("catalog.ts"))
+    check("book.displayName + unrelated.title" in after.getValue("reader.js"))
+    check("props.book.displayName" in after.getValue("BookCard.vue") && "{{ book.displayName }}" in after.getValue("BookCard.vue"))
+    val renamed = awaitIndex()
+    println("[references] unsaved reindex "+renamed.uses.groupingBy { it.key.name }.eachCount())
+    check(renamed.uses.count { it.key.name=="displayName" }==8)
+    readAction {
+        val file = files.getValue("BookCard.vue")
+        val target = sync.references.goTo(file.virtualFile.path,file.text.lastIndexOf("book.displayName")+6)
+        check(target?.text?.contains("displayName")==true)
+    }
+    val changed = root.resolve(".kjs/renamed")
+    changed.mkdirs()
+    for ((name,value) in after) changed.resolve(name).writeText(value)
+    withContext(Dispatchers.EDT) {
+        val undo=UndoManager.getInstance(project)
+        val previous = TestDialogManager.setTestDialog { message ->
+            check(("Undo" in message || "Redo" in message) && "displayName" in message) { message }
+            Messages.OK
+        }
+        try {
+            check(undo.isUndoAvailable(null))
+            undo.undo(null)
+            manager.commitAllDocuments()
+            check(docs.mapValues { it.value.text }==before) { "Cross-language undo failed" }
+            check(undo.isRedoAvailable(null))
+            undo.redo(null)
+            manager.commitAllDocuments()
+            check(docs.mapValues { it.value.text }==after) { "Cross-language redo failed" }
+            undo.undo(null)
+            manager.commitAllDocuments()
+        } finally { TestDialogManager.setTestDialog(previous) }
+    }
+    check(docs.mapValues { it.value.text }==before) { "Cross-language undo failed" }
+    check(awaitIndex().uses.count { it.key.name=="title" && it.key.owner=="Book" }==8)
+    println("[references] native rename, undo and redo passed")
+    // Start from the editor/caret, including the platform PSI data rule.
+    // Select the registered Kotlin option if JS also offers a local rename.
+    suspend fun renameFrom(name:String, expr:String, from:String, to:String, expected:Map<String,String>, inline:Boolean=false) {
+        withContext(Dispatchers.EDT) {
+            val doc = docs.getValue(name)
+            val file = files.getValue(name)
+            val editor = EditorFactory.getInstance().createEditor(doc,project,file.virtualFile,false)
+            if (editor.virtualFile==null) (editor as com.intellij.openapi.editor.ex.EditorEx).setFile(file.virtualFile)
+            val lifetime = Disposer.newDisposable()
+            try {
+                val at = doc.text.indexOf(expr).also { check(it>=0) }+expr.indexOf(from).also { check(it>=0) }+1
+                editor.caretModel.moveToOffset(at)
+                if (file is KtFile) editor.settings.isVariableInplaceRenameEnabled = inline
+                val psiAtCaret = withContext(Dispatchers.Default) {
+                    smartReadAction(project) { TargetElementUtil.findTargetElement(editor,TargetElementUtil.getInstance().allAccepted) }
+                }
+                val context = SimpleDataContext.builder()
+                    .add(CommonDataKeys.PROJECT,project)
+                    .add(CommonDataKeys.PSI_ELEMENT,psiAtCaret)
+                    .add(CommonDataKeys.EDITOR,editor)
+                    .add(CommonDataKeys.CARET,editor.caretModel.currentCaret)
+                    .add(CommonDataKeys.PSI_FILE,file)
+                    .add(CommonDataKeys.VIRTUAL_FILE,file.virtualFile)
+                    .add(LangDataKeys.CONTEXT_LANGUAGES,file.viewProvider.languages.toTypedArray())
+                    .build()
+                val candidates = withContext(Dispatchers.Default) {
+                    smartReadAction(project) { RenamerFactory.EP_NAME.extensionList.flatMap { it.createRenamers(context) } }
+                }
+                println("[references] $name $expr at $psiAtCaret candidates "+candidates.map { it.presentableText })
+                val option = if (file is KtFile) candidates.single()
+                    else candidates.single { it.presentableText=="Rename Kotlin property 'Book.$from'" }
+                var dialogs = 0
+                UiInterceptors.registerPossible(lifetime,
+                    object : UiInterceptors.UiInterceptor<RenameDialog>(RenameDialog::class.java) {
+                        override fun doIntercept(dialog:RenameDialog) {
+                            dialogs++
+                            println("[references] dialog "+dialog.psiElement+" "+dialog.psiElement.containingFile.name+
+                                " (comments="+dialog.isSearchInComments+", text="+dialog.isSearchInNonJavaFiles+")")
+                            check(dialog.psiElement.containingFile == files.getValue("Book.kt"))
+                            // Match the Refactor button. The unshown dialog defaults to Preview.
+                            dialog.setPreviewResults(false)
+                            dialog.cbSearchInComments.isSelected = false
+                            try { dialog.performRename(to) } finally { dialog.close() }
+                        }
+                    })
+                if (candidates.size==1) {
+                    val action = checkNotNull(ActionManager.getInstance().getAction(IdeActions.ACTION_RENAME))
+                    val event = AnActionEvent.createEvent(action,context,null,ActionPlaces.EDITOR_POPUP,ActionUiKind.POPUP,null)
+                    action.actionPerformed(event)
+                } else option.performRename()
+                if (inline) {
+                    check(dialogs==0)
+                    val state = withTimeout(15000) {
+                        while (TemplateManagerImpl.getTemplateState(editor)==null) delay(50)
+                        checkNotNull(TemplateManagerImpl.getTemplateState(editor))
+                    }
+                    val range = checkNotNull(state.currentVariableRange)
+                    check(doc.getText(range)==from)
+                    val stable = checkNotNull(sync.references.current)
+                    WriteCommandAction.runWriteCommandAction(project) {
+                        doc.replaceString(range.startOffset,range.endOffset,to)
+                    }
+                    manager.commitAllDocuments()
+                    check(sync.references.current === stable) { "Provisional Kotlin name invalidated the index" }
+                    state.gotoEnd(false)
+                    withTimeout(15000) { while ("book.$to" !in reader.text) delay(50) }
+                } else check(dialogs==1) { "No native rename dialog" }
+                manager.commitAllDocuments()
+                check(docs.mapValues { it.value.text }==expected) {
+                    "Rename from $name ($expr) differed from Kotlin: "+docs.filter { it.value.text!=expected[it.key] }.mapValues { it.value.text }
+                }
+            } finally {
+                Disposer.dispose(lifetime)
+                EditorFactory.getInstance().releaseEditor(editor)
+            }
+        }
+        check(awaitIndex().uses.count { it.key.name==to && it.key.owner=="Book" }==8)
+    }
+    suspend fun undoRename(to:String, from:String, expected:Map<String,String>) {
+        withContext(Dispatchers.EDT) {
+            val previous = TestDialogManager.setTestDialog { message ->
+                check("Undo" in message && to in message) { message }
+                Messages.OK
+            }
+            try {
+                UndoManager.getInstance(project).undo(null)
+                manager.commitAllDocuments()
+            } finally { TestDialogManager.setTestDialog(previous) }
+        }
+        check(docs.mapValues { it.value.text }==expected)
+        check(awaitIndex().uses.count { it.key.name==from && it.key.owner=="Book" }==8)
+    }
+
+    // Rename twice without saving. In-place Kotlin editing rolls back a
+    // tentative identifier before running the official RenameProcessor.
+    renameFrom("Book.kt","val title","title","displayName",after,inline=true)
+    val second = after.mapValues { it.value.replace("displayName","headline") }
+    renameFrom("BookCard.vue","{{ book.displayName","displayName","headline",second)
+    undoRename("headline","displayName",after)
+    undoRename("displayName","title",before)
+    println("[references] inline Kotlin → Vue → two undos passed")
+
+    renameFrom("Reader.kt","book.title","title","displayName",after,inline=true)
+    undoRename("displayName","title",before)
+    println("[references] inline Kotlin usage → declaration and consumers, undo passed")
+
+    for ((name,expr) in listOf(
+        "reader.js" to "book.title", "catalog.ts" to "preview.title",
+        "BookCard.vue" to "props.book.title", "BookCard.vue" to "{{ book.title",
+        "catalog.ts" to "book[\"title\"]", "catalog.ts" to "Volume, \"title\"",
+        "catalog.ts" to "{ title }", "catalog.ts" to "book.title", "Book.kt" to "val title", "Reader.kt" to "book.title"
+    )) {
+        renameFrom(name,expr,"title","displayName",after)
+        undoRename("displayName","title",before)
+        println("[references] $name $expr → Kotlin and all consumers, undo passed")
+    }
+    val fixed = readAction {
+        val cls=(files.getValue("Book.kt") as KtFile).declarations.filterIsInstance<KtClass>().first { it.name=="Book" }
+        cls.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtProperty>().first { it.name=="inventoryId" }
+    }
+    withContext(Dispatchers.EDT) {
+        RenameProcessor(project,fixed,"stockId",false,false).apply { setPreviewUsages(false) }.run()
+        manager.commitAllDocuments()
+    }
+    check("val stockId" in docs.getValue("Book.kt").text)
+    check(ts.text==before.getValue("catalog.ts") && "book.code" in ts.text)
+    println("[references] fixed JavaScript property name retained")
+}

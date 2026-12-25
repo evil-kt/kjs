@@ -6,7 +6,7 @@ import { typeContext } from "./typescript.mjs"
 import { discoverImports } from "./imports.mjs"
 import { validateVersions, versions } from "../lib/toolchain.js"
 import { resolveKotlinPackages, uniqueLibraries } from "../lib/packages.js"
-import { resolveStdlib } from "./stdlib.mjs"
+import { resolveStdlib,verifyRuntimeGraph } from "./stdlib.mjs"
 import { enumValue, projectRoot, readEnvironment, readJSON, record, resolvePlatforms, strings, validate } from "./config.mjs"
 
 const ignored = ["**/node_modules/**", "**/.git/**", "**/.kjs/**", "**/.kjs-idea/**", "**/dist/**", "**/.idea/**"]
@@ -72,11 +72,12 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
   const sharedStdlib = config.output?.stdlib && resolveStdlib(root, pkg, config.output.stdlib, compiler, kind, platform.names)
   if (kind === "application" && !config.compilerOptions?.main) compiler.main = "call"
   const lists = {}
-  for (const k of ["dependencies", "ksp", "compilerPlugins", "trustedPlugins", "dependsOn", "friends"]) {
+  for (const k of ["dependencies", "ksp", "compilerPlugins", "plugins", "trustedPlugins", "dependsOn", "friends"]) {
     if (config[k] !== undefined && !(legacy && k === "ksp")) lists[k] = strings(config[k], k)
   }
   const options = { ...lists, kotlin: compiler.version, platforms: platform.names, compilerPlugins: lists.compilerPlugins?.filter(id => id !== "kjs") }
   const packages = resolveKotlinPackages(root, pkg, legacy ? undefined : options, inspect)
+  verifyRuntimeGraph(sharedStdlib,packages)
   const compilerPluginOptions = {}
   for (const [id, opts] of Object.entries(record(config.compilerPluginOptions ?? {}, "compilerPluginOptions"))) {
     if (!/^[\w.-]+$/.test(id)) throw new Error("Invalid compiler plugin id " + id)
@@ -113,6 +114,8 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
   const tsconfig = config.typescript?.config ?? (!multi && existsSync(join(root,"tsconfig.json")) ? join(root,"tsconfig.json") : undefined)
   if (tsconfig && !existsSync(tsconfig)) throw new Error("Missing tsconfig " + tsconfig)
   const watches = [...new Set([...inputs, ...platform.sources, ...packages.map(pkg => pkg.manifest),
+    ...platform.libraries.map(lib=>lib.path), ...packages.flatMap(pkg=>pkg.libraries.map(lib=>lib.path)),
+    ...packages.flatMap(pkg=>pkg.plugins ?? []),
     ...(sharedStdlib ? [sharedStdlib.manifest,sharedStdlib.klib,sharedStdlib.layout,sharedStdlib.js,
       ...(sharedStdlib.perFile ? [sharedStdlib.perFile] : [])] : []),
     join(root, "package.json"), ...(tsconfig ? [tsconfig] : [])])]
@@ -128,7 +131,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
     js: join(output, file), types: join(output, dts), klib: join(cache, "current", module + ".klib") }
 }
 
-export function environmentsAt(path, { dev = false, inspect = false } = {}) {
+export function environmentsAt(path, { dev = false, inspect = false, aliases } = {}) {
   const root = projectRoot(path)
   const file = join(root, "kotlin.json")
   const manifest = join(root, "package.json")
@@ -147,6 +150,7 @@ export function environmentsAt(path, { dev = false, inspect = false } = {}) {
     if (multi && (!env.name || !env.include?.length)) throw new Error("Each environment needs name and include in " + file)
     if (env.compilerPlugins !== undefined) strings(env.compilerPlugins, "compilerPlugins")
     const p = makeProject(root, pkg, env, inputs, multi, legacy, dev, inspect)
+    if (aliases) p.aliases = aliases
     if (map.has(p.name)) throw new Error("Duplicate environment " + p.name)
     if (p.outputDir) {
       const key = join(p.outputDir, p.module)

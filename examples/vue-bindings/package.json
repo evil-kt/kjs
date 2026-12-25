@@ -1,0 +1,22 @@
+{
+  "name": "@kjs-example/vue-cards",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "kjs check"
+  },
+  "dependencies": {
+    "@icecreamqaq/kvue": "file:../kvue-vite/vendor/icecreamqaq-kvue-0.0.2.tgz",
+    "vue": "3.5.44"
+  },
+  "devDependencies": {
+    "@kjs-example/vue-bindings": "file:./adapter",
+    "@vitejs/plugin-vue": "6.1.2",
+    "kjs": "file:../..",
+    "typescript": "6.0.3",
+    "vite": "8.4.4"
+  }
+}

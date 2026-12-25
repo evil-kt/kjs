@@ -58,7 +58,7 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
             val target = directive.importedFqName ?: return@mapNotNull null
             if (directive.isAllUnder || target.isRoot) null else Lookup(target.parent().asString(),target.shortName().asString())
         }.toSet()
-        val ordinary = source.annotationEntries.all { it.shortName?.asString() in setOf("OptIn","JsFileName","JsExport") }
+        val ordinary = source.annotationEntries.all { it.shortName?.asString() in setOf("OptIn","JsFileName","JsExport","JsAutoExport") }
         val allExports = source.annotationEntries.any { it.shortName?.asString()=="JsExport" }
         if (!ordinary) fixed.add(source.annotationEntries.map { it.text })
         val scalar = setOf("String","Boolean","Int","Double","Float","Byte","Short","Unit")
@@ -68,7 +68,11 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
         fun inspect(declaration: KtDeclaration, owner: Lookup? = null, component: Boolean = false) {
             val name = (declaration as? KtNamedDeclaration)?.name
             val key = name?.let { Lookup(owner?.fqName ?: pkg,it) }
-            if (key != null) declared += key
+            if (key != null) {
+                declared += key
+                if (declaration is KtNamedDeclaration && (if (owner==null) declaration.jsEntry()
+                    else owner in exports && declaration.publicJsMember())) exports += key
+            }
             val fn = declaration as? KtNamedFunction
             val body = fn?.bodyExpression
             val private = declaration.hasModifier(KtTokens.PRIVATE_KEYWORD)
@@ -95,20 +99,19 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
                     return
                 }
             }
-            val exported = owner == null && fn != null &&
-                ((allExports && !private && fn.annotationEntries.isEmpty()) ||
-                    fn.annotationEntries.singleOrNull()?.shortName?.asString()=="JsExport") &&
+            val simpleBoundary = owner == null && fn != null &&
+                (fn.annotationEntries.isEmpty() || fn.annotationEntries.size==1 &&
+                    (fn.hasJsMarker("kotlin.js.JsExport") || fn.hasJsMarker("dev.kjs.JsIgnore"))) &&
                 (fn.typeReference == null || fn.typeReference?.text in scalar) &&
                 fn.valueParameters.all { it.typeReference?.text in scalar && !it.isVarArg } &&
                 fn.typeParameters.isEmpty() && fn.receiverTypeReference == null
             val simple = ordinary && key != null && (!component || private) &&
-                (declaration.annotationEntries.isEmpty() && !allExports || exported) && !inline &&
+                (declaration.annotationEntries.isEmpty() && !allExports || simpleBoundary) && !inline &&
                 !declaration.hasModifier(KtTokens.EXTERNAL_KEYWORD) && !declaration.hasModifier(KtTokens.OVERRIDE_KEYWORD) &&
                 !declaration.hasModifier(KtTokens.OPERATOR_KEYWORD)
             when {
                 simple && key != null && fn != null && body != null && !body.text.contains("contract") -> {
                     record(key,text.substring(fn.textRange.startOffset,body.textRange.startOffset).trimEnd())
-                    if (exported) exports += key
                     if (fn.typeReference == null && !fn.hasBlockBody()) inferred += key
                 }
                 simple && key != null && !component && declaration is KtProperty &&

@@ -44,19 +44,22 @@ export async function sandboxHome(home, build) {
     mirror(join(home,"plugins/Kotlin"),join(local,"plugins/Kotlin"),["lib"])
     const target = join(local,"plugins/Kotlin/lib")
     mirror(lib,target,names)
+    const patches = new Set(readdirSync(overlay,{recursive:true})
+      .filter(file=>file.endsWith(".class")).map(file=>file.replaceAll("\\","/")))
+    if (!patches.size) throw Error("No kjs compiler hooks were generated")
     for (const [index,name] of names.entries()) {
       const entries = unzipSync(readFileSync(originals[index]))
       // JetBrains' optional index contains offsets into the original zip.
       delete entries.__index__
-      const hooks = index ? {members:"fir/resolve/ScopeUtilsKt",nullableUnion:"fir/types/ConeInferenceContext"}
-        : {subtyping:"types/TypeCheckerState"}
-      for (const cls of Object.values(hooks)) {
-        const path = "org/jetbrains/kotlin/"+cls+".class"
-        if (!entries[path]) throw Error("Missing " + path)
+      // Overlay.kt verifies the descriptors and is the only list of classes.
+      for (const path of patches) {
+        if (!Object.hasOwn(entries,path)) continue
         entries[path] = readFileSync(join(overlay,path))
+        patches.delete(path)
       }
       writeFileSync(join(target,name),zipSync(entries,{level:0,mtime:new Date(2000,0,1)}),{flag:"wx"})
     }
+    if (patches.size) throw Error("No matching IDEA compiler classes for "+[...patches].join(", "))
     try { renameSync(stage,dest) } catch (err) { if (!existsSync(result)) throw err }
     console.log("[kjs] isolated IDEA compiler",result)
     return result

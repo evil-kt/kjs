@@ -1,0 +1,8 @@
+@evil-kt/coroutines
+Copyright the kjs contributors. Apache License 2.0.
+
+Unmodified Kotlin/JS libraries distributed under the Apache License 2.0
+Copyright JetBrains s.r.o. and contributors
+- kotlinx.coroutines 1.10.2 https://github.com/Kotlin/kotlinx.coroutines
+- kotlinx.atomicfu 0.26.1 https://github.com/Kotlin/kotlinx-atomicfu
+- Kotlin DOM API compatibility 2.5.0 https://github.com/JetBrains/kotlin

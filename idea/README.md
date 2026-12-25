@@ -12,7 +12,54 @@
 
 使用 `npx kjs idea` 在本机打开运行 Vite 的同一工程。项目完成同步后，点击 [Vite 浮层](../docs/vite-diagnostics.md) 中的 Kotlin 文件位置。插件会在当前项目中打开对应文件并定位到出错字符。`npm run test:idea:overlay` 可验证真实 IDEA 编辑器中的文件和光标位置。
 
+## 命名类型与 JS class
+
+运行 `npm run idea:store` 打开 [BookStore 示例](../examples/native-store)。输入 `import local.store.` 可以看到标记为类型、值或同时占用两个位置的候选。补全 `BookSummary` 实例时仅显示 `id` 和 `title`。`Page<Book>` 和 `Page<Author>` 的元素提供不同的成员，错误诊断保留类型实参。
+
+运行 `npm run idea:collections` 打开[书架集合示例](../examples/native-collections)。`catalog["kt"]!!.` 和直接导入的 `archive["js"]!!.` 可以补全 `id` 与 `title`，`featured.` 中没有 `add`、`clear` 或 `delete`。`npm run test:idea:collections` 覆盖实际的 K2 补全、错误输入与撤销。`npm run test:idea:live` 还验证 TS 编辑器会随 Kotlin 工厂改变读写限制。
+
+`npm run test:idea:diagnostics` 在真实 K2 编辑器的未保存文档中插入[七处错误](../integration/diagnostics/edits.txt)再恢复。`user.address.postal.email` 仅标记 `email`。两个匿名对象赋值不兼容时，消息同时显示来源、目标和两边的字段。`npm run test:diagnostics` 使用相同源码核对 CLI 的行号和列号。详见[投影错误如何定位](../docs/type-system.md#投影错误如何定位)。
+
+`npm run test:idea:store` 验证真实的 K2 分析、补全、未知字段、错误参数、只读限制和未保存的 `Ref<Book>` 导入。重新导出的类型和类保留原始声明位置。测试还会删除[临时生产者](../scripts/idea-store.mjs)，仅在 npm 依赖里留下清单和 KLIB，验证 `Page<Entry>`、`Index<Entry>.get` 和构造器值。使用启动器创建的隔离实例时，安装目录的编译器 JAR 保持原样。
+
+## TS 使用未保存的 Kotlin 声明
+
+在仓库根目录运行 `npm run idea:references`。等待首次同步，然后在 [Book.kt](../examples/idea-references/src/Book.kt) 的 `Book` 类里新增 `val edition get() = title.uppercase()`。[catalog.ts](../examples/idea-references/src/catalog.ts) 里的 `book.` 会提示 `edition`。把返回值改为数字，TS 会检查已有的字符串赋值。删除属性后会报告 TS2339。启用 JavaScript 插件并使用 TS 6，无需 Vite。
+
+[FIR 导出器](src/FirExports.kt)读取已提交到 PSI 的文档和 K2 符号。这里的提交只指内存中的语法树更新。[TS 服务适配器](src/IdeaTypeScript.kt)通过可选的 JavaScript 插件发送文档版本，IDEA 编辑器和[引用服务](../tool/idea-references.mjs)共用草稿。`npm run test:idea:live` 和 `npm run test:idea:live:module` 分别验证按文件与按模块的导出。[使用方法、限制与测量](../docs/live-typescript.md)。
+
+## 跨语言引用与原生重构
+
+在仓库根目录使用 `npm run idea:references` 打开[示例](../examples/idea-references)，也可以运行 `npm run pack:references` 生成独立的 `release/idea-references-starter.tar.gz`。
+
+在 `Book.kt` 的声明、`Reader.kt` 的调用点，或 JS、TS、Vue 的 `book.title` 上按 `Shift+F6`。如果有多个重构目标，选 `Rename Kotlin property 'Book.title'`。Kotlin 文件中可以行内改名，外部引用会打开 Kotlin 原生对话框。在对话框里输入 `displayName`，关闭纯文本和注释搜索，预览后确认。五个源码文件会一起更新，单次撤销可恢复全部修改。
+
+对 `const { title } = book`，Kotlin 属性和 TS 局部变量共用一个位置。选 Kotlin 属性会保留局部变量名。选择语言插件提供的局部重命名时，行为由该插件决定。
+
+| 用法 | 重命名后的行为 |
+| --- | --- |
+| `reader.js` 的 `book.title`，`BookCard.vue` 的脚本与模板 | 都改为 `book.displayName`。支持直接跳回 Kotlin 属性 |
+| `const { title } = book` | `const { displayName: title } = book`，保留已有的局部引用 |
+| `Pick<Volume, "title">`、`preview.title`、`book["title"]` | TS 根据原始声明定位到 `Book` 的同一成员，三个位置都更新 |
+| `Album.title`、普通对象的 `title`、字符串 | 原样保留。`@JsName("code")` 则使 `inventoryId` 的 Kotlin 名和外部名分别演进 |
+| `Book \| Album` 上的 `title` | 同一位置有两个声明来源，停止重命名 |
+
+`npm run test:idea:references` 会将本地的 kjs 包安装到一个全新的临时项目中。无界面 IDEA 从 `kotlin.json` 导入，验证原生 `ReferencesSearch`、`GotoDeclarationAction`、`RenameProcessor` 和 `UndoManager`。测试从 Kotlin 声明、Kotlin 调用点和 8 处外部引用的真实编辑器光标出发。有多个候选时选择 IDE 注册的 Kotlin 属性选项。自动测试代填原生对话框，对比每个文件的内容，再检查撤销。退出 IDEA 后重新编译改名的 Kotlin 并检查 TS 和 JS。Vue 脚本与模板通过重构前后的源码定位和文档断言检查。
+
+测试还会在 Kotlin 中行内将 `title` 改为 `displayName`，不保存，等待引用索引刷新，再从 Vue 模板改成 `headline`。两次撤销应依次恢复 `displayName` 和 `title`，每一步都重新检查 8 处外部引用。Kotlin 行内编辑时，临时输入和回滚保留当前引用快照。正式重构写入外部源码后再刷新，避免在处理器查找原名时丢失引用。
+
+### 实现边界
+
+- [引用数据](src/SourceLinks.kt)使用模块、源文件、所属类和导出名识别本次同步中的声明。类型结构相同不代表声明相同。路径和 UTF-16 范围仅用于当前版本。跨构建符号身份的设计见 [evil-kt 公共核心](../docs/evil-kt-core.md)。
+- [查询通道](../tool/idea-queries.mjs)对每个环境调用 `index(overlays, renames, signal)`，支持同步与异步实现。相邻请求合并，只提交最新版本。一个环境的查询失败时，其他环境仍可返回结果。同步的 TS 查询进行中无法被即时打断，IDEA 会按版本拒绝过期结果。
+- [TS 6 提供者](../tool/idea-references.mjs)持有语言服务，基于编译器生成的真实导出声明、`virtual:kotlin` 或按文件的导入路径解析使用方。虚拟文档通过内部 `documentAdapters` 注册。[Vue 适配器](../tool/idea-vue.mjs)使用可选的 Vue / Volar language-core，把虚拟脚本的可编辑位置还原到真实 SFC。没有可用的 SFC 映射时，对该模块的重命名采取保守处理。
+- [IDEA 适配器](src/SourceReferences.kt)只在本地读取 PSI 和最新索引。未保存的 JS、TS、Vue 文档合并后异步发给当前工程的 Node 子进程，过期的回复会被丢弃。Kotlin 原生属性重命名和撤销通过 PSI 指针同步到内存中的导出声明。实际写入由 IDEA 完成，生成文件不参与编辑。编辑草稿不会交给 Vite。
+- [编辑器重命名入口](src/SourceRename.kt)只为能够唯一解析到 Kotlin 属性的可编辑引用提供候选。Kotlin 文件仍由自带 Kotlin 插件处理。JS、TS 和 Vue 中的固定 `@JsName` 可以导航，不提供改名候选。外部语言自己声明的符号仍由相应语言插件处理。
+- 原生跨语言重命名覆盖同一环境下 `@JsExport` 顶层类的公开属性，包括构造器中的 `val` / `var`。手写修改受支持的属性和函数会更新内存声明。动态键、`any`、无声明的运行时对象、外部 npm 库和插件派生的组件事件不属于本轮可追踪范围。Kotlin 到本地 TS 的反向导航支持可定位的具名导出。
+
 ## TypeScript 调用与期望键
+
+在 [Vue 组件示例](../examples/vue-bindings) 目录运行 `npx kjs idea`。`npm run test:idea:bindings` 从仓库根目录启动独立的 IDEA 测试，覆盖 SFC 默认导出、`Holder<T>.value` 的参数、未完成的回调和 `getCard()` 返回值的补全。插件模型见 [KotlinBinding 与 TsView](../docs/binding-plugins.md)。
 
 `npm run idea:types` 打开[类型示例](../examples/type-system/README.md)。IDE 与 CLI 共用 `kjs-ts-3` 声明快照格式和 `typescript.fallback` 策略。升级时请配套更新工程里的 kjs 与插件。打开 [Views.kt](../examples/type-system/src/Views.kt)，可直接查看 `deep.count`、`shallow.count.value` 和 `watch` 回调的类型。`npm run test:idea:types` 检查嵌套候选键、联合记录、只读属性、双 Lambda 回调、宽对象和配置切换。测试还会检查实际的 Vue 调用日志，防止正确的补全结果掩盖额外的 TS 请求。更多细节见[类型系统说明](../docs/type-system.md)。
 

@@ -51,3 +51,13 @@ test("invalid signatures, dynamic keys and incompatible pairs never produce a gu
   assert.match(infer("f", [pair(12, 1)], contract).error, /TS\d+/)
   assert.match(infer("f", [pair("foo", 1), pair("foo", "a")], contract).error, /Cannot project/)
 })
+
+test("a structural overload set remains closed and validates every call signature",t=>{
+  const {infer}=service(t)
+  const both="{ (x:number): string; (x:string): number }"
+  assert.deepEqual(infer("read",[1],both).type,["String"])
+  assert.deepEqual(infer("read",["s"],both).type,["Double"])
+  assert.match(infer("read",[true],both).error,/TS2769/)
+  for (const bad of ["{(x:number):string; other:number}","{(x:number):string};type X=never","{():void; new(): object}"])
+    assert.throws(()=>infer("read",[],bad),/Invalid @JsSignature/)
+})

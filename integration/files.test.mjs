@@ -202,7 +202,9 @@ test("ordinary Kotlin files on a direct-import shelf emit one implementation whi
     assert.equal(Object.keys(first.graph.components).length,6)
     assert.ok(existsSync(first.graph.registry))
     const index=JSON.parse(read(join(out,"kt-modules.json")))
-    assert.deepEqual(Object.keys(index).sort(),["src/App.kt","src/Progress.kt","src/WindowTitle.kt"])
+    assert.deepEqual(Object.keys(index).sort(),[
+      "src/App.kt","src/BookCard.kt","src/BookCover.kt","src/Progress.kt","src/ProgressEditor.kt",
+      "src/Shelf.kt","src/ShelfFilters.kt","src/ShelfHeader.kt","src/WindowTitle.kt"])
     assert.match(read(join(out,"kotlin_shelf/shelf/ShelfHeader.mjs")),/from ['"]\.\/HeaderTitle\.mjs/)
     assert.match(read(join(out,"kotlin_shelf/shelf/HeaderTitle.mjs")),/from ['"]\.\/Labels\.mjs/)
     assert.match(read(join(out,"kotlin_shelf/shelf/BookCover.mjs")),/from ['"]\.\/Labels\.mjs/)

@@ -9,7 +9,7 @@ import test from "node:test"
 const repo = resolve(import.meta.dirname, "..")
 const npm = process.env.npm_execpath
 function command(args, cwd, env = process.env, fail = false) {
-  const result = spawnSync(process.execPath, [npm, ...args], { cwd, env, encoding: "utf8" })
+  const result = spawnSync(npm ? process.execPath : "npm", npm ? [npm,...args] : args, { cwd, env, encoding: "utf8" })
   if (result.error) throw result.error
   const log = result.stdout + result.stderr
   assert.equal(result.status === 0, !fail, log)

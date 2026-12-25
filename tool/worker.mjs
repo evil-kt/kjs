@@ -1,14 +1,26 @@
 import { parentPort, workerData } from "node:worker_threads"
 import { compileProject } from "./compile.mjs"
 
-function report(err) {
-  // Error's custom properties do not survive structured cloning.
-  parentPort.postMessage({error:err instanceof Error ? err : new Error(String(err)),location:err?.location})
+// A failed first build has no published JS or module graph. Carry the
+// consulted type inputs separately from the diagnostic in both cases.
+const inputs = new Set()
+const watch = workerData.live || workerData.options?.watchInputs
+  ? files=>{ for (const file of files) inputs.add(file) } : undefined
+async function run(build) {
+  inputs.clear()
+  try {
+    const result=await build()
+    if (inputs.size) result.typeInputs=[...inputs]
+    parentPort.postMessage({result})
+  } catch (err) {
+    parentPort.postMessage({error:err instanceof Error ? err : new Error(String(err)),
+      location:err?.location,typeInputs:[...inputs]})
+  }
 }
 
 if (workerData.live) {
   const { developmentCompiler } = await import("./incremental.mjs")
-  const session = developmentCompiler(workerData.root, workerData.env)
+  const session = developmentCompiler(workerData.root, workerData.env, watch)
   let pending = Promise.resolve()
   parentPort.on("message", options => {
     pending = pending.then(async () => {
@@ -17,11 +29,9 @@ if (workerData.live) {
         parentPort.close()
         return
       }
-      try { parentPort.postMessage({ result: await session.build(options) }) }
-      catch (err) { report(err) }
+      await run(()=>session.build(options))
     })
   })
 } else {
-  try { parentPort.postMessage({ result: await compileProject(workerData.root, workerData.options) }) }
-  catch (err) { report(err) }
+  await run(()=>compileProject(workerData.root, workerData.options, watch))
 }

@@ -10,6 +10,10 @@ internal fun invalid(path: String, diagnostic: String): Nothing = throw Mismatch
 internal typealias Vars = Map<String, TsType>
 internal val TsType.isTuple get() = kind == "tuple" || kind == "readonlyTuple" || kind == "pair"
 internal val TsType.isArray get() = kind == "array" || kind == "readonlyArray"
+internal val TsType.fixedArray get() = kind=="readonlyArray" && text=="KotlinArray"
+internal fun TsType.resizeRisk(expected: TsType): String? = if (fixedArray && expected.kind=="array")
+    "Kotlin Array has fixed length, but "+expected.describe()+" permits resizing. Use a readonly TS parameter or a resizable JsArray/ArrayList."
+    else null
 internal val TsType.members: List<TsType> get() = when (kind) {
     "union" -> parts
     "never" -> emptyList()
@@ -39,17 +43,22 @@ internal fun union(types: List<TsType>): TsType {
     }
 }
 internal fun TsType.describe(): String = when (kind) {
+    "asyncIterable","iterable","iterator","iterableIterator" -> kind.replaceFirstChar { it.uppercase() }+"<"+only.describe()+">"
+    "promise","promiseLike" -> (if (kind=="promise") "Promise" else "PromiseLike")+"<"+only.describe()+">"
     "text" -> quote(text)
     "numeric" -> "number ($text)"
     "bool" -> "boolean ($text)"
     "int" -> "number (Kotlin Int)"
     "union" -> parts.joinToString(" | ") { it.describe() }
     "nullable" -> members.joinToString(" | ") { it.describe() }
-    "array", "readonlyArray" -> (if (this[0].kind == "union") "(" + this[0].describe() + ")" else this[0].describe()) + "[]"
+    "array", "readonlyArray" -> (if (kind=="readonlyArray") "readonly " else "") +
+        (if (this[0].kind == "union") "(" + this[0].describe() + ")" else this[0].describe()) + "[]"
+    "jsMap","readonlyMap","jsSet","readonlySet" -> parts.joinToString(", ",collectionName()+"<",">") { it.describe() } +
+        (if (text.isEmpty()) "" else " (Kotlin "+text.substringAfterLast('.')+")")
     "list", "pair", "tuple", "readonlyTuple" -> parts.joinToString(", ", "[", "]") { it.describe() }
     "record" -> parts.joinToString(", ", "{ ", " }", limit = 8) { it.text }
-    "shape" -> "object"
-    "instance" -> this[1].text.takeUnless { it.isEmpty() || it.startsWith("return:") } ?: surface.describe()
+    "shape" -> evidence?.text?.takeUnless { it.isEmpty() || it.startsWith("return:") }?.substringAfterLast('.') ?: "object"
+    "instance" -> this[1].text.takeUnless { it.isEmpty() || it.startsWith("return:") }?.substringAfterLast('.') ?: surface.describe()
     "kotlin" -> text
     else -> kind
 }
@@ -59,7 +68,8 @@ internal fun TsType.describe(): String = when (kind) {
 internal class TypeOperations(
     private val plan: TypePlan,
     private val rows: Map<String, TsType>,
-    private val partial: Boolean = false
+    private val partial: Boolean = false,
+    private val deferNamedFields: Boolean = false
 ) {
     private var remaining = 8192
     private var depth = 0
@@ -73,6 +83,7 @@ internal class TypeOperations(
         "instance" -> record(t[0])
         "shape" -> t.initializer ?: rows[t.text] ?: unsupported("unknown receiver")
         "record" -> t
+        "kotlin" -> t.parts.singleOrNull()?.takeIf { it.kind=="record" } ?: unsupported("opaque Kotlin object")
         else -> unsupported("expected finite record, got " + t.kind)
     }
 
@@ -81,6 +92,7 @@ internal class TypeOperations(
     // the fields we can prove and keep a witness for each unresolved sibling.
     fun result(t: TsType, vars: Vars, target: String?): TsType {
         try {
+            referenceView(t,vars)?.let { return it }
             val value = eval(t,vars)
             // A solved member can still be impossible to express in Kotlin
             // (e.g. string | number). Keep a path until projection finishes.
@@ -170,10 +182,13 @@ internal class TypeOperations(
                     value
                 }
                 "ref" -> reference(t, vars)
+                "promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator" -> unary(t.kind,term(0))
+                "awaited" -> term(0).awaited(rows)
                 "keys" -> keys(term(0))
                 "index" -> index(term(0), term(1))
                 "map" -> mapped(t, vars)
                 "array", "readonlyArray" -> t.copy(parts=listOf(term(0))+t.parts.drop(1))
+                "jsMap","readonlyMap","jsSet","readonlySet" -> t.copy(parts=t.parts.map { eval(it,vars) })
                 "spreadTuple" -> {
                     val seq = term(0)
                     if (!seq.isArray && !seq.isTuple) unsupported("non-array tuple spread")
@@ -199,18 +214,50 @@ internal class TypeOperations(
         } finally { depth-- }
     }
 
+    // A public record application needs only an identity and its argument
+    // list for projection. Defer expansion until a member scope is read.
+    private fun referenceView(t: TsType, vars: Vars): TsType? {
+        if (t.kind!="ref") return null
+        val decl = plan.declarations[t.text] ?: return null
+        val identity = decl.parts.getOrNull(4)?.takeIf { it.kind=="identity" } ?: return null
+        if (decl[1].kind !in setOf("record","tagged","extends")) return null
+        tick()
+        return TsType("namedRef",identity.text,plan.argumentsOf(t).values.map { eval(it,vars) })
+    }
+
+    private fun fieldValue(t: TsType, vars: Vars): TsType {
+        if (!deferNamedFields) return eval(t,vars)
+        tick()
+        return when (t.kind) {
+            "promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator","array","readonlyArray" -> t.copy(parts=listOf(fieldValue(t[0],vars)))
+            "jsMap","readonlyMap","jsSet","readonlySet" -> t.copy(parts=t.parts.map { fieldValue(it,vars) })
+            "union" -> union(t.parts.map { fieldValue(it,vars) })
+            else -> referenceView(t,vars) ?: eval(t,vars)
+        }
+    }
+
     private fun fields(t: TsType, vars: Vars, keepOpaque: Boolean) = t.copy(parts = t.parts.map { property ->
+        if (property.kind == "operation") return@map plan.substitute(property,vars)
+        if (property.kind=="operator" && property.only.kind=="function")
+            return@map property.copy(parts=listOf(property.only.copy(parts=property.only.parts.map { fieldValue(it,vars) })))
+        if (deferNamedFields && t.parts.size > 96 && property.kind in setOf("val","var","val?","var?") &&
+            property[0].parts.isNotEmpty()) {
+            // Keep the substituted expression, not a pointer to the worker.
+            // Completion can display the name without evaluating this item.
+            return@map TsType("pending",property.text,listOf(TsType("hint","TS object"),
+                unary("localField",plan.substitute(property,vars))))
+        }
         if (property.kind == "method") {
             if (keepOpaque) return@map TsType("pending",property.text,listOf(TsType("hint","function")))
             unsupported("method receiver")
         }
         try {
-            property.copy(parts = property.parts.map { eval(it, vars) })
+            property.copy(parts = property.parts.map { fieldValue(it, vars) })
         } catch (e: NoRule) {
             when {
                 // A nominal or inherited wrapper can retain the unresolved
                 // member by name and defer it to the owning TS declaration.
-                keepOpaque && remaining > 0 && !e.reason.contains("budget") ->
+                (keepOpaque || deferNamedFields) && remaining > 0 && !e.reason.contains("budget") ->
                     TsType("pending",property.text,listOf(TsType("hint","TS object")))
                 partial -> property.copy(parts = listOf(TsType("dynamic")))
                 else -> throw e
@@ -253,7 +300,10 @@ internal class TypeOperations(
             bindings[param.text] = value
         }
         val key = t.copy(parts = bindings.values.toList())
-        if (!active.add(key)) unsupported("recursive reference")
+        val identity = decl.parts.getOrNull(4)?.takeIf { it.kind=="identity" }
+        val named = identity?.let { TsType("namedRef",it.text,key.parts) }
+        if (named != null && active.any { it.text == t.text }) return named
+        if (!active.add(key)) return named ?: unsupported("recursive reference")
         return try {
             val name = decl.parts.getOrNull(2)?.text.orEmpty()
             if (name.isNotEmpty() && decl[1].kind=="tupleView") {
@@ -264,6 +314,8 @@ internal class TypeOperations(
             val result = eval(decl[1], bindings)
             if (key.parts.any { it.kind=="unavailableDefault" }) return result
             val metadata = result.evidence
+            if (named != null && result.surface.kind == "record")
+                return instance(result.surface,name,listOf(named,key) + metadata?.parts.orEmpty())
             if (result.isArray && metadata != null && name.isNotEmpty()) {
                 return result.copy(parts=listOf(result[0],TsType("evidence", name, listOf(key) + metadata.parts)))
             }
@@ -278,10 +330,18 @@ internal class TypeOperations(
     }
 
     private fun keys(t: TsType): TsType {
-        if (t.kind == "kotlin") unsupported("Kotlin argument needs a structural TS declaration")
+        // Two applications of the same library container have the same
+        // keys, including well-known symbols. Keep the domain opaque so
+        // Exclude<keyof T, keyof Map<any, any>> can cancel without guessing
+        // which prototype members exist in the project's selected ES lib.
+        if (t.isHashCollection) return TsType("collectionKeys",t.kind)
+        if (t.kind == "kotlin" && t.parts.singleOrNull()?.kind != "record") unsupported("Kotlin argument needs a structural TS declaration")
         if (t.evidence?.parts?.any { it.kind=="partialTuple" } == true) unsupported("keys of tuple intersection")
         if (t.kind == "union") {
-            val common = t.parts.map { keys(it).members.toSet() }.reduce { a, b -> a intersect b }
+            val domains = t.parts.map { keys(it) }
+            if (domains.any { it.kind=="collectionKeys" } && domains.distinct().size>1)
+                unsupported("intersection of collection prototypes")
+            val common = domains.map { it.members.toSet() }.reduce { a, b -> a intersect b }
             return union(common.toList())
         }
         if (t.kind == "any") return union(listOf(TsType("string"), TsType("number"), TsType("symbol")))
@@ -316,7 +376,7 @@ internal class TypeOperations(
             val target = eval(t[0].only, vars)
             if (target.kind == "kotlin") {
                 if (t[3].text != "==") unsupported("Kotlin record modifiers")
-                for (value in target.parts) {
+                for (value in target.parts.singleOrNull()?.takeIf { it.kind=="record" }?.parts?.map { it[0] } ?: target.parts) {
                     val key = TsType("fieldKey",target.text,listOf(value))
                     val projected = eval(t[2],vars + (t.text to key))
                     if (union(projected.members.map { it.widen() }) != union(value.members))
@@ -330,6 +390,9 @@ internal class TypeOperations(
                 val readonly = flags[0] == '+' || flags[0] == '=' && target.kind == "readonlyArray"
                 val value = eval(t[2], vars + (t.text to TsType("number")))
                 val item = if (flags[1] == '+') union(listOf(value, TsType("undefined"))) else value
+                // An identity map must not discard a container's origin.
+                // Explicit +/-readonly and optionality still take effect.
+                if (flags=="==" && item==target[0]) return target
                 return unary(if (readonly) "readonlyArray" else "array", item)
             }
         }
@@ -416,6 +479,40 @@ internal class TypeOperations(
         tick()
         if (pattern.kind == "infer") return mapOf(pattern.text to actual)
         if (actual.kind in setOf("dynamic","any","unknown","input")) unsupported("open conditional argument")
+        if (pattern.isIteratorProtocol) return actual.iterationItem(pattern.kind)?.let { match(it,pattern.only,vars) }
+        if (pattern.isPromise) {
+            if (!actual.isPromise) {
+                if (actual.isObjectValue && record(actual).parts.any { it.text=="then" })
+                    unsupported("structural thenable")
+                return null
+            }
+            if (pattern.kind=="promise" && actual.kind=="promiseLike") return null
+            return match(actual.only,pattern.only,vars)
+        }
+        // Reject an impossible container before evaluating any infer slots.
+        // Non-native structural lookalikes with all required names still
+        // need the checker to decide their method and iterator signatures.
+        if (pattern.isHashCollection) {
+            if (!actual.isHashCollection) {
+                if (actual.isObjectValue || actual.kind=="kotlin") {
+                    val row=record(actual)
+                    val required=if (pattern.kind.endsWith("Map")) "get" else "has"
+                    if (row.text.isNotEmpty() || row.parts.any { it.text==required } && row.parts.any { it.text=="size" })
+                        unsupported("structural collection inference")
+                }
+                if (actual.kind in setOf("union","nullable")) unsupported("non-distributive collection inference")
+                return null
+            }
+            if (pattern.parts.size!=actual.parts.size || pattern.mutableHash && !actual.mutableHash) return null
+            val bindings = mutableMapOf<String,TsType>()
+            for ((part,value) in pattern.parts.zip(actual.parts)) {
+                if (part.kind in setOf("any","unknown")) continue
+                val got = match(value,part,vars) ?: return null
+                if (got.any { (key,t) -> key in bindings && bindings[key]!=t }) unsupported("conflicting captures")
+                bindings.putAll(got)
+            }
+            return bindings
+        }
         if (pattern.kind == "unsupported" && pattern.parts.firstOrNull()?.missingRequirements(actual, rows) == true) return null
         if (actual.isTuple && pattern.isTuple && actual.parts.size == 1 && pattern.parts.size == 1) {
             // A one-element tuple suppresses distributivity in TS.
@@ -441,7 +538,7 @@ internal class TypeOperations(
                 return null
             }
             val body = plan.declarations[pattern.text]?.get(1)
-            if (body?.kind in setOf("union","intersection","tagged","param","ref","fn")) {
+            if (body?.isContainer==true || body?.isHashCollection==true || body?.kind in setOf("union","intersection","tagged","param","ref","fn")) {
                 if (!active.add(pattern)) unsupported("recursive conditional")
                 return try { match(actual,plan.body(pattern),vars) } finally { active.remove(pattern) }
             }
@@ -558,7 +655,9 @@ internal class TypeOperations(
         }
         if (expected.kind == "stringPattern" || actual.kind == "stringPattern") unsupported("open string constraint")
         if (actual == expected || actual.kind == "never" || expected.kind == "unknown" || expected.kind == "any") return true
+        if (actual.kind=="collectionKeys" || expected.kind=="collectionKeys") unsupported("collection prototype keys")
         if (actual.kind == "slot" || expected.kind == "slot") unsupported("opaque declaration type argument")
+        if (actual.kind=="input" && expected.isHashCollection) return false
         if (actual.kind == "input" || expected.kind == "input") unsupported("opaque Kotlin input")
         // An explicit TS 'any' in a declaration (for example the default
         // getter of a generic interface) is assignable to every type except
@@ -579,10 +678,35 @@ internal class TypeOperations(
         if (actual.kind in setOf("numeric", "int") && expected.kind == "numeric") {
             return actual.text.toDoubleOrNull()?.let { it == expected.text.toDoubleOrNull() } ?: false
         }
+        if (expected.isIteratorProtocol) return actual.iterationItem(expected.kind)?.let { assignable(it,expected.only) } == true
+        if (expected.isPromise) {
+            if (actual.isObjectValue && record(actual).parts.any { it.text=="then" })
+                unsupported("structural thenable")
+            return actual.isPromise && (actual.kind=="promise" || expected.kind=="promiseLike") &&
+                assignable(actual.only,expected.only)
+        }
+        if (expected.isHashCollection) {
+            if (!actual.isHashCollection || actual.parts.size!=expected.parts.size) return false
+            if (!expected.acceptsCollectionOrigin(actual)) return false
+            if (expected.mutableHash && !actual.mutableHash) return false
+            // Both the key and the value of a JS Map can be written. In
+            // particular a Kotlin Int storage location cannot accept 1.5.
+            return actual.parts.zip(expected.parts).all { (a,b) ->
+                assignable(a,b) && (!expected.mutableHash || assignable(b,a))
+            }
+        }
         if (expected.isArray) {
             if (actual.kind == "readonlyArray" && expected.kind == "array") return false
-            if (actual.isArray) return assignable(actual[0], expected[0])
-            if (actual.kind == "list" || actual.isTuple) return actual.parts.all { assignable(it, expected[0]) }
+            if (actual.isArray) {
+                // A JS writer can insert any value allowed by its bound.
+                // An ordinary record cannot stand in for a Kotlin instance.
+                if (expected.kind == "array" && (actual.text in setOf("ArrayList","JsArray") || actual[0].kind=="kotlin") &&
+                    !assignable(expected[0],actual[0])) return false
+                return assignable(actual[0], expected[0])
+            }
+            if (actual.kind == "list" || actual.isTuple) return actual.parts.all {
+                assignable(it,expected[0]) && (expected.kind!="array" || it.kind!="kotlin" || assignable(expected[0],it))
+            }
             return false
         }
         if (expected.isTuple) {
@@ -616,7 +740,7 @@ internal class TypeOperations(
             val result = expected.parts.last()
             return result.kind == "void" || assignable(actual.parts.last(),result)
         }
-        if (expected.kind == "object") return actual.kind == "kotlin" || actual.isObjectValue || actual.isArray || actual.isTuple ||
+        if (expected.kind == "object") return actual.kind == "kotlin" || actual.isObjectValue || actual.isArray || actual.isTuple || actual.isHashCollection || actual.isContainer ||
             actual.kind in setOf("record", "shape", "list", "function", "fn")
         if (expected.isObjectValue) {
             if (expected.evidence?.parts?.any { it.kind == "brand" && it !in actual.evidence?.parts.orEmpty() } == true) {
@@ -629,9 +753,19 @@ internal class TypeOperations(
             if (weakMismatch(source, record(expected))) return false
             return record(expected).parts.all { f ->
                 val found = source.parts.find { it.text == f.text }
+                if (f.kind=="operation" || found?.kind=="operation")
+                    return@all found?.kind=="operation" && f.kind=="operation" &&
+                        f.parts.map { it.copy(text="") } == found.parts.map { it.copy(text="") }
                 if ((f.kind=="operator") != (found?.kind=="operator")) return@all false
                 if (f.kind == "pending" || found?.kind == "pending") unsupported("member needed for assignability")
-                if (found == null) f.optional else (f.optional || !found.optional) && assignable(found[0], f[0])
+                if (found == null) return@all f.optional
+                if ((actual.kind=="kotlin" || actual.evidence?.parts?.any { it.kind=="namedRef" }==true) && f.writable &&
+                    (!found.writable || !assignable(f.writeType(plan.exactOptional),found.writeType(plan.exactOptional)))) return@all false
+                // A homomorphic mapped type may carry an explicit undefined
+                // on an optional key. Compare the true read sets and retain
+                // the stricter contract of exactOptionalPropertyTypes.
+                val read = if (f.optional && !plan.exactOptional) f.readType() else f[0]
+                (f.optional || !found.optional) && assignable(found[0],read)
             }
         }
         if (expected.kind == "fn") {

@@ -1,0 +1,317 @@
+package dev.kjs.query
+
+import com.google.gson.JsonObject
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
+import com.intellij.ide.trustedProjects.TrustedProjects
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.application.readAction
+import com.intellij.openapi.application.smartReadAction
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.PsiManager
+import com.intellij.refactoring.rename.inplace.InplaceRefactoring
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import org.jetbrains.kotlin.psi.KtPsiFactory
+import java.io.File
+import java.security.MessageDigest
+
+// One producer per project, in the project service's coroutine scope. A
+// generation owns the K2 source roots, compiler exports and reference worker.
+internal class LiveDeclarations(
+    private val project: Project, private val scope: CoroutineScope, private val references: SourceReferences
+) {
+    private data class Work(val child:Process, val revision:Long, val dirty:Set<String>, val modules:List<LiveModule>)
+    private val log = logger<LiveDeclarations>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val pending = linkedSetOf<String>()
+    @Volatile private var tracked = emptySet<String>()
+    private val modules = linkedMapOf<String,LiveModule>()
+    private val views = linkedMapOf<String,LiveView>()
+    @Volatile private var owner:Process? = null
+    @Volatile private var revision = 0L
+    @Volatile var completed = 0L
+        private set
+    @Volatile var failure:String? = null
+        private set
+    @Volatile var updating = false
+        private set
+    @Volatile var lastAnalyzed = emptySet<String>()
+        private set
+    @Volatile var lastExports = 0
+        private set
+    @Volatile var published = 0L
+        private set
+    val requested get() = revision
+    fun tracks(path:String) = path in tracked
+    @Synchronized fun hasSource(path:String) = modules.values.any { path in it.baseline.sources }
+    private val host get() = project.getService(TypeScriptHost::class.java)
+
+    fun opened(path:String) {
+        val process = owner ?: return
+        if (path !in tracked || revision!=completed || viewsActive) return
+        val targets = references.current?.byFile?.get(path)?.map { it.key }?.groupBy { it.module } ?: return
+        val active = synchronized(this) { modules.toMap() }
+        scope.launch(Dispatchers.Default) {
+            try {
+                smartReadAction(project) {
+                    if (owner!==process || revision!=completed || viewsActive) return@smartReadAction
+                    for ((name,keys) in targets) active[name]?.prepare(project,keys.toSet())
+                }
+            } catch (_:PendingExport) {
+                // The user may already be typing. The live path will re-check.
+            } catch (e:CancellationException) {
+                throw e
+            } catch (_:ProcessCanceledException) {
+                return@launch
+            } catch (e:Exception) {
+                log.debug("Cannot prepare live TypeScript signatures",e)
+            }
+        }
+    }
+    @Volatile private var viewsActive = false
+
+    init {
+        scope.launch(Dispatchers.Default) {
+            var active:Process? = null
+            for (signal in wake) {
+                // Collect the changes in one editing frame, including a
+                // replace operation delivered as a remove and an insert.
+                delay(16)
+                wake.tryReceive()
+                if (project.isDisposed) break
+                if (active !== owner) {
+                    val next = owner
+                    try { retire() }
+                    catch (e:CancellationException) { throw e }
+                    catch (e:Exception) { log.warn("Cannot release old declaration views",e) }
+                    active = next
+                }
+                val work = synchronized(this@LiveDeclarations) {
+                    val process = owner
+                    if (process==null || pending.isEmpty()) null
+                    else Work(process,revision,pending.toSet(),modules.values.toList())
+                } ?: continue
+                val slow = launch {
+                    delay(550)
+                    if (isCurrent(work)) {
+                        updating = true
+                        notifyEditors()
+                    }
+                }
+                try {
+                    refresh(work)
+                } catch (e:PendingExport) {
+                    if (isCurrent(work)) report(e.message)
+                } catch (e:ProcessCanceledException) {
+                    currentCoroutineContext().ensureActive()
+                    if (isCurrent(work)) wake.trySend(Unit)
+                } catch (e:CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    if (isCurrent(work)) wake.trySend(Unit)
+                } catch (e:Exception) {
+                    log.warn("Cannot update TypeScript declarations",e)
+                    if (isCurrent(work)) report("Cannot update TypeScript declarations. Sync the project.")
+                } finally {
+                    slow.cancelAndJoin()
+                    if (updating) {
+                        updating = false
+                        notifyEditors()
+                    }
+                }
+            }
+        }
+    }
+
+    @Synchronized fun reset(child:Process?=null, participants:Set<String> = emptySet()) {
+        owner = child
+        viewsActive = false
+        tracked = participants
+        revision++
+        modules.clear()
+        pending.clear()
+        completed = revision
+        report(null)
+        wake.trySend(Unit)
+    }
+
+    @Synchronized fun edited(path:String) {
+        if (!hasSource(path)) return
+        revision++
+        pending.add(path)
+        wake.trySend(Unit)
+    }
+
+    @Synchronized fun retry() {
+        if (owner==null || modules.isEmpty()) {
+            if (!project.isDisposed && TrustedProjects.isProjectTrusted(project))
+                project.appRoot()?.let { project.getService(ProjectSync::class.java).start(it) }
+            return
+        }
+        pending.addAll(modules.values.flatMap { it.baseline.sources.keys })
+        revision++
+        wake.trySend(Unit)
+    }
+
+    private fun isCurrent(work:Work) = !project.isDisposed && owner===work.child && revision==work.revision
+
+    private fun report(message:String?) {
+        if (failure==message) return
+        failure = message
+        notifyEditors()
+    }
+
+    private fun notifyEditors() {
+        if (!project.isDisposed) com.intellij.ui.EditorNotifications.getInstance(project).updateAllNotifications()
+    }
+
+    fun unavailable(child:Process, message:String) {
+        if (owner===child) report(message)
+    }
+
+    @Synchronized fun disconnected(child:Process) {
+        if (owner!==child) return
+        reset(participants=tracked)
+        report("The kjs declaration service stopped. Sync the project.")
+    }
+
+    suspend fun attach(child:Process, model:IdeaModel, event:JsonObject, consumers:Set<String>) {
+        if (owner!==child) return
+        val layout = event.getAsJsonArray("layout") ?: return unavailable(child,
+            "The project CLI does not provide declaration snapshots. Install a matching version of kjs.")
+        val root = File(model.root.path,".kjs-idea")
+        val inputs = model.kotlinFiles.map { it.path }.toSet()
+        val units = layout.mapNotNull { value ->
+            val data = value.asJsonObject
+            val path = File(data["file"].asString)
+            require(path.canonicalFile==path && path.toPath().startsWith(root.toPath()) && path.name.endsWith(".d.mts"))
+            val source = data["kotlin"]?.takeUnless { it.isJsonNull }?.asString
+            if (source!=null && source !in inputs) return@mapNotNull null
+            val raw = path.readText().replace("\r\n","\n")
+            val hash = java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()))
+            require(hash==data["digest"].asString) { "Changed JS declaration: " + path.name }
+            LocalFileSystem.getInstance().refreshAndFindFileByIoFile(path)
+            if (source!=null) {
+                val mirror = File(source).relativeTo(File(model.root.path)).invariantSeparatorsPath
+                    .removeSuffix(".kt")+".d.kt.ts"
+                LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(File(event["path"].asString).parentFile,"kt/$mirror"))
+            }
+            LiveUnit(path.path,source,raw,data.getAsJsonArray("ranges").map {
+                val range = it.asJsonObject
+                LiveRange(LiveKey(range["kind"].asString,range["name"].asString),range["start"].asInt,range["end"].asInt)
+            })
+        }
+        if (units.isEmpty()) return
+        val saved = inputs.associateWith { File(it).readText().replace("\r\n","\n").replace('\r','\n') }
+        val baseline = readAction {
+            val psi = KtPsiFactory(project,false)
+            LiveAnalysis(saved.mapValues { (path,text) -> psi.createFile(File(path).name,text).liveSource() })
+        }
+        val module = LiveModule(model.name,baseline,units,consumers)
+        val dirty = readAction {
+            val manager = FileDocumentManager.getInstance()
+            manager.unsavedDocuments.mapNotNull { manager.getFile(it)?.path }.filter { it in inputs }
+        }
+        synchronized(this) {
+            if (owner!==child) return
+            modules[model.name] = module
+            for (path in dirty) edited(path)
+        }
+    }
+
+    private suspend fun refresh(work:Work) {
+        if (!isCurrent(work) || !TrustedProjects.isProjectTrusted(project)) return
+        val editingTemplate = withContext(Dispatchers.EDT) {
+            if (!isCurrent(work)) return@withContext false
+            val pm = PsiDocumentManager.getInstance(project)
+            for (path in work.dirty) {
+                val file = LocalFileSystem.getInstance().findFileByPath(path) ?: continue
+                val doc = FileDocumentManager.getInstance().getCachedDocument(file) ?: continue
+                // Keep the previous symbol and its usages until an in-place
+                // refactoring commits or rolls back its provisional text.
+                if (EditorFactory.getInstance().getEditors(doc,project).any {
+                        InplaceRefactoring.getActiveInplaceRenamer(it)!=null
+                    }) return@withContext true
+                if (!pm.isCommitted(doc)) pm.commitDocument(doc)
+            }
+            false
+        }
+        if (editingTemplate) {
+            delay(100)
+            if (isCurrent(work)) wake.trySend(Unit)
+            return
+        }
+        if (!isCurrent(work)) return
+        val results = smartReadAction(project) {
+            work.modules.associateWith { module ->
+                val dirty = work.dirty.intersect(module.baseline.sources.keys)
+                if (dirty.isEmpty()) module.current else module.refresh(project,dirty)
+            }
+        }
+        if (!isCurrent(work)) return
+        val drafts = results.values.flatMap { it.declarations.entries }.associate { it.toPair() }
+        val touched = mutableListOf<LiveView>()
+        withContext(Dispatchers.EDT) {
+            if (!isCurrent(work) || !TrustedProjects.isProjectTrusted(project)) return@withContext
+            for (module in work.modules) for (unit in module.units) {
+                val next = drafts[unit.path] ?: unit.original
+                if (next==unit.original && unit.path !in views) continue
+                val view = views.getOrPut(unit.path) { LiveView.open(unit) }
+                view.replace(project,next)
+                if (view.pending) touched.add(view)
+            }
+        }
+        if (!isCurrent(work)) return
+        if (touched.isNotEmpty()) {
+            val changed = touched.mapTo(hashSetOf()) { it.file.path }
+            val consumers = work.modules.filter { module -> module.units.any { it.path in changed } }
+                .flatMapTo(linkedSetOf()) { it.consumers }
+            val service = host ?: throw PendingExport("Enable the JavaScript plugin for live TypeScript declarations")
+            service.update(touched,consumers)
+            for (view in touched) view.pending = false
+            // Undo is another version of the same TS document. Keep the
+            // protocol handle until this model is retired, avoiding a close
+            // racing the next geterr or a rapid redo.
+            published++
+            if (!isCurrent(work)) return
+            withContext(Dispatchers.EDT) {
+                if (isCurrent(work)) {
+                    val analyzer = DaemonCodeAnalyzer.getInstance(project)
+                    for (file in FileEditorManager.getInstance(project).openFiles) if (file.path in consumers)
+                        PsiManager.getInstance(project).findFile(file)?.let { analyzer.restart(it,this@LiveDeclarations) }
+                }
+            }
+        }
+        synchronized(this) {
+            if (!isCurrent(work)) return
+            lastAnalyzed = results.filter { it.key.current !== it.value }.values.flatMapTo(linkedSetOf()) { it.analyzed }
+            lastExports = results.filter { it.key.current !== it.value }.values.sumOf { it.exports }
+            for ((module,analysis) in results) module.commit(analysis,work.dirty)
+            viewsActive = drafts.isNotEmpty()
+            references.changedDeclarations(work.child,drafts)
+            pending.removeAll(work.dirty)
+            report(results.values.firstNotNullOfOrNull { it.incomplete.values.firstOrNull()?.values?.firstOrNull() })
+            completed = work.revision
+        }
+    }
+
+    private suspend fun retire() {
+        if (views.isEmpty()) return
+        val previous = views.values.toList()
+        views.clear()
+        withContext(Dispatchers.EDT) {
+            if (!project.isDisposed) for (view in previous) {
+                if (view.file.isValid && view.document.text==view.text &&
+                    !FileDocumentManager.getInstance().isDocumentUnsaved(view.document))
+                    view.replace(project,view.original)
+            }
+        }
+        if (!project.isDisposed) host?.release(previous)
+    }
+}

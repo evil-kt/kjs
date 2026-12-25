@@ -3,12 +3,26 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { componentModule, factoryModule, fileModule } from "../tool/file-modules.mjs"
+import { componentModule, declarationLinks, factoryModule, fileModule } from "../tool/file-modules.mjs"
 import { install, relocate, replace } from "../tool/file-hmr-client.mjs"
 import { kotlinJs, memberRoots } from "../tool/vite.mjs"
 
 const path = "kotlin_app/example/Header.mjs"
 const runtime = {name:"@evil-kt/stdlib"}
+
+test("type-only per-file imports respect local, generic and cross-file class names", t=>{
+  const root=mkdtempSync(join(tmpdir(),"kjs-types-"))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  writeFileSync(join(root,"Book.export.d.mts"),"export declare class Book { title: string }")
+  const link=declarationLinks(root,null)
+  const read="export declare function get(): Promise<Book>"
+  const generic="export declare function echo<Book>(value: Book): Promise<Awaited<Book>>"
+  assert.match(link("Shelf.export.mjs",read),/^import type \{ Book \} from "\.\/Book\.export\.mjs"/)
+  assert.doesNotMatch(link("Shelf.export.mjs",generic),/import type/)
+  assert.doesNotMatch(link("Shelf.export.mjs","type Book = string\n"+read),/import type/)
+  writeFileSync(join(root,"Other.export.d.mts"),"export declare class Book {}")
+  assert.throws(()=>declarationLinks(root,null)("Shelf.export.mjs",read),/Ambiguous Kotlin type Book/)
+})
 
 test("member HMR starts at known callers and lets Vite handle ambiguous importers",()=>{
   const mod=id=>({id,acceptedHmrDeps:new Set()})

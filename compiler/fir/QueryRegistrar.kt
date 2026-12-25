@@ -11,10 +11,13 @@ import org.jetbrains.kotlin.KtSourceElement
 import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
 import org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar
 import org.jetbrains.kotlin.config.CompilerConfiguration
+import org.jetbrains.kotlin.config.messageCollector
 import org.jetbrains.kotlin.diagnostics.DiagnosticReporter
 import org.jetbrains.kotlin.diagnostics.reportOn
 import org.jetbrains.kotlin.fir.FirSession
 import org.jetbrains.kotlin.fir.analysis.checkers.MppCheckerKind
+import org.jetbrains.kotlin.fir.analysis.checkers.type.FirTypeChecker
+import org.jetbrains.kotlin.fir.analysis.checkers.type.TypeCheckers
 import org.jetbrains.kotlin.fir.analysis.checkers.context.CheckerContext
 import org.jetbrains.kotlin.fir.analysis.checkers.expression.ExpressionCheckers
 import org.jetbrains.kotlin.fir.analysis.checkers.expression.FirExpressionChecker
@@ -42,14 +45,17 @@ import org.jetbrains.kotlin.name.Name
 class QueryCliRegistrar : CompilerPluginRegistrar() {
     override val pluginId = "dev.kjs.query"
     override val supportsK2 = true
+    @OptIn(org.jetbrains.kotlin.config.MessageCollectorAccess::class)
     override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
         FirExtensionRegistrarAdapter.registerExtension(QueryRegistrar())
+        IrGenerationExtension.registerExtension(PublicInterop(configuration.messageCollector))
         System.getenv("KJS_KLIB_INDEX")?.let {
             IrGenerationExtension.registerExtension(KlibIndex(java.io.File(it)))
         }
         System.getenv("KJS_PUBLIC_INDEX")?.let {
             IrGenerationExtension.registerExtension(KlibIndex(java.io.File(it), onlyExports = true))
         }
+        IrGenerationExtension.registerExtension(NativeProperties())
         IrGenerationExtension.registerExtension(LowerJsMembers())
         System.getProperty("kjs.componentIndex")?.let {
             IrGenerationExtension.registerExtension(ComponentIndex(java.io.File(it)))
@@ -72,16 +78,20 @@ open class QueryRegistrar : FirExtensionRegistrar() {
 private val signatureId = ClassId.topLevel(FqName("dev.kjs.JsSignature"))
 internal val inferId = ClassId.topLevel(FqName("dev.kjs.jsinfer"))
 
+private fun FirNamedFunctionSymbol.operation(): String? =
+    ((fir.origin as? org.jetbrains.kotlin.fir.declarations.FirDeclarationOrigin.Plugin)?.key as? MemberKey)
+        ?.action?.takeIf { it.isNotEmpty() }
+
 private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: QueryRegistrar): Binding? {
     val pkg = callableId.packageName.asString()
     // Projection operators already have a concrete call signature. They
     // are JS invocation / indexing, never a method named "invoke" or "get".
     val memberOf = rowKeyOrNull()
-    if (memberOf != null && fir.status.isOperator) return null
+    if (memberOf != null && fir.status.isOperator && operation() == null) return null
     val owner = callableId.classId
     // Resolve the annotation on the declaration, never the spelling at the use
     // site. In particular, local import aliases must keep the same contract.
-    if (owner == null && fir.annotations.isNotEmpty() && (fir.returnTypeRef as? FirResolvedTypeRef)?.coneType?.classId == inferId) {
+    if (fir.annotations.isNotEmpty() && (fir.returnTypeRef as? FirResolvedTypeRef)?.coneType?.classId == inferId) {
         val annotation = resolvedAnnotationsWithArguments.getAnnotationByClassId(signatureId, session)
         if (annotation != null) return Binding(name.asString(), with(session) {
             annotation.getStringArgument(Name.identifier("value")).orEmpty()
@@ -91,6 +101,7 @@ private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: Query
         memberOf != null -> memberOf + "." + name.asString()
         owner != null -> return null
         pkg == "dev.kjs.tables" -> name.asString()
+        pkg == "dev.kjs.globals" && fir.status.isExternal -> "__kjs_global_"+name.asString()
         pkg.startsWith("dev.kjs.npm.") -> pkg.removePrefix("dev.kjs.npm.") + "." + name.asString()
         fir.status.isExternal && (pkg.startsWith("local.") || pkg.startsWith("npm.") || pkg.startsWith("node.")) ->
             return registrar.client(session)?.importedBinding(pkg, name.asString())
@@ -100,6 +111,29 @@ private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: Query
 }
 
 private fun KtSourceElement?.site(path: String? = null) = CallSite(path.orEmpty(), this?.startOffset ?: -1, this?.endOffset ?: -1)
+
+private fun FirNamedFunctionSymbol.promiseMethod(): Boolean {
+    val owner = callableId.classId
+    if (owner!=promiseId && owner!=thenableId) return false
+    return when (name.asString()) {
+        "then","catch","finally" -> true
+        else -> false
+    }
+}
+
+private fun FirNamedFunctionSymbol.hostBinding() =
+    ((fir.origin as? org.jetbrains.kotlin.fir.declarations.FirDeclarationOrigin.Plugin)?.key as? InvokeKey)?.binding
+
+private tailrec fun FirExpression.unwrappedCallback(): FirExpression =
+    if (this is FirWrappedArgumentExpression) expression.unwrappedCallback() else this
+
+private fun FirFunctionCall.hostCallbacks(host: KotlinBinding, visit:(FirExpression,JsCallbackPolicy)->Unit) {
+    val args = argumentList as? FirResolvedArgumentList ?: return
+    for ((arg,parameter) in args.mapping) {
+        val policy = host.callbacks[parameter.name.asString()] ?: continue
+        visit(arg.unwrappedCallback(),policy)
+    }
+}
 
 private fun FirNamedFunctionSymbol.indexOwner(): String? {
     if (!fir.status.isOperator || name.asString() !in setOf("get","set")) return null
@@ -124,6 +158,26 @@ private class WriteType(session: FirSession, private val registrar: QueryRegistr
 }
 
 private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAdditionalCheckersExtension(session) {
+    override val declarationCheckers = NativeNameChecks
+    override val typeCheckers = object : TypeCheckers() {
+        override val resolvedTypeRefCheckers = setOf(object : FirTypeChecker<FirResolvedTypeRef>(MppCheckerKind.Common) {
+            context(context: CheckerContext, reporter: DiagnosticReporter)
+            override fun check(typeRef: FirResolvedTypeRef) {
+                val type = typeRef.coneType
+                if (type.classId != inferId) return
+                val args = type.abbreviatedType?.typeArguments?.takeIf { it.isNotEmpty() } ?: return
+                val registry = registrar.client(session)?.projection ?: return
+                val key = registry.named.base(type.attributes[TsView::class]?.id ?: type.viewKey() ?: return)
+                if (!registry.named.generic(key)) return
+                val violation = try {
+                    registry.named.violation(key,args.map { arg ->
+                        arg.type?.let { try { registry.argumentType(typed(it,session)) } catch (_: IllegalArgumentException) { null } }
+                    })
+                } catch (_: NoRule) { null }
+                if (violation!=null) reporter.reportOn(typeRef.source,FirErrors.UNSUPPORTED,violation)
+            }
+        })
+    }
     override val expressionCheckers = object : ExpressionCheckers() {
         override val qualifiedAccessExpressionCheckers = setOf(object : FirExpressionChecker<FirQualifiedAccessExpression>(MppCheckerKind.Common) {
             context(context: CheckerContext, reporter: DiagnosticReporter)
@@ -147,7 +201,7 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
                 if (write.kind in setOf("dynamic", "unknown")) return
                 if (write.kind == "union" || rhs.coneTypeOrNull?.isMarkedNullable == true || rhs.isUndefined()) {
                     val message = client.checkWrite(rhs, write, session)
-                    if (message != null) reporter.reportOn(rhs.source, FirErrors.UNSUPPORTED, message)
+                    if (message != null) reporter.reportOn(rhs.source, FirErrors.UNSUPPORTED, message.atJsSource(expression.source,true))
                 }
             }
         })
@@ -156,8 +210,23 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
             override fun check(expression: FirFunctionCall) {
                 val ref = expression.calleeReference as? FirResolvedNamedReference ?: return
                 val symbol = ref.resolvedSymbol as? FirNamedFunctionSymbol ?: return
+                val host = symbol.hostBinding()
+                if (host != null) {
+                    if (host.target == null) reporter.reportOn(expression.source, FirErrors.UNSUPPORTED,
+                        "Missing kjs plugin for " + host.operation)
+                    if (host.callbacks.isEmpty()) return
+                    val client = registrar.client(session) ?: return
+                    expression.hostCallbacks(host) { arg,policy ->
+                        val error = client.checkWrite(arg,client.projection.project(policy.type),session)
+                        if (error!=null) reporter.reportOn(arg.source,FirErrors.UNSUPPORTED,
+                            error.replace("TS2322 Cannot assign","TS2345 Cannot pass"))
+                        else if (policy.handlesRejection!=true && arg.returnsPromise())
+                            reporter.reportOn(arg.source,AsyncDiagnostics.ignoredPromise)
+                    }
+                    return
+                }
                 if (symbol.name.asString()=="invoke" && symbol.rowKeyOrNull()!=null &&
-                    symbol.fir.status.isOperator) {
+                    symbol.fir.status.isOperator && symbol.operation() == null) {
                     val client = registrar.client(session) ?: return
                     val id = symbol.rowKeyOrNull() ?: return
                     val method = client.projection.member(id,"invoke") ?: return
@@ -196,14 +265,19 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
                 // K2 already reports an invalid lambda body at the bad member.
                 // An error type is not a second TS argument error.
                 if (args.any { it.coneTypeOrNull?.hasError() == true }) return
-                val response = registrar.client(session)?.resolve(binding, args,
-                    site = expression.source.site(context.containingFile?.path), typeArguments = expression.typeArguments, session=session) ?: return
+                val client = registrar.client(session) ?: return
+                val response = client.resolve(binding, args,
+                    site = expression.source.site(context.containingFile?.path), typeArguments = expression.typeArguments, session=session)
                 when (response) {
                     is Outcome.Invalid -> {
                         val where = diagnosticArgument(args, response.path) ?: expression
-                        reporter.reportOn(where.source, FirErrors.UNSUPPORTED, response.message)
+                        reporter.reportOn(where.source, FirErrors.UNSUPPORTED, response.message.atJsSource(where.source))
                     }
                     is Outcome.Failure -> reporter.reportOn(expression.source, FirErrors.UNSUPPORTED, response.message)
+                    is Outcome.Resolved -> for ((i, arg) in args.withIndex()) {
+                        if (arg.returnsPromise() && client.ignoresCallbackResult(binding,i))
+                            reporter.reportOn(arg.source,AsyncDiagnostics.ignoredPromise)
+                    }
                     else -> Unit
                 }
             }
@@ -234,6 +308,31 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
         if (type.kind == "input") args.getOrNull(type.text.toInt())?.coneTypeOrNull else mapping.type(type, registry)
 
     override fun intercept(callInfo: CallInfo, symbol: FirNamedFunctionSymbol): CallReturnType? {
+        if (symbol.name.asString()=="await" && symbol.callableId.asSingleFqName().asString() in
+            setOf("kotlin.js.await","kotlinx.coroutines.await")) {
+            val receiver = callInfo.explicitReceiver?.coneTypeOrNull ?: return null
+            val flat = receiver.flattenPromise(session)
+            if (flat !== receiver && callInfo.typeArguments.isEmpty()) {
+                val value = flat.typeArguments.single().type ?: return null
+                return CallReturnType(buildResolvedTypeRef { coneType = value })
+            }
+        }
+        if (symbol.promiseMethod()) return CallReturnType(symbol.resolvedReturnTypeRef)
+        val host = symbol.hostBinding()
+        if (host != null && host.callbacks.isNotEmpty()) {
+            val types = mutableMapOf<Int,ConeKotlinType>()
+            for ((i,arg) in callInfo.arguments.withIndex()) {
+                val named = (arg as? FirNamedArgumentExpression)?.name?.asString()
+                val index = if (named!=null) host.parameters.indexOfFirst { it.text==named } else i
+                val param = host.parameters.getOrNull(index) ?: continue
+                if (param.text !in host.callbacks) continue
+                val item = arg.unwrappedCallback()
+                if (item is FirCallableReferenceAccess || suspendCallableName.matches(
+                        item.coneTypeOrNull?.classId?.asSingleFqName()?.asString().orEmpty()))
+                    types[index] = session.builtinTypes.nullableAnyType.coneType
+            }
+            return specialize(symbol,types)
+        }
         if (symbol.name.asString() == "arrayOf" && symbol.callableId.asSingleFqName().asString() == "kotlin.arrayOf") {
             return recordArray(callInfo)
         }
@@ -261,6 +360,29 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
         val binding = symbol.binding(session, registrar) ?: return null
         val client = registrar.client(session) ?: return null
         val args = binding.arguments(callInfo.arguments)
+        if (symbol.fir.status.isExternal) {
+            // Let K2 resolve a stored suspend function or callable reference
+            // without first coercing it to the ordinary Kotlin function stub.
+            val adapted = args.mapIndexedNotNull { i, arg ->
+                if (arg !is FirCallableReferenceAccess && !suspendCallableName.matches(
+                        arg.coneTypeOrNull?.classId?.asSingleFqName()?.asString().orEmpty())) return@mapIndexedNotNull null
+                val t = symbol.valueParameterSymbols.getOrNull(i)?.resolvedReturnType ?: return@mapIndexedNotNull null
+                val parameter = t.typeArguments.lastOrNull()?.type ?: return@mapIndexedNotNull null
+                if (parameter !is ConeTypeParameterType && !parameter.isNullableAny) return@mapIndexedNotNull null
+                i to parameter
+            }.toMap()
+            if (adapted.isNotEmpty()) {
+                if (args.any { it is FirAnonymousFunctionExpression }) {
+                    val pending = adapted.keys.filter { args[it] is FirCallableReferenceAccess }.associateWith {
+                        symbol.valueParameterSymbols[it].resolvedReturnType.typeArguments.size-1
+                    }
+                    val resolved = client.resolve(binding,args,contextual=true,session=session,pendingReferences=pending)
+                    if (resolved is Outcome.Resolved && resolved.type.kind=="context")
+                        return contextualize(symbol,resolved.type,client.projection,adapted)
+                }
+                return specialize(symbol,adapted)
+            }
+        }
         val response = client.resolve(binding, args, contextual = true,
             site = callInfo.callSite.source.site(callInfo.containingFile.sourceFile?.path),
             typeArguments = callInfo.typeArguments, session=session) as? Outcome.Resolved ?: return null
@@ -271,7 +393,8 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
 
     // Only the candidate owns these specialized parameters. Mutating the
     // original declaration would leak this call's selection into later calls.
-    private fun contextualize(symbol: FirNamedFunctionSymbol, context: TsType, registry: TypeProjection): CallReturnType? {
+    private fun contextualize(symbol: FirNamedFunctionSymbol, context: TsType, registry: TypeProjection,
+                              adapted: Map<Int,ConeKotlinType> = emptyMap()): CallReturnType? {
         val types = mutableMapOf<Int, ConeKotlinType>()
         val results = mutableMapOf<Int, ConeKotlinType>()
         for (callback in context.parts) {
@@ -294,7 +417,11 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
             results[index] = result
             types[index] = fn.constructClassLikeType((inputs + result).toTypedArray(), false)
         }
-        return CallReturnType(symbol.resolvedReturnTypeRef) { candidate ->
+        return specialize(symbol,types+adapted)
+    }
+
+    private fun specialize(symbol: FirNamedFunctionSymbol, types: Map<Int,ConeKotlinType>): CallReturnType =
+        CallReturnType(symbol.resolvedReturnTypeRef) { candidate ->
             val function = candidate.fir
             function.replaceValueParameters(function.valueParameters.mapIndexed { i, p ->
                 val type = types[i] ?: return@mapIndexed p
@@ -305,13 +432,26 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
                 }
             })
         }
-    }
 
     // Keep the inferred expression type but dispatch directly to the JS export.
     override fun transform(call: FirFunctionCall, originalSymbol: FirNamedFunctionSymbol): FirFunctionCall {
         val args = call.argumentList.arguments
-        val binding = if (args.any { it is FirAnonymousFunctionExpression }) originalSymbol.binding(session, registrar) else null
+        if (originalSymbol.promiseMethod()) {
+            args.filterIsInstance<FirAnonymousFunctionExpression>().forEach { it.adaptJsLambda() }
+            call.promiseResult(session, originalSymbol.name.asString()=="catch")?.let { call.replaceConeTypeOrNull(it) }
+        }
+        val host = originalSymbol.hostBinding()
+        if (host != null && host.callbacks.isNotEmpty()) {
+            call.hostCallbacks(host) { arg,_ -> (arg as? FirAnonymousFunctionExpression)?.adaptJsLambda() }
+            val parameters = originalSymbol.fir.valueParameters.associateBy { it.name }
+            (call.argumentList as? FirResolvedArgumentList)?.mapping?.replaceAll { _, p -> parameters.getValue(p.name) }
+        }
+        val binding = if (args.any { it is FirAnonymousFunctionExpression || it is FirCallableReferenceAccess ||
+                suspendCallableName.matches(it.coneTypeOrNull?.classId?.asSingleFqName()?.asString().orEmpty()) })
+            originalSymbol.binding(session, registrar) else null
         if (binding != null) {
+            if (originalSymbol.fir.status.isExternal || originalSymbol.rowKeyOrNull()!=null)
+                args.filterIsInstance<FirAnonymousFunctionExpression>().forEach { it.adaptJsLambda() }
             // K2 has now inferred R. Submit the actual function type to TS,
             // then restore parameter identity before the FIR-to-IR conversion.
             val parameters = originalSymbol.fir.valueParameters.associateBy { it.name }

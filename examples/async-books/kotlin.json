@@ -1,0 +1,7 @@
+{
+  "$schema": "../../schemas/kotlin.schema.json",
+  "name": "books",
+  "platform": ["kotlin", "es"],
+  "typescript": { "fallback": "error" },
+  "output": { "type": "library", "dir": "dist", "includeKlib": true }
+}

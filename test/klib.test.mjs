@@ -54,6 +54,16 @@ test("KLIB projection tables relocate references without changing Kotlin IR", t 
   assert.deepEqual(snapshotLibrary(lib), ["library","main",row,["rule",fn.name,["contract",fn.signature],plan]])
 })
 
+test("a portable invoke carries only an operation and a signature", t=>{
+  const pack = fixture(t)
+  const input = ["required","value",["string",""]]
+  const call = ["invoke","labels:render",["context",""],["result","kotlin.Unit"],input]
+  const file = pack("labels",{types:[[...row,call]]})
+  assert.deepEqual(projectionLibraries([file])[0].types[0].tree[3],call)
+  assert.throws(()=>pack("duplicate",{types:[[...row,[...call,input]]]}),/Invalid invoke parameter/)
+  assert.throws(()=>pack("bad",{types:[[...row,[...call,["adapter","app.perform"]]]]}),/Invalid invoke parameter/)
+})
+
 test("a private brand stays local while the other KLIB declarations remain usable", t => {
   const scoped = structuredClone(fn)
   scoped.plan[2][2][3] = ["privateBrand","/local/project/types.d.ts:3:1"]
@@ -75,12 +85,32 @@ test("a stripped, corrupt, incompatible or internally stale KLIB index is not a 
     ["wrong",d => { d.module = "other" },true,/module wrong/],
     ["stale",d => { d.symbols[0].result = "dynamic" },true,/stale projection stale\/function\/pkg.row/],
     ["lost",d => { d.types = [] },true,/missing row_.*pkg.row/],
-    ["future",d => { d.format = 3 },true,/expected projection format/]
+    ["future",d => { d.format = 4 },true,/expected projection format/]
   ]) {
     const file = pack(name)
     change(file,edit,reseal)
     assert.throws(() => projectionLibraries([file]), reason)
   }
+})
+
+test("named projections retain argument identity and reject stale or incomplete catalogs", t=>{
+  const pack=fixture(t)
+  const declaration="decl_"+"12".repeat(12)
+  const label=["type","Book",["module","books"],["origin",declaration]]
+  const catalog=["catalog","",["definition",declaration,["generics",""],row[2],["public",""],["missing",""],["identity",id]],
+    ["named",id,[...label,["path","private.module"],["constructor","private.module.Book"]],["generics",""],["ref",declaration]]]
+  const types=[[...row,["application",id,label,["args",""]]]]
+  const file=pack("named",{types,catalog})
+  const [lib]=projectionLibraries([file])
+  assert.equal(lib.format,3)
+  assert.doesNotMatch(JSON.stringify(lib),/private\.module/)
+  assert.deepEqual(snapshotLibrary(lib).at(-1),lib.catalog.tree)
+  change(file,data=>{data.catalog.tree[2][3][1]="changed"},true)
+  assert.throws(()=>projectionLibraries([file]),/invalid named TS declaration catalog/)
+  assert.throws(()=>pack("absent",{types,catalog:["catalog","",catalog[3]]}),/missing named TS dependency/)
+  assert.throws(()=>pack("duplicate",{types,catalog:[...catalog,catalog[2]]}),/duplicate named TS declaration/)
+  assert.throws(()=>pack("unsafe",{types,catalog:[...catalog.slice(0,2),[...catalog[2],["adapter","unknown.action"]],catalog[3]]}),
+    /nonportable TS declaration/)
 })
 
 test("module references require the original shape owner and declaration digest", t => {
@@ -101,4 +131,27 @@ test("a v1 class-backed dependency remains readable", t => {
     types:[["projection",legacy,row[2]]] })
   change(file, d => { d.format = 1 }, true)
   assert.equal(projectionLibraries([file])[0].types[0].id,legacy)
+})
+
+test("duplicate archives load once, changed nested shapes invalidate the re-exporting symbol",t=>{
+  const pack=fixture(t)
+  const nested="row_"+"de".repeat(12)
+  const root=["projection",id,["record","",["val","child",["shape",nested]]]]
+  const build=type=>pack("books",{types:[root,["projection",nested,["record","",["val","title",[type,""]]]]]})
+  const first=build("string")
+  const [library]=projectionLibraries([first,first])
+  assert.equal(projectionLibraries([first,first]).length,1)
+  const dependent=pack("reader",{symbols:[symbol],types:[],references:[id]},[library])
+  assert.equal(projectionLibraries([first,dependent]).length,2)
+  const second=build("number")
+  assert.throws(()=>projectionLibraries([second,dependent]),/books.*reader.*pkg.row.*reader.klib.*books.klib/)
+})
+
+test("distinct declaration tables cannot silently shadow one another's call rules",t=>{
+  const pack=fixture(t)
+  const left=pack("left",{symbols:[fn],types:[]})
+  const rightRule=structuredClone(fn)
+  rightRule.plan[2][2][3]=["number",""]
+  const right=pack("right",{symbols:[rightRule],types:[]})
+  assert.throws(()=>projectionLibraries([left,right]),/Conflicting TS declaration pkg.get.*right.*left/)
 })

@@ -3,7 +3,9 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync
 import { basename, dirname, join, relative, sep } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics } from "../lib/bindings.js"
+import { inspectLibrary } from "../lib/packages.js"
 import { provision } from "../lib/toolchain.js"
+import { nativeKey } from "../lib/native-stdlib.js"
 import { projectApi } from "./api.mjs"
 import { typeContext } from "./typescript.mjs"
 import { compileWithInference } from "./compiler.mjs"
@@ -42,7 +44,9 @@ export function checkTS(project, scripts, types, api, cache) {
   }
   const program = ts.createProgram([...new Set([...scripts,...roots])],options,host,old)
   host.getSourceFile = load
-  checkDiagnostics("TypeScript check failed", ts.getPreEmitDiagnostics(program))
+  const related=(api.refs ?? []).map(d=>d.source+" ↔ "+d.file+":"+d.line+":"+d.column+" ("+d.fqn+")")
+  const details=related.length ? "\n"+[...new Set(related)].join("\n") : ""
+  checkDiagnostics("TypeScript check failed"+details, ts.getPreEmitDiagnostics(program))
   const cycles = new Map(api.cycles)
   if (api.cycle) cycles.set(project.api,api.declaration)
   for (const [source,header] of cycles) {
@@ -51,7 +55,7 @@ export function checkTS(project, scripts, types, api, cache) {
       if (/\.d\.m?ts$/.test(path)) final = data
     }, undefined, true)
     checkDiagnostics("TS declaration check failed", result.diagnostics)
-    if (!final || final.trim() !== header.trim()) throw new Error("TS API changed after resolving Kotlin: "+source)
+    if (!final || final.trim() !== header.trim()) throw new Error("TS API changed after resolving Kotlin: "+source+details+"\nBefore linking:\n"+header+"\nAfter linking:\n"+final)
   }
   if (cache) cache.program = program
 }
@@ -62,21 +66,27 @@ export function fingerprint(project, kotlin, api) {
   add(api.header)
   add(project.imports?.key ?? "")
   add(JSON.stringify(api.context.declarations ?? {}))
+  add(JSON.stringify(api.context.aliases ?? {}))
   add(api.kotlin)
   add(api.ambient ?? "")
   add(JSON.stringify([...api.npm]))
+  if (api.bindingSources) add(JSON.stringify([api.bindingSources,api.context.bindings]))
   // A warm build may reuse the API without having called typeContext on
   // this project object yet, especially when there is no tsconfig.json.
   add(JSON.stringify([project.name, project.config, project.platform, project.kind, typeContext(project).options]))
   add(JSON.stringify(project.tools))
+  add(nativeKey)
   for (const file of Object.values(project.imports?.sidecars ?? {})) add(readFileSync(file))
-  for (const file of [project.manifest, ...api.inputs, ...project.platform.sources, ...project.tools.moduleLibraries,
-    join(project.root, "package-lock.json"), join(project.root, "node_modules/.package-lock.json")]) {
-    if (existsSync(file)) add(readFileSync(file))
+  for (const file of new Set([project.manifest, ...api.inputs, ...project.platform.sources, ...project.tools.moduleLibraries,
+    ...project.tools.platformLibraries.map(lib=>lib.path), ...project.tools.packages.flatMap(pkg=>pkg.libraries.map(lib=>lib.path)),
+    ...typeContext(project).snapshotInputs])) {
+    add(file)
+    if (existsSync(file)) add(file.endsWith(".klib")?inspectLibrary(file).sha256:readFileSync(file))
+    else add("<missing>")
   }
   for (const file of ["toolchain.lock.json", "package.json", "lib/kotlin.js", "lib/toolchain.js", "lib/packages.js", "tool/compiler.mjs",
-    "tool/infer.mjs", "tool/service.mjs", "tool/type-ir.mjs", "tool/declaration-facts.mjs", "tool/type-wire.mjs", "tool/ksp.mjs", "tool/api.mjs", "tool/compile.mjs",
-    "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "compiler/overlay/Overlay.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
+    "tool/infer.mjs", "tool/service.mjs", "tool/snapshots.mjs", "tool/type-ir.mjs", "tool/declaration-facts.mjs", "tool/type-wire.mjs", "tool/ksp.mjs", "tool/api.mjs", "tool/compile.mjs",
+    "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/Promise.kt", "tool/Interop.kt", "compiler/overlay/Overlay.kt", "compiler/overlay/CoroutineBoundary.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
     ...readdirSync(new URL("../compiler/fir/", import.meta.url)).filter(f => f.endsWith(".kt")).sort().map(f => "compiler/fir/" + f),
     "tool/hmr.mjs", "tool/file-modules.mjs", ...(project.hmr ?
       ["compiler/dev/Incremental.kt", "compiler/dev/Resident.kt", "compiler/dev/FirWorkspace.kt", "compiler/dev/Contract.kt",
@@ -101,6 +111,12 @@ export function publish(next, dest, work) {
   }
 }
 
+// Only hand-written sources belong to the public JS entry point. Paths stay
+// in the private staging directory, including for the resident compiler.
+export function exportSources(work, kotlin) {
+  writeFileSync(join(work,"export-sources"),kotlin.join("\0"))
+}
+
 export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sources(p).kotlin) {
   const gen = join(work, "bindings")
   mkdirSync(gen)
@@ -113,6 +129,7 @@ export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sourc
   if (p.api) binding("Local", api.kotlin)
   if (tools.projection && tools.includeStdlib) {
     const libraries = projectionLibraries(tools.libraries)
+    if (["library","application"].includes(p.kind)) exportSources(work,kotlin)
     // Optional warm-up hints only. The FIR symbol and its exact constant are
     // authoritative, including aliased annotations and unsaved editor text.
     const hints = new Set()
@@ -128,6 +145,7 @@ export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sourc
     api.empty = false
   }
   if (api.ambient) binding("Globals", api.ambient)
+  api.bindingSources?.forEach((body,i)=>binding("Plugin_"+i,body))
   for (const [alias, body] of api.npm) binding("Npm_" + alias, body)
   if (!tools.processors.length) return []
   if (!reuse) return processKotlin(p.root, [...kotlin, gen], p.module, work, tools)
@@ -204,13 +222,13 @@ function artifacts(p, changed, previous) {
   return result
 }
 
-export async function compileProject(root, { force = false, dev = false, env, all = false } = {}) {
-  const graph = environmentsAt(root, { dev })
+export async function compileProject(root, { force = false, dev = false, env, all = false, aliases } = {}, watch) {
+  const graph = environmentsAt(root, { dev, aliases })
   const p = selectProject(graph, env)
   const results = []
   for (const target of all && !env ? graph : [...p.dependencies, p]) {
     if (graph.length > 1) console.log("[kjs] Compiling " + target.name)
-    results.push(await compileEnvironment(target === p ? target : dependencyProject(target), force))
+    results.push(await compileEnvironment(target === p ? target : dependencyProject(target), force, watch))
   }
   return { ...results.find(r => r.name === p.name), results }
 }
@@ -222,10 +240,10 @@ export function dependencyProject(p) {
   return { ...p, hmr: false, output, js: join(output, basename(p.js)), types: join(output, basename(p.types)) }
 }
 
-export async function compileEnvironment(p, force = false) {
+export async function compileEnvironment(p, force = false, watch) {
   const { kotlin, scripts } = importSources(p)
   mkdirSync(p.cache, { recursive: true })
-  const api = projectApi(p)
+  const api = projectApi(p,undefined,{watch})
   const { key, shared } = fingerprint(p, kotlin, api)
   const stamp = join(p.output, "key")
   const linked = ["application", "library"].includes(p.kind)
@@ -239,6 +257,13 @@ export async function compileEnvironment(p, force = false) {
     return artifacts(p, false)
   }
   const tools = await provision(p.tools)
+  // Exported KLIBs may be packed into npm modules. Keep project and generated
+  // source paths relative, without changing a caller's explicit prefix list.
+  if (p.outputDir && (p.kind==="klib" || p.config.output?.includeKlib)) {
+    const args=tools.compilerOptions.freeCompilerArgs ?? []
+    if (!args.some(a=>a.split("=")[0]==="-Xklib-relative-path-base"))
+      tools.compilerOptions={...tools.compilerOptions,freeCompilerArgs:[...args,"-Xklib-relative-path-base="+realpathSync(p.root)]}
+  }
   const work = mkdtempSync(join(p.cache, "stage-"))
   const out = join(work, "output")
   try {

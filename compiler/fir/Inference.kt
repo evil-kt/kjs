@@ -31,7 +31,11 @@ private fun FirExpression.arrayElements(): List<FirExpression>? {
 
 // CallInfo has the original arguments. The checker sees a packed vararg.
 internal fun Binding.arguments(args: List<FirExpression>): List<FirExpression> =
-    args.flatMap { (it as? FirVarargArgumentsExpression)?.arguments ?: listOf(it) }
+    args.flatMap { (it as? FirVarargArgumentsExpression)?.arguments ?: listOf(it) }.flatMap {
+        if (it is FirSpreadArgumentExpression && it.isSpread && rowKey.matches(name.substringBefore('.')))
+            it.expression.arrayElements() ?: listOf(it)
+        else listOf(it)
+    }
 
 private fun FirExpression.pairElements(): List<FirExpression>? {
     if (this !is FirFunctionCall) return null
@@ -81,6 +85,34 @@ internal fun TypeProjection.member(arg: FirExpression): TsType? {
     return member(name, symbol.name.asString())
 }
 
+// A nested Kotlin vararg factory can still have fresh type variables when
+// FIR asks for the outer TS candidate. Read homogeneous element evidence
+// from the resolved standard factory. K2 checks the final types as usual.
+private fun TypeProjection.collectionLiteral(call: FirFunctionCall, session: FirSession, annotated: Boolean): TsType? {
+    val type = call.coneTypeOrNull ?: return null
+    if (type.typeArguments.none { it.type is ConeTypeVariableType }) return null
+    val name = type.nativeCollectionName(session) ?: return null
+    val symbol = when (val ref=call.calleeReference) {
+        is FirResolvedNamedReference -> ref.resolvedSymbol
+        is FirNamedReferenceWithCandidateBase -> ref.candidateSymbol
+        else -> null
+    } as? FirNamedFunctionSymbol ?: return null
+    if (symbol.callableId.packageName.asString()!="kotlin.collections" ||
+        symbol.valueParameterSymbols.singleOrNull()?.isVararg!=true ||
+        call.typeArguments.any { it.source?.kind==KtRealSourceElementKind }) return null
+    val raw = call.argumentList.arguments
+    val elements = (raw.singleOrNull() as? FirVarargArgumentsExpression)?.arguments ?: raw
+    if (elements.isEmpty() || elements.any { it is FirSpreadArgumentExpression }) return null
+    val slots = if (name.endsWith("Map")) {
+        val pairs = elements.map { it.pairElements() ?: return null }
+        listOf(pairs.map { it[0] },pairs.map { it[1] })
+    } else listOf(elements)
+    val values = slots.map { slot ->
+        slot.map { argument(it,true,annotated,session).widen() }.distinct().singleOrNull() ?: return null
+    }
+    return TsType(collectionKind(name),name,values)
+}
+
 private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, annotated: Boolean, session: FirSession? = null): TsType {
     if (arg is FirNamedArgumentExpression) throw IllegalArgumentException("Use positional TS arguments")
     if (contextual && arg is FirAnonymousFunctionExpression) {
@@ -91,6 +123,26 @@ private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, ann
         return TsType("pair", parts = pair.map { argument(it, false, true, session) })
     }
     arg.arrayElements()?.let { items -> return TsType("list", parts = items.map { argument(it, false, annotated, session) }) }
+    if (contextual && session != null && arg is FirFunctionCall)
+        collectionLiteral(arg,session,annotated)?.let { return it }
+    // During overload collection arrayListOf may still have a fresh E.
+    // Recover the element evidence only for the real standard factories.
+    if (contextual && session != null && arg is FirFunctionCall &&
+        arg.calleeReference.name.asString() in setOf("arrayListOf","mutableListOf")) {
+        val symbol = when (val ref = arg.calleeReference) {
+            is FirResolvedNamedReference -> ref.resolvedSymbol
+            is FirNamedReferenceWithCandidateBase -> ref.candidateSymbol
+            else -> null
+        } as? FirNamedFunctionSymbol
+        if (symbol?.callableId?.packageName?.asString() == "kotlin.collections" && session.hasNativeLists()) {
+            val raw = arg.argumentList.arguments
+            val items = (raw.singleOrNull() as? FirVarargArgumentsExpression)?.arguments ?: raw
+            if (items.isNotEmpty() && items.none { it is FirSpreadArgumentExpression }) {
+                val values = items.map { argument(it,contextual,annotated,session).widen() }
+                return TsType("array","ArrayList",listOf(union(values)))
+            }
+        }
+    }
     val original = arg.coneTypeOrNull
     val type = if (original is ConeIntegerLiteralType) original.getApproximatedType() else original
     if (arg.isUndefined()) return TsType("undefined")
@@ -117,23 +169,28 @@ private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, ann
 private class UnmappedType(val type: ConeKotlinType?) :
     IllegalArgumentException("Cannot send argument type $type to TypeScript")
 
-// Keep a local data class nominally. No Kotlin field names are given
-// to TS. Its member types are evidence for identity-preserving maps only.
+// A Kotlin instance keeps its nominal identity. Only public properties
+// backed by the kjs JS naming contract are available for outbound checks.
 @OptIn(org.jetbrains.kotlin.fir.symbols.SymbolInternals::class, org.jetbrains.kotlin.fir.declarations.DirectDeclarationsAccess::class)
-private fun plainData(type: ConeKotlinType, session: FirSession): TsType? {
+internal fun plainData(type: ConeKotlinType, session: FirSession): TsType? {
     val active = mutableSetOf<ClassId>()
     var remaining = 64
     fun visit(t: ConeKotlinType, depth: Int): TsType? {
         if (--remaining < 0 || depth > 8 || t is ConeDynamicType) return null
         val id = t.classId ?: return null
         val name = id.asSingleFqName().asString()
-        val result = when (name) {
+        val storage = t.nativeCollectionName(session)
+        val result = if (storage != null) {
+            if (t.typeArguments.any { it.type == null || it is ConeKotlinTypeProjectionIn }) return null
+            t.collectionArgument(storage) { visit(it,depth+1) ?: return null }
+        } else when (name) {
+            "dev.kjs.jsinfer" -> return typed(t,session)
             "kotlin.String", "kotlin.Int", "kotlin.Double", "kotlin.Boolean" -> return typed(t)
             "kotlin.Array" -> {
                 val item = t.typeArguments.singleOrNull() ?: return null
                 if (item is ConeKotlinTypeProjectionIn) return null
                 val value = visit(item.type ?: return null, depth+1) ?: return null
-                unary(if (item is ConeKotlinTypeProjectionOut) "readonlyArray" else "array", value)
+                kotlinArray(t,item,value)
             }
             else -> {
                 if (id.isLocal || id.isNestedClass || t.typeArguments.isNotEmpty() || !active.add(id)) return null
@@ -141,19 +198,22 @@ private fun plainData(type: ConeKotlinType, session: FirSession): TsType? {
                 val symbol = session.symbolProvider.getClassLikeSymbolByClassId(id) as? FirRegularClassSymbol ?: return null
                 val declaration = symbol.fir
                 val status = declaration.status
-                if (!declaration.origin.fromSource || !status.isData || status.isExternal ||
-                    status.visibility != Visibilities.Public) return null
+                if (!declaration.origin.fromSource || status.isExternal || status.isInline ||
+                    declaration.classKind != org.jetbrains.kotlin.descriptors.ClassKind.CLASS) return null
                 // Never trigger a declaration generator during call resolution.
                 if (declaration.superTypeRefs.any {
                     (it as? FirResolvedTypeRef)?.coneType?.classId?.asSingleFqName()?.asString() != "kotlin.Any"
                 }) return null
-                val values = declaration.declarations.filterIsInstance<FirProperty>().map {
-                    val field = (it.returnTypeRef as? FirResolvedTypeRef)?.coneType ?: return null
-                    visit(field, depth+1) ?: return null
-                }.distinct()
-                if (values.isEmpty()) return null
+                val fields = declaration.declarations.filterIsInstance<FirProperty>().mapNotNull { property ->
+                    val key = property.publicJsName(session) ?: return@mapNotNull null
+                    val propertyType = (property.returnTypeRef as? FirResolvedTypeRef)?.coneType ?: return@mapNotNull null
+                    val writable = property.isVar && property.setter?.status?.visibility == Visibilities.Public
+                    val value = visit(propertyType,depth+1) ?: return@mapNotNull null
+                    field(key,value,writable)
+                }
                 active.remove(id)
-                TsType("kotlin", name, values)
+                if (fields.isEmpty()) return null
+                TsType("kotlin", name, listOf(TsType("record",parts=fields)))
             }
         }
         // The caller of plainData applies the outer nullability once.
@@ -164,19 +224,44 @@ private fun plainData(type: ConeKotlinType, session: FirSession): TsType? {
 
 private val dataClassName = Regex("[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_][a-zA-Z0-9_]*)*")
 
+// Send a fixed Array as a readonly source, including to the TS checker.
+// Kotlin can still assign elements after a generic round trip.
+private fun kotlinArray(type:ConeKotlinType, item:ConeTypeProjection, element:TsType):TsType {
+    val parts = listOfNotNull(element,type.attributes[JsEvidence::class]?.metadata)
+    return when {
+        item is ConeKotlinTypeProjectionOut -> TsType("readonlyArray",parts=parts)
+        type.attributes[JsResizable::class]!=null -> TsType("array",parts=parts)
+        else -> TsType("readonlyArray","KotlinArray",parts)
+    }
+}
+
 internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
     if (type is ConeDynamicType) return TsType("dynamic")
     val id = type?.classId
     val name = id?.asSingleFqName()?.asString()
     val undefined = type?.attributes?.get(JsUndefined::class)
-    val value = when (name) {
-        "dev.kjs.jsinfer" -> TsType("shape",type.viewKey() ?: throw UnmappedType(type))
-        "kotlin.Array" -> {
-            val item = type.typeArguments.singleOrNull()
-            val element = item?.type ?: throw IllegalArgumentException("Expected an array with a known element type")
+    val collection = type?.nativeCollectionName(session)
+    val value = if (collection != null) type.collectionArgument(collection) { typed(it,session) } else when (name) {
+        "kotlin.js.Promise","kotlin.js.JsPromiseLike","kotlin.js.JsAsyncIterable","kotlin.js.JsIterable","kotlin.js.JsIterator","kotlin.js.JsIterableIterator" -> {
+            val item = type.typeArguments.singleOrNull()?.type ?: throw UnmappedType(type)
+            val kind = when (id) {
+                promiseId -> "promise"
+                thenableId -> "promiseLike"
+                asyncIterableId -> "asyncIterable"
+                else -> iterationTypes.entries.single { it.value==id }.key
+            }
+            unary(kind,typed(item,session))
+        }
+        "dev.kjs.jsinfer" -> TsType("shape",type.viewKey(session?.tsTypesOrNull()?.projection) ?: throw UnmappedType(type))
+        "kotlin.Array", "kotlin.collections.ArrayList", "kotlin.js.collections.JsArray", "kotlin.js.collections.JsReadonlyArray" -> {
+            if (name=="kotlin.collections.ArrayList" && (session==null || !session.hasNativeLists())) throw UnmappedType(type)
+            val item = type.typeArguments.singleOrNull() ?: throw UnmappedType(type)
+            if (item is ConeKotlinTypeProjectionIn) throw IllegalArgumentException("Cannot read an in-projected array as a typed TS array")
+            val element = item.type ?: throw IllegalArgumentException("Expected an array with a known element type")
             val tag = type.attributes.get(JsEvidence::class)?.metadata
-            TsType(if (item is ConeKotlinTypeProjectionOut) "readonlyArray" else "array",
-                parts=listOfNotNull(typed(element,session),tag))
+            if (name=="kotlin.Array") kotlinArray(type,item,typed(element,session))
+            else TsType(if (item is ConeKotlinTypeProjectionOut || name.endsWith(".JsReadonlyArray")) "readonlyArray" else "array",
+                text=name.substringAfterLast('.'), parts=listOfNotNull(typed(element,session),tag))
         }
         "kotlin.String" -> TsType("string")
         "kotlin.Int" -> TsType("int")
@@ -188,6 +273,13 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
         "kotlin.Any" -> TsType("unknown")
         else -> when {
             id?.packageFqName?.asString() == LEGACY_PROJECTIONS -> TsType("shape", id.shortClassName.asString())
+            name!=null && suspendCallableName.matches(name) -> {
+                val args = type.typeArguments.map { typed(it.type,session) }
+                val result = if (args.last().isPromise) args.last().only else args.last()
+                TsType("function",parts=args.dropLast(1)+unary("promise",result))
+            }
+            name!=null && referenceName.matches(name) ->
+                TsType("function", parts = type.typeArguments.map { typed(it.type,session) })
             name?.startsWith("kotlin.Function") == true && name.removePrefix("kotlin.Function").toIntOrNull() != null ->
                 TsType("function", parts = type.typeArguments.map { typed(it.type,session) })
             session != null && type != null -> plainData(type,session) ?: throw UnmappedType(type)
@@ -211,9 +303,10 @@ internal class Inference(private val endpoint: String?,
         }
     }
 
+    val classTests = java.util.concurrent.ConcurrentHashMap<CallSite,String>()
     val projection by lazy {
         if (endpoint == null) TypeProjection(::expand)
-        else TypeProjection(::expand,snapshot.module,snapshot.projections)
+        else TypeProjection(::expand,snapshot.module,snapshot.projections,snapshot.views,snapshot.lowerings,snapshot.plan)
     }
 
     // Export the parsed rule, never a particular call's instantiation. The
@@ -246,10 +339,16 @@ internal class Inference(private val endpoint: String?,
         if (endpoint == null) return null
         return snapshot.imports[pkg]?.let { Binding("$it.$name") }
     }
+    private val importSpaces = java.util.concurrent.ConcurrentHashMap<Pair<String,String>,String>()
+    fun importLabel(pkg: String, name: String): String = importSpaces[pkg to name]?.takeIf { it.isNotBlank() } ?: pkg
+
     private val candidates = java.util.concurrent.ConcurrentHashMap<String,List<String>>()
     fun importCandidates(pkg: String): List<String> = candidates.computeIfAbsent(pkg) {
         val query = Query(snapshot.environment, TypeCall(Binding(it), emptyList()), CallSite())
-        request(query,"imports","").parts.map { part -> part.text }
+        request(query,"imports","").parts.map { part ->
+            importSpaces[pkg to part.text] = part.parts.firstOrNull()?.text.orEmpty()
+            part.text
+        }
     }
     val exactOptional get() = snapshot.exactOptional
     private val cache = Collections.synchronizedMap(object : LinkedHashMap<TypeCall, Outcome>(128, 0.75f, true) {
@@ -278,7 +377,8 @@ internal class Inference(private val endpoint: String?,
             catch (e: IllegalArgumentException) { return e.message }
         val accepted = try { TypeOperations(snapshot.plan, projection.rows).assignable(actual, expected) }
             catch (e: NoRule) { return "Cannot verify setter: " + e.reason }
-        return if (accepted) null else "TS2322 Cannot assign " + actual.describe() + " to " + expected.describe()
+        return if (accepted) null else "TS2322 " + (actual.resizeRisk(expected)
+            ?: ("Cannot assign " + actual.describe() + " to " + expected.describe()))
     }
     // Completion must never initiate a checker request. A signature not yet
     // observed by FIR simply has no contextual key hints until the next edit.
@@ -286,7 +386,7 @@ internal class Inference(private val endpoint: String?,
         val plan = if (binding.signature == null) snapshot.plan else {
             val tree = snapshot.rule(binding) ?: snapshot.contracts[binding.signature] ?: return emptyList()
             if (tree.kind != "plan") return emptyList()
-            TypePlan.read(tree)
+            TypePlan.read(tree).copy(exactOptional=exactOptional)
         }
         val ops = TypeOperations(plan, projection.rows, partial = true)
         val symbol = plan.bindings[if (binding.signature == null) binding.name else "__signature"] ?: return emptyList()
@@ -304,15 +404,36 @@ internal class Inference(private val endpoint: String?,
         return views.distinct().singleOrNull().orEmpty()
     }
 
+    fun ignoresCallbackResult(binding: Binding, index: Int): Boolean {
+        if (binding.signature != null) return false
+        val signatures = projection.operation(binding.name)?.parts?.drop(1) ?:
+            snapshot.plan.bindings[binding.name]?.parts ?: return false
+        return signatures.isNotEmpty() && signatures.all { signature ->
+            val param = signature.parts.getOrNull(1)?.parts?.getOrNull(index) ?: return@all false
+            try {
+                val fn = snapshot.plan.head(param.only)
+                fn.kind=="fn" && snapshot.plan.head(fn[1]).kind=="void"
+            } catch (_: NoRule) { false }
+        }
+    }
+
     fun resolve(binding: Binding, args: List<FirExpression>, contextual: Boolean = false,
-                site: CallSite = CallSite(), typeArguments: List<FirTypeProjection> = emptyList(), session: FirSession? = null): Outcome {
+                site: CallSite = CallSite(), typeArguments: List<FirTypeProjection> = emptyList(), session: FirSession? = null,
+                pendingReferences: Map<Int,Int> = emptyMap()): Outcome {
         // A method stub retains Kotlin arity but its TS checker receiver is
         // private to the producer. Never query a consumer with that stale ID.
-        if (binding.signature == null && projection.isImported(binding.name.substringBefore('.', ""))) {
+        if (binding.signature == null && projection.isImported(binding.name.substringBefore('.', "")) &&
+            projection.operation(binding.name) == null) {
             return Outcome.Invalid("-1", "KLIB has no portable TS method signature for " + binding.name)
         }
         val values = args.mapIndexed { i, arg ->
-            try { projection.argumentType(projection.argument(arg, contextual, binding.signature != null, session)) }
+            pendingReferences[i]?.let { return@mapIndexed TsType("lambda",it.toString()) }
+            try {
+                val inner = (arg as? FirSpreadArgumentExpression)?.expression ?: arg
+                val value = projection.argumentType(projection.argument(inner, contextual, binding.signature != null, session))
+                if (arg is FirSpreadArgumentExpression && arg.isSpread && value.isArray &&
+                    projection.operation(binding.name)!=null) unary("spread",value[0]) else value
+            }
             catch (e: UnmappedType) {
                 if (e.type == null || e.type !== arg.coneTypeOrNull || e.type.hasError()) {
                     return Outcome.Invalid(i.toString(), e.message.orEmpty())
@@ -325,7 +446,7 @@ internal class Inference(private val endpoint: String?,
         }
         // Generated external declarations can contain K2-only callback result
         // variables. Only explicit arguments on a user signature name TS slots.
-        val types = if (binding.signature == null) emptyList() else typeArguments.mapNotNull {
+        val types = if (binding.signature == null && projection.operation(binding.name)==null) emptyList() else typeArguments.mapNotNull {
             if (it.source?.kind != KtRealSourceElementKind) return@mapNotNull null
             val ref = (it as? FirTypeProjectionWithVariance)?.typeRef as? FirResolvedTypeRef ?: return@mapNotNull null
             try { typed(ref.coneType,session) }
@@ -392,12 +513,16 @@ internal class Inference(private val endpoint: String?,
 
     private fun local(query: Query): Outcome {
         val contract = query.call.binding.signature
-        val plan = if (contract == null) snapshot.plan else {
+        val operation = projection.operation(query.call.binding.name)
+        val plan = if (operation != null) {
+            val name = query.call.binding.name
+            snapshot.plan.copy(bindings=mapOf(name to TsType("binding",name,operation.parts.drop(1))))
+        } else if (contract == null) snapshot.plan else {
             val tree = snapshot.rule(query.call.binding) ?: snapshot.contracts.computeIfAbsent(contract) {
                 request(query, "plan", "")
             }
             if (tree.kind == "invalid") return Outcome.Invalid("-1", tree.text)
-            TypePlan.read(tree)
+            TypePlan.read(tree).copy(exactOptional=exactOptional)
         }
         val partial = snapshot.fallback == "dynamic"
         return when (val result = LocalCalls(plan, projection.rows, partial, exactOptional).evaluate(query.call)) {
@@ -413,6 +538,9 @@ internal class Inference(private val endpoint: String?,
 
     private fun checker(query: Query): Outcome {
         val call = query.call
+        val operation = projection.operation(call.binding.name)
+        if (operation != null && projection.isImported(call.binding.name.substringBefore('.')))
+            return Outcome.Invalid("-1","The KLIB method needs the original TypeScript declaration for " + operation.text)
         fun opaque(t: TsType): Boolean = t.kind in setOf("input","kotlin") || t.parts.any(::opaque)
         val unknown = call.arguments.indexOfFirst(::opaque)
         if (unknown >= 0) return Outcome.Invalid(unknown.toString(),
@@ -421,6 +549,7 @@ internal class Inference(private val endpoint: String?,
             val receiver = call.binding.name.substringBefore('.', "")
                 .takeIf { projection.hasDeclaration(it) }?.let { TsType("shape",it) }
             if (receiver != null) append(",\"target\":" + receiver.json())
+            if (operation != null) append(",\"action\":" + quote(operation[0].text))
             append(",\"args\":").append(call.arguments.joinToString(",", "[", "]") { it.json() })
             append(",\"types\":").append(call.typeArguments.joinToString(",", "[", "]") { it.json() })
             append(",\"rows\":").append(projection.reachable(call.arguments + call.typeArguments + listOfNotNull(receiver)))

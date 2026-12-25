@@ -4,7 +4,19 @@ Shared Kotlin/JS runtime for libraries built with kjs, Kotlin 2.5.0, ES modules 
 
 The public JS API includes Kotlin's Pair constructor. Generated Kotlin modules also import compiler-specific symbols. These names are internal to the matching compiler build. Do not import them by hand.
 
-The package includes the original Kotlin/JS KLIB so producers can compile against the same standard library. Node and Vite load the ESM entry only.
+The package includes a KLIB built from Kotlin 2.5.0 with the `kjs-js-collections-v2` ABI.
+ArrayList uses native Array storage. HashMap and LinkedHashMap extend Map,
+and HashSet and LinkedHashSet extend Set. The two JavaScript view methods
+on each native collection return the original instance. Rebuild libraries
+using the earlier array-only ABI before switching to this package.
+The ESM entry comes from this same KLIB. Both shared and inline builds use
+the same implementation. Install matching builds of kjs and this package.
+Updating the compiler version alone does not identify the runtime ABI.
+
+Builds with `kjsStdlib.unitCompletion: 1` let kjs resolve exported suspend
+functions returning Unit directly with `undefined`. Existing KLIBs and
+previously linked consumers keep their calling convention. For new Unit
+exports with kjs 0.33.0-coroutines.3, install the updated shared archive.
 
 The internal `@evil-kt/stdlib/per-file` entry adapts Kotlin's lazy class accessors to the same constructors as the main entry. Both link modes use a single runtime.
 

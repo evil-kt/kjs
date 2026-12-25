@@ -1,6 +1,6 @@
 // Adapter between the FIR type vocabulary and the existing TS checker probe.
 // The checker never receives untrusted TypeScript source for Kotlin arguments.
-import { node } from "./type-ir.mjs"
+import { collectionNames, node } from "./type-ir.mjs"
 
 const primitives = new Map([["String", "string"], ["Int", "int"], ["Double", "number"],
   ["Boolean", "boolean"], ["Unit", "void"], ["Nothing", "never"], ["Any", "unknown"]])
@@ -24,8 +24,12 @@ export function projected([kind, value, fields], rows, owner) {
     return node("union", "", projected(value, rows, owner), ...(kind === "undefinable" ? [] : [node("null")]),
       ...(kind === "nullable" ? [] : [node("undefined")]))
   }
-  if (kind === "array" || kind === "readonlyArray") return node(kind, "", projected(value, rows, owner))
-  if (kind === "deferred") return node("deferred", value)
+  if (["array","readonlyArray","promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator"].includes(kind)) return node(kind, "", projected(value, rows, owner))
+  if (collectionNames.has(kind)) return node(kind,"",...value.map(t=>projected(t,rows,owner)))
+  if (kind === "deferred") {
+    const preview = rows.get(value)?.preview
+    return node("deferred",value,...(preview?[preview]:[]))
+  }
   if (["text", "numeric", "bool"].includes(kind)) return node(kind, value)
   if (["dynamic", "undefined", "null", "callable"].includes(kind)) return node(kind)
   if (kind === "optionalFunction") return node(kind,fields,...value.map(t=>projected(t,rows)))
@@ -67,6 +71,7 @@ function argument([kind, text, ...parts], records) {
     }
     case "application":
     case "frozen": return { type:"application", path:text, frozen:kind==="frozen", arguments:parts.map(convert) }
+    case "exportValue": return {type:"exportValue",path:text,containers:parts[0]?.[1]}
     case "slot": {
       const [pos,arity,source]=parts
       if (pos?.[0]!=="position" || arity?.[0]!=="arity" || source?.[0]!=="shape")
@@ -75,17 +80,20 @@ function argument([kind, text, ...parts], records) {
     }
     case "union": return { type: kind, variants: parts.map(convert) }
     case "record": return { type: kind, fields: parts.map(field) }
+    case "promise": case "promiseLike": case "asyncIterable": case "iterable": case "iterator": case "iterableIterator": return { type: kind, item: convert(parts[0]) }
+    case "jsMap": case "readonlyMap": case "jsSet": case "readonlySet":
+      return {type:kind, arguments:parts.map(convert)}
     case "array":
     case "readonlyArray": {
       const [,path,head]=parts[1] ?? []
-      if (path && head?.[0] === "ref") return convert(node("application",path,...head.slice(2)))
+      if (text!=="KotlinArray" && path && head?.[0] === "ref") return convert(node("application",path,...head.slice(2)))
       return { type: kind, item: convert(parts[0]) }
     }
     case "nullable": return { ...convert(parts[0]), nullable: text !== "undefined", undefinable: !!text }
     case "shape": {
       const row = records.get(text)
       if (!row) return { type: text }
-      if (row[0] === "application" || row[0] === "frozen") return convert(row)
+      if (["application","frozen","exportValue"].includes(row[0])) return convert(row)
       return { type: "record", fields: row.slice(2).map(field) }
     }
     case "int": return { type: kind, literal: text || undefined }
@@ -101,7 +109,7 @@ export function checkerCall(compiler, request) {
   }
   const args = request.args.map(t => argument(t, records))
   const target = request.target && argument(request.target,records)
-  const result = compiler.infer(request.name, args, request.signature, request.types?.map(t => argument(t, records)), true,target)
+  const result = compiler.infer(request.name, args, request.signature, request.types?.map(t => argument(t, records)), true,target,request.action)
   if (result.error) return node("error", result.error, node("path", result.path ?? result.index))
   return projected(result.type, compiler.rows)
 }

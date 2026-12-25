@@ -19,8 +19,25 @@ const offline=new Set(load("detached").map(t=>t.name))
 assert.equal(offline.size,load("strictPass").length)
 const comparison=compareMigration(load("catalog"),survey,load("calls"),load("detached"))
 assert.deepEqual(offline,new Set(load("strictPass").map(t=>t.name)))
-assert.deepEqual(comparison.changes,[])
-console.log("FIR routes, result kinds, diagnostics, JVM and checker views match "+comparison.version+" for all "+survey.length+" calls")
+// Keep the frozen baseline. Only these exact upgrades are expected when the
+// compiler recognizes native promises instead of projecting three methods.
+const promiseChanges = []
+for (const name of ["defineComponent","defineAsyncComponent"]) {
+  const before = originalView(name)
+  promiseChanges.push({name,field:"tsView",before,after:before.replace(
+    "serverPrefetch:var?function<nullable<deferred>>","serverPrefetch:var?function<nullable<promise<dynamic>>>")})
+}
+function originalView(name) {
+  const value = comparison.changes.find(c=>c.name===name && c.field==="tsView")?.before
+  assert.ok(value?.includes("serverPrefetch:var?function<nullable<deferred>>"),name)
+  return value
+}
+const methods = "{catch:method/-1,finally:method/-1,then:method/-1}"
+for (const [field,before,after] of [["routes",["prepared"],["local"]],["results",["shape"],["promise"]],
+  ["actual","prepared","local"],["view",methods,"promise<void>"],["tsView",methods,"promise<void>"]])
+  promiseChanges.push({name:"nextTick",field,before,after})
+assert.deepEqual(comparison.changes,promiseChanges)
+console.log(survey.length+" calls compared to "+comparison.version+" with typed nextTick and serverPrefetch. No new fallback.")
 for(const r of original.rows){
   const current=survey.find(x=>x.name===r.name)
   assert.ok(current,r.name)

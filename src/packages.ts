@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { delimiter, dirname, join, relative, sep } from "node:path"
-import { unzipSync } from "fflate"
+import { unzipSync, zipSync } from "fflate"
 import { validateVersions, versions } from "./toolchain.js"
 
 interface PackageJson {
@@ -39,6 +39,7 @@ interface KotlinPackage {
   libraries: Artifact[]
   processors: Artifact[]
   compilerPlugins: Artifact[]
+  plugins?: string[]
   hmr?: HmrAdapter
 }
 
@@ -81,6 +82,55 @@ function metadata(file: string) {
 
 export function libraryProjection(path: string) {
   return metadata(path).texts.get(projectionEntry)
+}
+
+export function libraryRuntime(path: string) {
+  const data = metadata(path).texts.get(manifest) ?? ""
+  return { abi: /^kjs_stdlib_abi=(.+)$/m.exec(data)?.[1], source: /^kjs_stdlib_source=(.+)$/m.exec(data)?.[1],
+    usesRuntime: /^kjs_runtime=dev\.kjs\.runtime$/m.test(data) }
+}
+
+export function requireRuntime(path: string, abi: string, usesRuntime=false) {
+  const entries = unzipSync(readFileSync(path))
+  const text = Buffer.from(entries[manifest]).toString().trimEnd()
+  entries[manifest] = Buffer.from(text + "\nkjs_stdlib_abi=" + abi + "\n" +
+    (usesRuntime ? "kjs_runtime=dev.kjs.runtime\n" : ""))
+  writeFileSync(path,zipSync(entries,{mtime:new Date(2000,0,1)}))
+}
+
+const oldCollectionUses = new Map<string,string[]>()
+const changedBases = [
+  ["ArrayList","AbstractMutableList"],["ArrayList","AbstractList"],
+  ["HashMap","AbstractMutableMap"],["HashMap","AbstractMap"],
+  ["HashSet","AbstractMutableSet"],["HashSet","AbstractMutableCollection"],
+  ["HashSet","AbstractCollection"]
+]
+// Legacy KLIBs have no kjs ABI marker. Look for both names in one source
+// file rather than rejecting an entire collection library. This is a warning
+// only: two independent uses in the same file can also satisfy the check.
+export function legacyCollectionHierarchies(lib: Artifact) {
+  const hit = oldCollectionUses.get(lib.sha256)
+  if (hit !== undefined) return hit
+  const strings = "default/ir/strings.knt"
+  const raw = unzipSync(readFileSync(lib.path),{filter:e=>e.name===strings && e.originalSize<=32*1024*1024})[strings]
+  const risks = new Set<string>()
+  if (raw && raw.length>=4) {
+    const bytes = Buffer.from(raw.buffer,raw.byteOffset,raw.length)
+    // The outer IR table has one big-endian length per file. Only scan
+    // the in-memory strings, never open a source path from the archive.
+    const count = bytes.readUInt32BE()
+    let start = 4+count*4
+    for (let i=0; i<count && start<=bytes.length; i++) {
+      const end = start+bytes.readUInt32BE(4+i*4)
+      const file = bytes.subarray(start,end)
+      if (file.includes("collections")) for (const [type,base] of changedBases)
+        if (file.includes(type) && file.includes(base)) risks.add(type+" extends "+base)
+      start = end
+    }
+  }
+  const result = [...risks]
+  oldCollectionUses.set(lib.sha256,result)
+  return result
 }
 
 function files(root: string, paths: string[], ext: string) {
@@ -134,6 +184,7 @@ export interface Selection {
   dependencies?: string[]
   ksp?: string[]
   compilerPlugins?: string[]
+  plugins?: string[]
   trustedPlugins?: string[]
 }
 
@@ -160,10 +211,11 @@ export function uniqueLibraries(items: Artifact[]) {
 function discover(root: string, project: PackageJson, selection?: Selection) {
   const trusted = selection ? selection.trustedPlugins : (project.kjs?.trustedPlugins ?? [])
   if (trusted !== undefined && (!Array.isArray(trusted) || trusted.some(v => typeof v !== "string"))) throw new Error("Expected kjs.trustedPlugins to be an array of package names")
-  const requested = { libraries: selection?.dependencies, processors: selection?.ksp, compilerPlugins: selection?.compilerPlugins }
-  const roles = ["libraries", "processors", "compilerPlugins"] as const
+  const requested = { libraries: selection?.dependencies, processors: selection?.ksp, compilerPlugins: selection?.compilerPlugins,
+    plugins:selection?.plugins }
+  const roles = ["libraries", "processors", "compilerPlugins","plugins"] as const
   const missing = { libraries: new Set(requested.libraries), processors: new Set(requested.processors),
-    compilerPlugins: new Set(requested.compilerPlugins) }
+    compilerPlugins: new Set(requested.compilerPlugins), plugins:new Set(requested.plugins) }
   const seen = new Set([realpathSync(root)])
   const packages: KotlinPackage[] = []
   const modules = new Map<string, Artifact>()
@@ -216,6 +268,20 @@ function discover(root: string, project: PackageJson, selection?: Selection) {
         return data
       }
       const entry: KotlinPackage = { name, version: pkg.version, manifest: path, libraries: [], processors: [], compilerPlugins: [] }
+      if (enabled("plugins") && spec.plugins !== undefined) {
+        const paths = files(dir,spec.plugins,".mjs")
+        if (paths.length) {
+          entry.plugins = paths
+          entry.trustedPlugins = trusted?.includes(name) ?? true
+          missing.plugins.delete(name)
+          for (const file of paths) {
+            const key = relative(dir,file).split(sep).join("/")
+            if (spec.integrity !== undefined && spec.integrity?.[key] !== createHash("sha256").update(readFileSync(file)).digest("hex"))
+              throw new Error("SHA-256 mismatch for "+file)
+            remaining.delete(key)
+          }
+        }
+      }
       for (const file of files(dir, enabled("libraries") ? spec.libraries ?? [] : [], ".klib")) {
         inspect(file)
         const lib = inspectLibrary(file)
@@ -272,7 +338,7 @@ export function resolveKotlinPackages(root: string, project: PackageJson, select
   const packages = discover(root, project, selection)
   const blocked = packages.filter(pkg => pkg.trustedPlugins === false).map(pkg => pkg.name)
   if (!inspect && blocked.length) {
-    throw new Error(`Review ${blocked.join(", ")} with kjs deps before adding to kjs.trustedPlugins to execute JVM plugins`)
+    throw new Error(`Review ${blocked.join(", ")} with kjs deps before adding to kjs.trustedPlugins to execute plugins`)
   }
   return packages
 }

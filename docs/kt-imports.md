@@ -58,7 +58,7 @@ import { kotlinJs } from "kjs/vite"
 export default defineConfig({ plugins: [kotlinJs()] })
 ```
 
-在 TypeScript 中按相对路径导入 `@JsExport` 公开的声明。文件需要匹配一个能输出 JS 的 Kotlin 环境，多个环境同时匹配时用 `kotlinJs({ env: "app" })` 指定归属。`./App.kt`、`virtual:kotlin` 和 `virtual:kotlin/<环境名>` 可以混用。同一环境的三个入口会得到同一份函数和模块状态。
+在 TypeScript 中按相对路径直接导入[未隐藏的公开声明](typescript-exports.md#默认导出与主动隐藏)。文件需要匹配一个能输出 JS 的 Kotlin 环境，多个环境同时匹配时用 `kotlinJs({ env: "app" })` 指定归属。`./App.kt`、`virtual:kotlin` 和 `virtual:kotlin/<环境名>` 可以混用。同一环境的三个入口会得到同一份函数和模块状态。
 
 kjs 为每个公开文件生成对应的类型入口，例如 `.kjs/dev/kt/src/App.d.kt.ts` 只转发 `App.export.d.mts` 中的声明。`kjs check` 自动使用当轮生成的声明。要让编辑器和独立 `tsc` 也能识别，先执行一次 `npm run check`、`npm run dev` 或同步 IDEA，再在单环境的 `tsconfig.json` 中配置以下选项。
 

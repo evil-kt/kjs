@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "types": ["vite/client"],
+    "allowArbitraryExtensions": true,
+    "rootDirs": [".", ".kjs/dev/kt", ".kjs/current/kt", ".kjs-idea/kt"]
+  },
+  "include": ["src/**/*.ts"]
+}

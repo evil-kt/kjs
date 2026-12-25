@@ -34,7 +34,7 @@ class ExpectedKeys : CompletionContributor() {
             val path = mutableListOf<String>()
             while (true) {
                 val factory = resolve(current) ?: return@analyze emptyList()
-                if (factory.contract() == null || factory.valueParameters.none { it.isVararg }) return@analyze emptyList()
+                if (factory.jsContract() == null || factory.valueParameters.none { it.isVararg }) return@analyze emptyList()
                 val outer = current.parent as? KtBinaryExpression ?: break
                 if (outer.right !== current || outer.operationReference.text != "to") return@analyze emptyList()
                 path.add(0, key(outer) ?: return@analyze emptyList())
@@ -46,7 +46,7 @@ class ExpectedKeys : CompletionContributor() {
             val symbol = function.callableId ?: return@analyze emptyList()
             val pkg = symbol.packageName.asString()
             val name = symbol.callableName.asString()
-            val contract = function.contract()
+            val contract = function.jsContract()
             val target = when {
                 contract != null -> Binding(name, contract, symbol.asSingleFqName().asString())
                 pkg == "dev.kjs.tables" -> Binding(name)
@@ -66,13 +66,13 @@ class ExpectedKeys : CompletionContributor() {
     private fun key(e: KtBinaryExpression) = ((e.left as? KtStringTemplateExpression)?.entries?.singleOrNull()
         as? KtLiteralStringTemplateEntry)?.text
 
-    private fun KaNamedFunctionSymbol.contract(): String? {
-        if ((returnType as? KaClassType)?.classId?.asSingleFqName()?.asString() != "dev.kjs.jsinfer") return null
-        val annotation = annotations.firstOrNull { it.classId?.asSingleFqName()?.asString() == "dev.kjs.JsSignature" } ?: return null
-        val constant = annotation.arguments.singleOrNull()?.expression as? KaAnnotationValue.ConstantValue
-        return constant?.value?.value as? String
-    }
-
     context(session: KaSession)
     private fun resolve(call: KtCallExpression) = call.resolveSuccessfulSymbol() as? KaNamedFunctionSymbol
+}
+
+internal fun KaNamedFunctionSymbol.jsContract(): String? {
+    if ((returnType as? KaClassType)?.classId?.asSingleFqName()?.asString() != "dev.kjs.jsinfer") return null
+    val annotation = annotations.firstOrNull { it.classId?.asSingleFqName()?.asString() == "dev.kjs.JsSignature" } ?: return null
+    val constant = annotation.arguments.singleOrNull()?.expression as? KaAnnotationValue.ConstantValue
+    return constant?.value?.value as? String
 }

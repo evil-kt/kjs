@@ -4,17 +4,17 @@
 
 **正式求值器在 TS 生成声明快照后，可断开服务编译 125/136 个代表调用，占 91.9%。** 其中 107 个首层结果不含 `dynamic`，18 个含有动态类型。另有 6 个在本地报告无法投影，5 个需要查询 TS。联机时 127 个通过 FIR 及合并 KLIB 构建。
 
-使用 kjs 0.18.0-dts.1、Vue 3.5.44、TypeScript 6.0.3 和 Kotlin 2.5.0。按 `import * as V from "vue"` 主入口的导出名字统计。未计入编译器和服务端渲染器等独立入口。与上一轮使用同一份 136 个 Kotlin 调用。Vue 和 KVUE 的实现均未修改。
+使用 kjs 0.33.0-coroutines.1、Vue 3.5.44、TypeScript 6.0.3 和 Kotlin 2.5.0。按 `import * as V from "vue"` 主入口的导出名字统计。未计入编译器和服务端渲染器等独立入口。与上一轮使用同一份 136 个 Kotlin 调用。Vue 和 KVUE 的实现均未修改。
 
-## 切换到共享 jsinfer 后的结果
+## 共享 jsinfer 与 Promise 投影
 
-本次从 0.16.0-klib.1 的独立副本重新生成基线，输入和 Vue 版本固定。0.17 起使用共享 `jsinfer`、`TsView` 属性和接收者作用域。**136 个调用的逐项结果全部一致**。这是每个名字一个代表调用的回归结果，未覆盖全部重载及实参组合。
+冻结的 0.16.0-klib.1 基线与 0.17、0.18 的 136 个代表调用逐项一致。0.33 的[协程投影](../../docs/coroutines.md)有三处预期变化。`nextTick()` 从预计算的方法集合变为 JVM 直接求值的 `Promise<void>`。`defineComponent` 和 `defineAsyncComponent` 的 TS 对照视图为 `serverPrefetch` 保留了 Promise 层。其余 133 项逐项一致。离线集合、诊断和远端查询次数均未变。
 
-[对照脚本](migration.mjs)比较[冻结的基线](baseline-0.16.json)与新结果，覆盖 FIR 求值路径、结果种类、回退原因、错误、JVM 与 Checker 返回视图和离线集合。`npm run test:vue` 对差异直接报错。正例合并成 KLIB 后再检查归档中没有投影类。独立验证还包括 73 个错误输入、33 组字段读取与错误赋值、按需展开和真实 Vue 运行。
+[对照脚本](migration.mjs)比较[冻结的基线](baseline-0.16.json)与新结果，覆盖 FIR 求值路径、结果种类、回退原因、错误、JVM 与 Checker 返回视图和离线集合。`npm run test:vue` 校验这三项的每个变化字段，对其他差异直接报错。正例合并成 KLIB 后再检查归档中没有投影类。独立验证还包括 73 个错误输入、33 组字段读取与错误赋值、按需展开和真实 Vue 运行。
 
 ## 各版本对照
 
-| 指标 | 0.14 正式版 | 0.14 实验副本 | 0.15 正式版 | 0.16 基线 | 0.17 / 0.18 共享类型 |
+| 指标 | 0.14 正式版 | 0.14 实验副本 | 0.15 正式版 | 0.16 基线 | 0.17 / 0.18 / 0.33 共享类型 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 断开服务后编成 KLIB | 61 | 103 | 125 | 125 | 125 |
 | 其中首层不含动态类型 | 60 | 96 | 107 | 107 | 107 |
@@ -29,8 +29,8 @@
 
 | 实际路径 | 数量 | 说明 |
 | --- | ---: | --- |
-| JVM 直接求值 | 42 | 包括 `ref`、`computed`、`watch`、`effect`、`useModel`、`withDefaults` 和 `createRenderer` |
-| 先校验实参，再复用闭合声明结果 | 65 | 包括 `h`、`createApp`、`createVNode`、`nextTick()`、`stop` 和 `useCssModule` |
+| JVM 直接求值 | 43 | 包括 `nextTick()`、`ref`、`computed`、`watch`、`effect`、`useModel`、`withDefaults` 和 `createRenderer` |
+| 先校验实参，再复用闭合声明结果 | 64 | 包括 `h`、`createApp`、`createVNode`、`stop` 和 `useCssModule` |
 | JVM 或预计算通过，结果含动态类型 | 18 | 包含 TS 自身的 any、部分回调参数或索引值为动态的结果。在清单中单列 |
 
 - **函数也能有属性。** `effect` 返回的 runner 可直接调用，可以读取 `runner.effect` 并传给 `stop`。重建 TS 类型时保留来源。普通函数不能冒充 runner。`watch` 的句柄保留 `pause`、`resume` 和 `stop`。

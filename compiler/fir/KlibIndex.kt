@@ -30,30 +30,38 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
         val registry = inference.projection
         val symbols = mutableListOf<String>()
         val types = sortedMapOf<String,TsType>()
+        val pending = ArrayDeque<Pair<String,Int>>()
         val imported = sortedSetOf<String>()
         val annotation = FqName("dev.kjs.JsSignature")
         val export = FqName("kotlin.js.JsExport")
         val ignore = FqName("kotlin.js.JsExport.Ignore")
         val jsName = FqName("kotlin.js.JsName")
         val visible = setOf(DescriptorVisibilities.PUBLIC, DescriptorVisibilities.PROTECTED, DescriptorVisibilities.INTERNAL)
+        val nativeStorage by lazy { pluginContext.referenceClass(storageId) != null }
 
-        fun collect(id: String) {
+        fun collect(id: String, depth: Int) {
             if (registry.isImported(id)) {
                 imported.add(id)
                 return
             }
             if (id in types) return
-            val type = registry.exported(id)
+            require(types.size < 2048) { "KLIB projection graph exceeds 2048 entries" }
+            val type = registry.exported(id,defer=depth>=8 || depth>0 && types.size>=256)
             types[id] = type
             fun visit(t: TsType) {
-                if (t.kind == "shape") collect(t.text)
+                if (t.kind == "shape") pending.addLast(t.text to depth+1)
                 t.parts.forEach(::visit)
             }
             visit(type)
         }
 
-        fun describe(kind: String, name: String, fn: IrSimpleFunction) {
-            if (fn.isFakeOverride || fn.visibility !in visible) return
+        fun describe(kind: String, name: String, fn: IrFunction) {
+            val method = fn as? IrSimpleFunction
+            if (method?.isFakeOverride==true || fn.visibility !in visible) return
+            val property = method?.correspondingPropertySymbol?.owner
+            val suspending = method?.isSuspend==true
+            // The generated external import is an implementation detail.
+            if (fn.isExternal && fn.parent is IrFile && property != null) return
             val refs = sortedSetOf<String>()
             // IR has already lost K2's custom type attributes. Read the
             // inferred declaration through its FIR metadata source. The same
@@ -62,7 +70,7 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
                 type.viewKey()?.let(refs::add)
                 type.typeArguments.forEach { it.type?.let(::reference) }
             }
-            val metadata = fn.correspondingPropertySymbol?.owner?.metadata ?: fn.metadata
+            val metadata = property?.metadata ?: fn.metadata
             val declaration = (metadata as? FirMetadataSource)?.fir as? FirCallableDeclaration
             val result = (declaration?.returnTypeRef as? FirResolvedTypeRef)?.coneType
             result?.let(::reference)
@@ -70,11 +78,17 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
             (declaration as? FirFunction)?.valueParameters?.forEach {
                 (it.returnTypeRef as? FirResolvedTypeRef)?.coneType?.let(::reference)
             }
-            val signature = if (fn.parent is IrFile && fn.returnType.classFqName?.asString() == "dev.kjs.jsinfer")
+            val exposed = property ?: fn
+            val signature = if (kind == "function" && fn.returnType.classFqName?.asString() == "dev.kjs.jsinfer")
                 fn.getAnnotation(annotation)?.arguments?.filterIsInstance<IrConst>()?.firstOrNull()?.value as? String else null
-            val file = fn.parent as? IrFile
-            val exported = file != null && kind == "function" && fn.visibility == DescriptorVisibilities.PUBLIC &&
-                fn.getAnnotation(ignore) == null && (fn.getAnnotation(export) != null || file.getAnnotation(export) != null)
+            val owner = fn.parent as? IrClass
+            val owners = generateSequence(owner) { it.parent as? IrClass }.toList().asReversed()
+            val root = owners.firstOrNull() ?: exposed
+            val file = (owners.firstOrNull()?.parent ?: fn.parent) as? IrFile
+            val exported = file != null && !fn.isExternal && fn.visibility == DescriptorVisibilities.PUBLIC &&
+                exposed.getAnnotation(ignore) == null && fn.getAnnotation(ignore)==null &&
+                owners.all { it.visibility == DescriptorVisibilities.PUBLIC && !it.isExternal && it.getAnnotation(ignore)==null } &&
+                (root.getAnnotation(export) != null || file.getAnnotation(export) != null)
             if (onlyExports && !exported) return
             // A sorted set of referenced rows cannot tell the emitter which
             // one belongs to each parameter or result. Preserve the slots and
@@ -91,29 +105,72 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
                 }
                 return try { portable(typed(type)) } catch (_: IllegalArgumentException) { TsType("unsupported") }
             }
-            val hasMarker = exported && (result?.let(::containsView) == true ||
+            // Only enrich proven output values. Kotlin input parameters still
+            // require the Kotlin ABI, which an arbitrary JS Map lacks.
+            fun storage(type: ConeKotlinType): TsType? {
+                // Keep the linker's spelling and nullability of the outer
+                // container, enriching only proven storage inside it.
+                val container = when (type.classId) {
+                    promiseId -> "Promise"
+                    thenableId -> "PromiseLike"
+                    asyncIterableId -> "AsyncIterable"
+                    in iterationTypes.values -> type.classId!!.shortClassName.asString().removePrefix("Js")
+                    arrayId -> "Array"
+                    else -> null
+                }
+                if (container!=null) {
+                    val item = type.typeArguments.singleOrNull()?.type?.let(::storage) ?: return null
+                    return TsType("nativeContainer",container,listOf(item))
+                }
+                val name = type.nativeCollectionName(null) ?: return null
+                if (!name.startsWith("kotlin.collections.") || !nativeStorage) return null
+                val args = type.typeArguments.map { it.type?.let(::storage) ?: TsType.missing }
+                val kind = collectionKind(name,type.typeArguments.any { it is ConeKotlinTypeProjectionOut })
+                return TsType("nativeCollection",kind,if (args.all { it==TsType.missing }) emptyList() else args)
+            }
+            val nativeResult = if (exported && result != null && !containsView(result)) storage(result) else null
+            // The dev index survives scalar ABI edits. For those the new
+            // linker declaration already includes the exact Promise boundary.
+            // Retain every suspend flag in published KLIBs, but only index
+            // dev signatures which really need a rewrite after linking.
+            val asyncContract = suspending && (!onlyExports || fn.typeParameters.isNotEmpty() ||
+                !owner?.typeParameters.isNullOrEmpty() || result?.classId==promiseId || result?.classId==thenableId)
+            val hasMarker = exported && (asyncContract || nativeResult != null || result?.let(::containsView) == true ||
                 fn.parameters.any { it.type.classFqName?.asString() == "dev.kjs.jsinfer" })
             if (refs.isEmpty() && signature == null && !hasMarker) return
-            refs.forEach(::collect)
+            refs.forEach { pending.addLast(it to 0) }
             symbols += buildString {
                 append("{\"name\":").append(quote(name)).append(",\"kind\":").append(quote(kind))
+                // The Kotlin result is the value produced after resumption.
+                // Only its JS call boundary introduces a Promise.
+                if (suspending) append(",\"suspend\":true")
                 append(",\"parameters\":").append(fn.parameters.joinToString(",", "[", "]") { quote(it.type.render()) })
                 append(",\"result\":").append(quote(fn.returnType.render()))
                 append(",\"types\":").append(refs.joinToString(",", "[", "]", transform = ::quote))
                 if (exported) {
-                    val external = fn.getAnnotation(jsName)?.arguments?.filterIsInstance<IrConst>()
-                        ?.firstOrNull()?.value as? String ?: fn.name.asString()
+                    val external = if (fn is IrConstructor && fn.isPrimary) "constructor" else
+                        (exposed.getAnnotation(jsName) ?: fn.getAnnotation(jsName))?.arguments?.filterIsInstance<IrConst>()
+                        ?.firstOrNull()?.value as? String ?: (property?.name ?: fn.name).asString()
                     val inputs = listOfNotNull(declaration?.receiverParameter?.typeRef) +
                         (declaration as? FirFunction)?.valueParameters.orEmpty().map { it.returnTypeRef }
                     append(",\"jsExport\":{\"name\":").append(quote(external))
+                    if (root.getAnnotation(localExport)!=null) append(",\"automatic\":true")
+                    if (owner != null) {
+                        val className = owners.joinToString(".") { cls ->
+                            cls.getAnnotation(jsName)?.arguments?.filterIsInstance<IrConst>()
+                                ?.firstOrNull()?.value as? String ?: cls.name.asString()
+                        }
+                        append(",\"owner\":").append(quote(className))
+                    }
                     append(",\"inputs\":").append(inputs.joinToString(",", "[", "]") {
                         slot((it as? FirResolvedTypeRef)?.coneType).declarationJson()
                     })
-                    append(",\"output\":").append(slot(result).declarationJson())
-                    val rest = fn.parameters.indexOfFirst { it.varargElementType != null }
+                    append(",\"output\":").append((nativeResult ?: slot(result)).declarationJson())
+                    val params = fn.parameters.filter { it != fn.dispatchReceiverParameter }
+                    val rest = params.indexOfFirst { it.varargElementType != null }
                     if (rest >= 0) {
                         append(",\"vararg\":").append(rest)
-                        val element = fn.parameters[rest].varargElementType?.classFqName?.asString()
+                        val element = params[rest].varargElementType?.classFqName?.asString()
                         if (element == "kotlin.Pair") append(",\"pairs\":true")
                     }
                     append('}')
@@ -133,17 +190,25 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
                 when (decl) {
                     is IrClass -> if (decl.visibility in visible) scan(decl)
                     is IrSimpleFunction -> describe("function", name, decl)
+                    is IrConstructor -> describe("constructor", name, decl)
                     is IrProperty -> decl.getter?.let { describe("property", name, it) }
                 }
             }
         }
         moduleFragment.files.forEach(::scan)
         if (symbols.isEmpty() && !onlyExports) return
+        // A public root can also appear deep in a recursive application.
+        // Visit every root before truncating any of its transitive children.
+        while (pending.isNotEmpty()) {
+            val (id,depth) = pending.removeFirst()
+            collect(id,depth)
+        }
         output.writeText(buildString {
             append("{\"irVersion\":").append(quote(TYPE_IR_VERSION))
             append(",\"symbols\":").append(symbols.sorted().joinToString(",", "[", "]"))
             append(",\"types\":").append(types.values.joinToString(",", "[", "]") { it.declarationJson() })
             append(",\"references\":").append(imported.joinToString(",", "[", "]", transform = ::quote))
+            registry.named.catalog(types.values)?.let { append(",\"catalog\":").append(it.declarationJson()) }
             append('}')
         })
     }

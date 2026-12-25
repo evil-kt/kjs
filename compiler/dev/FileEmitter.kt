@@ -105,7 +105,10 @@ internal class FileEmitter(configuration: CompilerConfiguration, artifacts: List
             }
         }
         val links = if (!relink) activeLinks else {
-            val keys = base + newInputs.toSortedMap().flatMap { (path,key) -> listOfNotNull(key,newAdapters[path]) }
+            // The module name survives a physical source move. Keep the root
+            // export order stable when only the directory changes.
+            val keys = base + newInputs.entries.sortedBy { it.value.externalModuleName }
+                .flatMap { (path,key) -> listOfNotNull(key,newAdapters[path]) }
             val graph = keys.map { replacements[it] ?: overrides[it] ?: it }
             check((newInputs.values + newAdapters.values).map { it.externalModuleName }.distinct().size ==
                 newInputs.size + newAdapters.size) { "Conflicting Kotlin JS file names" }

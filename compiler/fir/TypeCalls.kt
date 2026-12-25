@@ -48,6 +48,16 @@ internal class LocalCalls(
         // literal overload or an earlier uncertain candidate must still go to TS.
         val first = overloads[viable.first()]
         val arg = call.arguments.firstOrNull()
+        // Map<K,V> also satisfies ReadonlyMap<K,V>, likewise for Set.
+        // With a single container parameter of identical arguments the
+        // first applicable signature wins, even for different results.
+        val collection = first[1].parts.singleOrNull()?.only
+        if (arg?.isHashCollection==true && collection?.isHashCollection==true &&
+            call.arguments.size==1 && viable.drop(1).all { i ->
+                val other = overloads[i][1].parts.singleOrNull()?.only
+                results[i] is Outcome.Resolved && other?.isHashCollection==true &&
+                    other.parts==collection.parts && overloads[i][0]==first[0]
+            }) return chosen
         val typed = arg != null && (arg.evidence != null || arg.isFunction)
         val sequence = arg?.isSequence == true && first[1].parts.firstOrNull()?.let {
             plan.requiresSequence(it.only,first[0].parts)
@@ -101,9 +111,15 @@ internal class LocalCalls(
     private fun candidate(sig: TsType, call: TypeCall, ops: TypeOperations, shared: TsType?): Outcome {
         if (sig.kind != "signature") unsupported(sig.text)
         val params = sig[1].parts
-        val actual = call.arguments
         val rest = params.lastOrNull()?.kind == "rest"
         val fixed = if (rest) params.size - 1 else params.size
+        val actual = if (call.arguments.none { it.kind=="spread" }) call.arguments else call.arguments.mapIndexed { i,t ->
+            if (t.kind!="spread") t else {
+                if (!rest || i<fixed || !params.last().only.isArray)
+                    invalid(i.toString(),"TS2556 Spread requires an array rest parameter")
+                t.only
+            }
+        }
         val min = params.indexOfLast { it.kind == "required" } + 1
         if (actual.size < min || !rest && actual.size > fixed) {
             invalid("-1", "TS2554 Expected " + (if (rest) "at least $min" else "$min..$fixed") + " arguments, got " + actual.size)
@@ -123,6 +139,7 @@ internal class LocalCalls(
         // unchanged, but cannot contribute invented JS properties or keys.
         for ((i, arg) in actual.withIndex()) if (arg.kind == "input") {
             val p = params.getOrNull(i)
+            if (p?.only?.let { plan.head(it).members.any { v -> v.kind in setOf("any","unknown") } } == true) continue
             val variable = generics.singleOrNull { it.text == p?.only?.text }
             if (p?.kind != "required" || p.only.kind != "param" || variable?.get(0) != TsType.missing ||
                 sig[2].kind != "param" || call.typeArguments.isNotEmpty()) {
@@ -173,6 +190,15 @@ internal class LocalCalls(
                 formal.isArray && (arg.kind == "list" || arg.isTuple) ->
                     arg.parts.forEachIndexed { i, item -> next(formal.only, item, "$path.$i") }
                 formal.isArray && arg.isArray -> next(formal[0], arg[0])
+                formal.isIteratorProtocol -> arg.iterationItem(formal.kind)?.let { next(formal.only,it) }
+                formal.isPromise && arg.isPromise -> next(formal.only,arg.only)
+                formal.kind=="union" && formal.parts.size==2 -> {
+                    val t = formal.parts.singleOrNull { it.kind=="param" }
+                    val p = formal.parts.singleOrNull { it.isPromise }
+                    if (t!=null && p?.only==t) next(t,if (arg.isPromise) arg.only else arg)
+                }
+                formal.isHashCollection && arg.isHashCollection && formal.parts.size == arg.parts.size ->
+                    formal.parts.zip(arg.parts).forEach { (f,v) -> next(f,v) }
                 formal.kind == "fn" && arg.kind == "function" -> {
                     next(formal[1],arg.parts.last())
                     formal[0].parts.zip(arg.parts.dropLast(1)).forEach { (p,v) -> next(p.only,v,path,true) }
@@ -265,6 +291,7 @@ internal class LocalCalls(
                 // Check each element separately so errors point at the literal,
                 // not at the entire array or vararg.
                 val path = paths[name] ?: "-1"
+                value.resizeRisk(constraint)?.let { invalid(path,"TS2344 $it") }
                 if (constraint.kind == "record" && value.kind in setOf("shape", "record")) check(ops, value, constraint, path)
                 val parent = path.substringBefore('.').toIntOrNull()
                 if (parent != null && parent in args.indices) {
@@ -350,17 +377,26 @@ internal class LocalCalls(
             call.binding.signature == null && plan.bindings[it]?.parts?.size == 1 &&
                 generics.size == vars.size && generics.isNotEmpty()
         }
-        if (precomputed != null) return Outcome.Resolved(precomputed, true)
+        // The checker's shallow snapshot can hide named or nested payloads.
+        // Prefer the symbolic declaration for a Promise. Keep the checker
+        // result for complex payloads we cannot evaluate locally.
+        val deferredPayload = precomputed?.members?.any { it.isContainer }==true
+        if (precomputed != null && !deferredPayload) return Outcome.Resolved(precomputed, true)
         val issue = sig.projectionError?.takeUnless { partial }
         return try {
             Outcome.Resolved(ops.result(sig[2],vars,target), projectionError=issue)
         } catch (e: NoRule) {
+            if (precomputed != null) return Outcome.Resolved(precomputed,true)
             if (issue == null) throw e
             Outcome.Invalid("-1",issue,projection=true)
         }
     }
 
     private fun check(ops: TypeOperations, value: TsType, expected: TsType, path: String, nested: Boolean = false) {
+        if (expected.isHashCollection && value.kind=="input")
+            invalid(path,"TS2345 Cannot prove native JS storage for " + expected.describe() +
+                ". Use a native collection or asJs" + expected.collectionName() + "View().")
+        value.resizeRisk(expected)?.let { invalid(path, (if (nested) "TS2322 " else "TS2345 ") + it) }
         if (value.kind in setOf("shape", "record") && expected.kind == "record") {
             val source = ops.record(value)
             if (source.text.isEmpty()) {
@@ -382,6 +418,9 @@ internal class LocalCalls(
                             "TS2345 Missing required property '$display'$suggestion, expected " + entry[0].describe())
                     }
                     if (item.optional && !entry.optional) invalid(member, "TS2345 Property '$display' may be missing")
+                    if (entry.writable && value.evidence?.parts?.any { it.kind=="namedRef" } == true &&
+                        (!item.writable || !ops.assignable(entry.writeType(exactOptional),item.writeType(exactOptional))))
+                        invalid(member,"TS2345 Property '$display' cannot accept writes of type " + entry.writeType(exactOptional).describe())
                     val target = if (entry.optional && !exactOptional) union(listOf(entry[0], TsType("undefined"))) else entry[0]
                     check(ops, item[0], target, member)
                 }
@@ -389,7 +428,11 @@ internal class LocalCalls(
             }
         }
         if (expected.isArray && value.kind == "list") {
-            value.parts.forEachIndexed { i, item -> check(ops, item, expected[0], "$path.$i", true) }
+            value.parts.forEachIndexed { i, item ->
+                if (expected.kind=="array" && item.kind=="kotlin" && !ops.assignable(expected[0],item))
+                    mismatch("$path.$i",item,expected[0],true)
+                check(ops, item, expected[0], "$path.$i", true)
+            }
             return
         }
         if (expected.isTuple && (value.isTuple || value.kind == "list") && expected.parts.size == value.parts.size) {

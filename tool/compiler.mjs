@@ -12,13 +12,13 @@ import { emitFiles, indexSources } from "./file-modules.mjs"
 
 // Run before the application's own TS check and before committing the output
 // directory. An invalid public contract must not replace a working module.
-export function emitPublicModule(out, name, index, libraries, generateDts = true) {
+export function emitPublicModule(out, name, index, libraries, generateDts = true, moduleKind="es") {
   if (!index && !libraries?.length) return
-  const jsFile = join(out, name + ".mjs")
-  const dtsFile = join(out, name + ".d.mts")
+  const jsFile = join(out, name + (moduleKind==="es" ? ".mjs" : ".js"))
+  const dtsFile = join(out, name + (moduleKind==="es" ? ".d.mts" : ".d.ts"))
   const js = readFileSync(jsFile, "utf8")
   const types = generateDts && existsSync(dtsFile) ? readFileSync(dtsFile, "utf8") : undefined
-  const result = publicModule(js, types, index, libraries)
+  const result = publicModule(js, types, index, libraries, undefined, moduleKind)
   if (js !== result.js) writeFileSync(jsFile, result.js)
   if (types !== result.types) writeFileSync(dtsFile, result.types)
 }
@@ -88,8 +88,8 @@ async function compileModule(api, sources, name, work, out, extra) {
     const data = existsSync(index) ? embedProjections(join(out, name + ".klib"), index, name, libraries) : null
     if (extra.perFile) return data
     const settings = extra.tools.compilerOptions
-    if (extra.kind !== "klib" && settings.moduleKind === "es")
-      emitPublicModule(out, name, data, libraries, settings.generateDts)
+    if (extra.kind !== "klib")
+      emitPublicModule(out, name, data, libraries, settings.generateDts, settings.moduleKind)
   }
   if (api.js && !extra?.discoverOnly) writeFileSync(join(out, "db.mjs"), api.js)
 }

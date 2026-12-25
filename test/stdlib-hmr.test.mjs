@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { developmentTypes } from "../tool/incremental.mjs"
-import { sharedTypes, splitStdlib, verifyImports } from "../tool/stdlib.mjs"
+import { sharedTypes, splitStdlib, verifyImports, verifyRuntimeGraph } from "../tool/stdlib.mjs"
 
 const name = "@evil-kt/stdlib"
 
@@ -43,4 +43,38 @@ export declare function __kjsComponents(): any;
   assert.match(typed,/import type \{ Pair \} from "@evil-kt\/stdlib"/)
   assert.match(typed,/shelf\(\): Pair<string,number>/)
   assert.doesNotMatch(typed,/__kjs|class Pair/)
+})
+
+test("resident import checks cannot reuse names after replacing a runtime in place", t=>{
+  const root=mkdtempSync(join(tmpdir(),"kjs-runtime-swap-"))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const js=join(root,"runtime.js"), runtime={js,name,version:"2.5.0"}
+  const cache={}
+  writeFileSync(join(root,"app.mjs"),'import {first} from "./'+splitStdlib+'"')
+  writeFileSync(js,"var first; export {first}")
+  verifyImports(runtime,root,cache)
+  writeFileSync(js,"var other; export {other}")
+  assert.throws(()=>verifyImports(runtime,root,cache),/lacks Kotlin\/JS symbol first/)
+  writeFileSync(js,"var first; export {first}")
+  verifyImports(runtime,root,cache)
+})
+
+test("KLIB consumers report nested duplicate or incompatible runtime identities",t=>{
+  const root=mkdtempSync(join(tmpdir(),"kjs-runtime-graph-"))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const dir=join(root,"node_modules")
+  function install(path,manifest) {
+    mkdirSync(path,{recursive:true})
+    const file=join(path,"package.json")
+    writeFileSync(file,JSON.stringify(manifest))
+    return {...manifest,manifest:file}
+  }
+  const runtime=install(join(dir,name),{name,version:"2.5.0"})
+  const lib=install(join(dir,"books"),{name:"books",version:"1.0.0",peerDependencies:{[name]:"2.5.0"}})
+  verifyRuntimeGraph(runtime,[lib])
+  for (const version of ["2.5.0","2.4.21"]) {
+    install(join(dir,"books/node_modules",name),{name,version})
+    assert.throws(()=>verifyRuntimeGraph(runtime,[lib]),e=>e.message.includes(version) &&
+      /Shared runtime conflict.*books@1.0.0.*books\/node_modules/.test(e.message))
+  }
 })

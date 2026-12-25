@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import ts from "typescript"
-import { declarationPlan, node, readOnly } from "./type-ir.mjs"
+import { kotlinResolution } from "./typescript.mjs"
+import { containerNames, collectionNames, declarationPlan, nativeCollection, nativeContainer, node, readOnly } from "./type-ir.mjs"
+import { ScriptSnapshots } from "./snapshots.mjs"
 import { projected } from "./type-wire.mjs"
 
 // Serve declaration text only. Each probe is a virtual TS call, never evaluated.
@@ -23,6 +25,24 @@ const digest = value => createHash("sha256").update(JSON.stringify(value)).diges
 // Checker-owned class IDs also survive in KLIB linkdata. Two modules can
 // expose the same recursive TS declaration through identical probe text.
 const projectionDigest = (options, value) => digest(options.projectionModule ? [options.projectionModule, value] : value)
+
+// A lazy row may reach a type-mismatch diagnostic before anyone has asked
+// for its members. Retain a small syntax-only hint. Never walk or resolve
+// child types for a message, and never use hints in assignability checks.
+function diagnosticOutline(type) {
+  const node = type.symbol?.declarations?.[0]
+  if (!node || !ts.isTypeLiteralNode(node)) return
+  const fields = []
+  for (const m of node.members.slice(0,7)) {
+    if (!ts.isPropertySignature(m) || !ts.isIdentifier(m.name)) continue
+    const t = m.type?.kind
+    const kind = t===ts.SyntaxKind.StringKeyword?"string":t===ts.SyntaxKind.NumberKeyword?"number":
+      t===ts.SyntaxKind.BooleanKeyword?"boolean":t===ts.SyntaxKind.AnyKeyword?"dynamic":"pending"
+    const ro = m.modifiers?.some(a=>a.kind===ts.SyntaxKind.ReadonlyKeyword)
+    fields.push([(ro?"val":"var")+(m.questionToken?"?":""),m.name.text,[kind,""]])
+  }
+  if (fields.length) return ["preview","",...fields]
+}
 const prelude = 'import * as api from "./__kjs_boundary__.js"\ndeclare function __input<T>(): T\n' +
   'declare function __output<F extends (...args: any[]) => any>(fn: F): ReturnType<F>\n' +
   'declare function __inputs<F extends (...args: any[]) => any>(fn: F): Parameters<F>\n' +
@@ -84,6 +104,34 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
   }
   if (stack.size >= 12) throw new Error("Excessively deep TS result")
   const nested = new Set(stack).add(t)
+  const containerKind=nativeContainer(t.symbol)
+  if (["iterable","iterator","iterableIterator","asyncIterable"].includes(containerKind)) {
+    const args=checker.getTypeArguments(t)
+    if (!args.length || args.slice(1).some(v=>!(v.flags & ts.TypeFlags.Any))) unsupported()
+    const address=origin && "__kjsItem_"+containerKind+"("+origin+")"
+    const declarations=address ? [...new Set([...prefix,"declare function __kjsItem_"+containerKind+"<T>(p: "+containerNames.get(containerKind)+"<T>): T\n"])] : prefix
+    return [containerKind,project(checker,args[0],rows,address,{...options,prefix:declarations,root:true},nested)]
+  }
+  if (containerKind==="promise" || containerKind==="promiseLike") {
+    if (stack.has(t)) unsupported()
+    // A checker-only address keeps nested member queries bound to the
+    // resolved value, without ever scheduling an actual asynchronous call.
+    const address=origin && "__kjsAwait("+origin+")"
+    const declarations=address ? [...new Set([...prefix,"declare function __kjsAwait<T>(p: T): Awaited<T>\n"])] : prefix
+    const inner=checker.getAwaitedType(t)
+    if (!inner || inner===t) unsupported()
+    try {
+      return [containerKind,project(checker,inner,rows,address,{...options,prefix:declarations,root:true},nested)]
+    } catch (error) {
+      // Forwarding a typed loader must not force the construction of every
+      // alternative in its result. Ask the checker when the value is used.
+      if (!lazy || !address || root || !/^(Cannot project |Excessively deep )/.test(error.message) ||
+          !(inner.isUnion() ? inner.types : [inner]).every(v => v.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) throw error
+      const id = "lazy_" + projectionDigest(options, [declarations,address])
+      if (!rows.has(id)) rows.set(id,{origin:address,prefix:declarations,preview:diagnosticOutline(inner)})
+      return [containerKind,["deferred",id]]
+    }
+  }
   if (checker.isTupleType(t)) {
     const elements = checker.getTypeArguments(t)
     if (!elements.length || elements.length > 128) unsupported()
@@ -93,6 +141,18 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
   if (checker.isArrayType(t) && !checker.isTupleType(t)) {
     return [t.symbol?.name === "ReadonlyArray" ? "readonlyArray" : "array",
       project(checker, checker.getTypeArguments(t)[0], rows, origin && "(" + origin + ")[0]", { ...options, root: false }, nested)]
+  }
+  const collection=nativeCollection(t.symbol)
+  if (collection && !stack.has(t)) {
+    const args=checker.getTypeArguments(t)
+    if (args.length!==(collection.endsWith("Map")?2:1)) unsupported()
+    try {
+      return [collection,args.map(arg=>project(checker,arg,rows,undefined,{...options,root:false},nested))]
+    } catch (error) {
+      // A recursive value type may not fit in a closed Kotlin type argument.
+      // Retain the checker-owned receiver below for lazy member resolution.
+      if (!lazy || !origin || !/^(Cannot project |Excessively deep )/.test(error.message)) throw error
+    }
   }
   const calls = t.getCallSignatures()
   let invocation
@@ -138,7 +198,7 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
       !checker.getPropertiesOfType(t).some(p=>p.name!=="prototype" && !p.name.startsWith("__")))) unsupported()
   if (lazy && origin && !root && !invocation) {
     const id = "lazy_" + projectionDigest(options, [prefix, origin])
-    if (!rows.has(id)) rows.set(id, { origin, prefix })
+    if (!rows.has(id)) rows.set(id, { origin, prefix, preview:diagnosticOutline(t) })
     return ["deferred", id]
   }
   const tuplePart = lazy && origin && t.isIntersection() && t.types.length===2 && t.types.find(x=>checker.isTupleType(x))
@@ -248,6 +308,13 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
   return ["object", id, fields]
 }
 
+// Plugin contracts are portable. Do not allocate a lazy handle into the
+// short-lived Program used to inspect the source module.
+export function bindingType(checker, type) {
+  const rows = new Map()
+  return projected(project(checker,type,rows,undefined),rows)
+}
+
 function describe([kind, value, fields]) {
   if (kind === "object") return "{ " + fields.map(([n, t]) =>
     (t[0].startsWith("var") ? "" : "readonly ") + JSON.stringify(n) + (t[0].endsWith("?") ? "?" : "") +
@@ -256,6 +323,8 @@ function describe([kind, value, fields]) {
   if (kind === "nullable") return "(" + describe(value) + " | null)"
   if (kind === "undefinable" || kind === "nullish") return "(" + describe(value) + (kind === "nullish" ? " | null" : "") + " | undefined)"
   if (kind === "array" || kind === "readonlyArray") return (kind === "array" ? "Array<" : "ReadonlyArray<") + describe(value) + ">"
+  if (collectionNames.has(kind)) return collectionNames.get(kind)+"<"+value.map(describe).join(", ")+">"
+  if (containerNames.has(kind)) return containerNames.get(kind)+"<"+describe(value)+">"
   if (kind === "union") return "(" + value.map(describe).join(" | ") + ")"
   if (kind === "function") return "((" + value.slice(0,-1).map((t,i) => "p"+i+": "+describe(t)).join(", ") + ") => " + describe(value.at(-1)) + ")"
   const known = { String: "string", Boolean: "boolean", Double: "number", Int: "__KjsInt.General", Unit: "void",
@@ -266,15 +335,26 @@ function describe([kind, value, fields]) {
 
 // Only accept a single ambient call signature, never a body, extra declaration
 // or statement. It is checked in the same no-emit program as ordinary TS calls.
-export function signatureDeclaration(signature) {
+export function signatureDeclaration(signature, name="__signature") {
   if (typeof signature !== "string" || !signature.trim() || signature.length > 16384) {
     throw new Error("@JsSignature expects a nonempty TS call signature (max 16 KiB)")
   }
-  const code = "declare function __signature" + signature.trim()
+  if (!/^__signature(?:_[a-f0-9]+)?$/.test(name)) throw Error("Invalid @JsSignature name")
+  // One Kotlin implementation may dispatch by shape. Require a TS type
+  // literal containing only call signatures, then validate each separately.
+  if (signature.trimStart().startsWith("{")) {
+    const src=ts.createSourceFile("overload.d.ts","type Calls = "+signature,ts.ScriptTarget.Latest,true)
+    const type=src.statements[0]?.type
+    if (src.parseDiagnostics.length || src.statements.length!==1 || !type || !ts.isTypeLiteralNode(type) ||
+        !type.members.length || type.members.length>64 || !type.members.every(ts.isCallSignatureDeclaration))
+      throw Error("Invalid @JsSignature overload set")
+    return type.members.map(m=>signatureDeclaration(m.getText(src).replace(/[,;]$/,""),name)).join("")
+  }
+  const code = "declare function "+name+signature.trim()
   const file = ts.createSourceFile("contract.d.ts", code, ts.ScriptTarget.Latest, true)
   const [decl] = file.statements
   if (file.parseDiagnostics.length || file.statements.length !== 1 || !decl || !ts.isFunctionDeclaration(decl) ||
-      decl.name?.text !== "__signature" || !decl.type || decl.body) {
+      decl.name?.text !== name || !decl.type || decl.body) {
     throw new Error("Invalid @JsSignature, expected <T>(value: T): T")
   }
   return code + "\n"
@@ -282,7 +362,7 @@ export function signatureDeclaration(signature) {
 
 // Only validated literal values and a small structural type vocabulary can
 // enter the probe. Neither argument text nor type names are executable input.
-function buildCall(name, args, rows, signature, typeArgs = [], receiver) {
+function buildCall(name, args, rows, signature, typeArgs = [], receiver, action) {
   if (!Array.isArray(args) || typeof name !== "string") throw new Error("Invalid function or arguments")
   const parts = name.split(".")
   if (!parts.every(p => identifier.test(p)) || parts.length > 2) throw new Error("Invalid export")
@@ -303,11 +383,16 @@ function buildCall(name, args, rows, signature, typeArgs = [], receiver) {
     const origin = expressionFor(rows.get(parts.shift()))
     if (!origin) throw new Error("No callable receiver")
     target = "(" + origin + ")"
+    if (action==="construct" || action==="call") {
+      if (!["invoke","newInstance"].includes(parts[0])) throw new Error("Invalid JS invocation")
+      parts.shift()
+      if (action==="construct") target="new "+target
+    }
   }
   for (const key of parts) target += "[" + JSON.stringify(key) + "]"
   if (signature !== undefined) {
     target = "__signature_" + digest(signature)
-    imports.add(signatureDeclaration(signature).replace("__signature", target))
+    imports.add(signatureDeclaration(signature,target))
   }
 
   function argumentType(value) {
@@ -316,6 +401,8 @@ function buildCall(name, args, rows, signature, typeArgs = [], receiver) {
     const row = rows.get(type)
     let text
     if (type === "array" || type === "readonlyArray") text = (type === "array" ? "Array<" : "ReadonlyArray<") + argumentType(value.item) + ">"
+    else if (collectionNames.has(type)) text=collectionNames.get(type)+"<"+value.arguments.map(argumentType).join(", ")+">"
+    else if (containerNames.has(type)) text=containerNames.get(type)+"<"+argumentType(value.item)+">"
     else if (type === "function") {
       text = "(("+parameters(value)+") => "+argumentType(value.result)+")"
     } else if (type === "slot") {
@@ -327,6 +414,12 @@ function buildCall(name, args, rows, signature, typeArgs = [], receiver) {
         throw new Error("Invalid declaration slot")
       const params=Array.from({length:arity},(_,i)=>"infer P"+i)
       text="("+argumentType({type:source})+" extends api."+names.join(".")+"<"+params.join(", ")+"> ? P"+pos+" : never)"
+    } else if (type === "exportValue") {
+      const path = value.path.split(".")
+      if (path.length>2 || !path.every(p=>identifier.test(p))) throw new Error("Invalid TS value declaration")
+      text = "typeof api."+path.join(".")
+      if (value.containers) for (const kind of value.containers.split("."))
+        text=kind==="nullable" ? "NonNullable<"+text+">" : "("+text+")[number]"
     } else if (type === "application") {
       const result = value.path.startsWith("return:")
       const path = (result ? value.path.slice(7) : value.path).split(".")
@@ -412,42 +505,41 @@ function contexts(checker, expression, pending, rows) {
   })]
 }
 
-export function createInference(header, base = join(process.cwd(), ".kjs-in-memory"), context) {
+export function createInference(header, base = join(process.cwd(), ".kjs-in-memory"), context, store = new ScriptSnapshots()) {
   if (!ts.version.startsWith("6.")) throw new Error("Requires TypeScript 6")
-  const api = join(base, "__kjs_boundary__.d.ts")
-  const probe = join(base, "__kjs_call__.ts")
+  const scripts = store.open(base,context,header)
+  const {api,probe} = scripts
   const rows = new Map()
   const exactOptional = !!context?.options?.exactOptionalPropertyTypes
   const unchecked = !!context?.options?.noUncheckedIndexedAccess
   const projectionModule = context?.projectionModule
-  let text = "", revision = 0
-  const snapshots = new Map()
-  const declarations = new Map(Object.entries(context?.declarations ?? {}))
-  const read = file => file===api ? header || "export {}" : file===probe ? text : declarations.get(file) ?? ts.sys.readFile(file)
   const service = ts.createLanguageService({
+    ...kotlinResolution(context,api,context?.options,{
+      ...ts.sys,
+      fileExists:file=>scripts.fileExists(file),
+      readFile:file=>scripts.readFile(file),
+      directoryExists:dir=>dir===base || ts.sys.directoryExists(dir)
+    }),
     // The virtual .d.ts is the contract we are checking. skipLibCheck must
     // never suppress a missing platform global in this file.
     getCompilationSettings: () => context?.options ? { ...context.options, noEmit: true, skipLibCheck: false,
       noUnusedLocals: false, noUnusedParameters: false } : options,
     getScriptFileNames: () => [api, probe, ...(context?.roots ?? [])],
-    getScriptVersion: file => file === probe ? String(revision) : "0",
-    getScriptSnapshot(file) {
-      if (file === probe) return ts.ScriptSnapshot.fromString(text)
-      // A service lives for exactly one immutable declaration snapshot.
-      if (!snapshots.has(file)) {
-        const content = read(file)
-        if (content !== undefined) snapshots.set(file, ts.ScriptSnapshot.fromString(content))
-      }
-      return snapshots.get(file)
-    },
-    fileExists: file => file === api || file === probe || declarations.has(file) || ts.sys.fileExists(file),
+    getScriptVersion: file=>scripts.getScriptVersion(file),
+    getScriptSnapshot: file=>scripts.getScriptSnapshot(file),
+    fileExists: file=>scripts.fileExists(file),
     directoryExists: dir => dir === base || ts.sys.directoryExists(dir),
-    readFile: read,
+    readFile: file=>scripts.readFile(file),
     getCurrentDirectory: () => base,
     getDefaultLibFileName: ts.getDefaultLibFilePath,
   })
-  const errors = [...service.getSyntacticDiagnostics(api), ...service.getSemanticDiagnostics(api)]
-  if (errors.length) throw new Error(errors.map(message).join("\n"))
+  function dispose() {
+    try { service.dispose() } finally { scripts.dispose() }
+  }
+  try {
+    const errors = [...service.getSyntacticDiagnostics(api), ...service.getSemanticDiagnostics(api)]
+    if (errors.length) throw new Error(errors.map(message).join("\n"))
+  } catch (error) { dispose(); throw error }
 
   function plan() {
     const program = service.getProgram()
@@ -472,7 +564,7 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
         } else if (!e.message.startsWith("Excessively deep")) throw e
       }
     }
-    const plan = declarationPlan(program, program.getSourceFile(api), { npm: context?.npm, fixed })
+    const plan = declarationPlan(program, program.getSourceFile(api), { npm: context?.npm, fixed, aliases:context?.aliases, apiSymbols:context?.apiSymbols,owner:context?.owner ?? projectionModule })
     // A single parameterless signature with defaults on every type parameter
     // has a closed implicit instantiation. Resolve those together in one
     // virtual TS file. No function runs and no Kotlin arguments are involved.
@@ -482,9 +574,8 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
         s[2].slice(2).every(p => p[3][0] !== "missing") && !s[5]
     }).slice(0,64)
     if (defaults.length) {
-      text = prelude + defaults.map(([,name],i) =>
-        "const __closed" + i + " = api" + name.split(".").map(k=>"["+JSON.stringify(k)+"]").join("") + "()").join("\n")
-      revision++
+      scripts.change(prelude + defaults.map(([,name],i) =>
+        "const __closed" + i + " = api" + name.split(".").map(k=>"["+JSON.stringify(k)+"]").join("") + "()").join("\n"))
       const resolved = service.getProgram(), src = resolved.getSourceFile(probe)
       const checker = resolved.getTypeChecker()
       const errors = resolved.getSemanticDiagnostics(src)
@@ -503,8 +594,7 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
     let input
     try { input = "export {}\n" + signatureDeclaration(contract) }
     catch (error) { return node("invalid", error.message) }
-    text = input
-    revision++
+    scripts.change(input)
     const program = service.getProgram()
     const file = program.getSourceFile(probe)
     const error = [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)][0]
@@ -515,13 +605,12 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
   }
 
   const cache = new Map()
-  function infer(name, args, contract, typeArgs, lazy = false, target) {
+  function infer(name, args, contract, typeArgs, lazy = false, target, action) {
     if (target) register(name.split(".")[0],target)
-    const { code: call, expr, pending, prefix } = buildCall(name, args, rows, contract, typeArgs)
+    const { code: call, expr, pending, prefix } = buildCall(name, args, rows, contract, typeArgs,undefined,action)
     const key = JSON.stringify([call, pending, lazy])
     if (cache.has(key)) return cache.get(key)
-    text = call
-    revision++
+    scripts.change(call)
     const program = service.getProgram()
     const file = program.getSourceFile(probe)
     const expression = file.statements.at(-1).declarationList.declarations[0].initializer
@@ -559,7 +648,7 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
   }
   function register(id,target) {
     if (target && !rows.has(id)) {
-      if (target.type !== "application" || !/^(?:row|Shape)_[0-9a-f]{24}$/.test(id)) throw new Error("Invalid local receiver")
+      if (!["application","exportValue"].includes(target.type) || !/^(?:row|Shape)_[0-9a-f]{24}$/.test(id)) throw new Error("Invalid local receiver")
       const {expr,prefix} = buildCall("__input", [], rows, undefined, [], target)
       rows.set(id, { origin:expr, prefix, local:true })
     }
@@ -575,8 +664,7 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
       if (row.details?.has(member)) return row.details.get(member)
     }
     if (!row.fields || member !== undefined) {
-      text = prelude + row.prefix.join("") + "const result = " + row.origin
-      revision++
+      scripts.change(prelude + row.prefix.join("") + "const result = " + row.origin)
       const program = service.getProgram()
       const file = program.getSourceFile(probe)
       const expression = file.statements.at(-1).declarationList.declarations[0].initializer
@@ -596,5 +684,5 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
     }
     return ["object", id, row.fields]
   }
-  return { infer, rows, plan, contractPlan, expand, dispose: () => service.dispose() }
+  return { infer, rows, plan, contractPlan, expand, scripts, dispose }
 }

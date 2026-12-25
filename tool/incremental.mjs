@@ -5,18 +5,18 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import ts from "typescript"
-import { compilerClasspath, compilerFlags, hmrProperties } from "../lib/kotlin.js"
+import { compilerClasspath, compilerFlags, hmrProperties, jsBackend, jsBackendProperties } from "../lib/kotlin.js"
 import { provision } from "../lib/toolchain.js"
 import { projectApi } from "./api.mjs"
-import { checkTS, compileEnvironment, dependencyProject, fingerprint, prepareInputs, publish } from "./compile.mjs"
+import { checkTS, compileEnvironment, dependencyProject, fingerprint, exportSources, prepareInputs, publish } from "./compile.mjs"
 import { pluginDir } from "./compiler.mjs"
 import { publicModule } from "./declarations.mjs"
-import { emitFiles, entryDeclarations, fileModule, indexSources, publicFile } from "./file-modules.mjs"
+import { declarationLinks, emitFiles, entryDeclarations, fileModule, indexSources, publicFile } from "./file-modules.mjs"
 import { splitStdlib, sharedTypes, verifyImports } from "./stdlib.mjs"
 import { componentBridge, componentRevision } from "./hmr.mjs"
 import { ranges, updateText } from "./literals.mjs"
 import { projectAt, importSources } from "./project.mjs"
-import { startInference } from "./service.mjs"
+import { inferenceHost } from "./service.mjs"
 
 const read = file => readFileSync(file, "utf8")
 const decode = data => Buffer.from(data, "base64").toString()
@@ -51,12 +51,13 @@ function daemon(s, files, runner, plugin) {
     ...(p.tools.packages.some(pkg=>pkg.processors.length && !pkg.hmr) ? ["-Dkjs.unknownProcessor=true"] : []),
     ...(p.perFile && process.env.KJS_RESIDENT_IR === "0" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
     ...(tools.sharedStdlib ? ["-Dkjs.stdlibLayout=" + tools.sharedStdlib.layout] : []),
+    "-Dkjs.linkModule="+p.module, ...jsBackendProperties(tools),
     ...hmrProperties(tools.hmr),
-    "-Dkjs.textSlots=" + join(work, "slots.tsv"), "-cp", [...compilerClasspath(tools, plugin), runner].join(delimiter),
+    "-Dkjs.textSlots=" + join(work, "slots.tsv"), "-cp", [s.backend,...compilerClasspath(tools, plugin),runner].join(delimiter),
     "dev.kjs.dev.IncrementalKt", work, p.module, tools.classpath.join(delimiter),
     [plugin, ...tools.plugins].join(delimiter),
     ...[flags.common, flags.frontend, flags.link].flatMap(a => [String(a.length), ...a]), ...files],
-  { env: { ...process.env, KJS_SOCKET: service.endpoint, KJS_PUBLIC_INDEX: join(work,"exports.json") }, stdio: "pipe" })
+  { env: { ...process.env, KJS_SOCKET: service.endpoint, KJS_EXPORT_SOURCES: join(work,"export-sources"), KJS_PUBLIC_INDEX: join(work,"exports.json") }, stdio: "pipe" })
   let stderr = ""
   child.stderr.on("data", buf => { stderr = (stderr + buf).slice(-16384) })
   child.on("error", err => { stderr += err.message })
@@ -64,6 +65,7 @@ function daemon(s, files, runner, plugin) {
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   return {
     async run(focus,kotlin) {
+      if (kotlin!==s.kotlin) exportSources(work,kotlin)
       const args = [Buffer.from(focus ?? "").toString("base64")]
       if (p.perFile) args.push(Buffer.from([...bindings,...kotlin,...generated].join("\0")).toString("base64"))
       child.stdin.write("build\t"+args.join("\t")+"\n")
@@ -110,9 +112,10 @@ function daemon(s, files, runner, plugin) {
   }
 }
 
-async function initialize(s, reuse) {
+async function initialize(s, reuse, inference) {
   const { p, api, kotlin, work } = s
   const tools = s.tools = await provision(p.tools)
+  s.backend = await jsBackend(tools)
   const runner = await pluginDir(tools, true)
   const plugin = await pluginDir(tools)
   const generated = prepareInputs(p, api, tools, work, reuse, kotlin)
@@ -120,7 +123,7 @@ async function initialize(s, reuse) {
   const files = [...api.files, ...kotlin, ...generated]
   if (s.bridge.source) files.push(s.bridge.source)
   if (s.bridge.literals) files.push(s.bridge.literals)
-  s.service = await startInference(api.header, api.base, api.context)
+  s.service = await inference.open(api.header, api.base, api.context)
   s.compiler = daemon(s, files, runner, plugin)
   console.log(`[kjs] ${kotlin.length} Kotlin, ${generated.length} KSP${reuse ? " (reused)" : ""}, incremental JVM ready`)
 }
@@ -205,6 +208,7 @@ function commitFiles(s, key, revision, stats, timestamp) {
     if (outputs.length && outputs.every(path=>path && path.endsWith(".mjs") && !path.split("/").includes("..")) &&
         [...paths].every(path=>outputs.includes(path))) {
       const pending = new Map()
+      let link
       for (const path of outputs) {
         const dst = join(p.output,path)
         if (!existsSync(join(split,path))) {
@@ -219,7 +223,11 @@ function commitFiles(s, key, revision, stats, timestamp) {
         })
         if (path.endsWith(".export.mjs")) {
           const types=path.slice(0,-4)+".d.mts"
-          const result=publicFile(path,code,read(join(split,types)),s.exports,s.api.context.libraries,runtime)
+          link ??= declarationLinks(split,runtime,(file,content)=>{
+            const dest=join(p.output,file)
+            if (!existsSync(dest) || read(dest)!==content) pending.set(dest,content)
+          })
+          const result=publicFile(path,code,read(join(split,types)),s.exports,s.api.context.libraries,runtime,link)
           code=result.js
           const dest=join(p.output,types)
           if (!existsSync(dest) || read(dest)!==result.types) pending.set(dest,result.types)
@@ -377,8 +385,9 @@ function commit(s, key, revision, stats, timestamp) {
   return { changed: true, js: p.js, types: p.types, changedModules, stats }
 }
 
-export function developmentCompiler(root, env) {
+export function developmentCompiler(root, env, watch) {
   let state
+  const inference = inferenceHost()
   async function dispose(s) {
     if (!s) return
     await s.compiler?.close()
@@ -407,17 +416,23 @@ export function developmentCompiler(root, env) {
     return result
   }
 
-  async function build({ force = false, timestamp } = {}) {
+  let resolvedAliases
+  async function build({ force = false, timestamp, aliases } = {}) {
+    if (aliases !== undefined) resolvedAliases = aliases
     const start = performance.now()
-    const p = projectAt(root, { dev: true, env })
-    for (const dep of p.dependencies) await compileEnvironment(dependencyProject(dep))
-    if (!p.hmr) return compileEnvironment(p, force)
+    const p = projectAt(root, { dev: true, env, aliases:resolvedAliases })
+    for (const dep of p.dependencies) await compileEnvironment(dependencyProject(dep),false,watch)
+    if (!p.hmr) return compileEnvironment(p, force, watch)
     const { kotlin, scripts } = importSources(p,{allowEmpty:!!state && p.perFile})
-    const scriptsHash = scriptKey(scripts)
+    const scriptsHash = scriptKey([...scripts,...p.imports.resources])
     let s = state
     const sameImports = s && s.p.api === p.api && s.p.imports.key === p.imports.key && !force
-    const api = sameImports && s.scriptsHash === scriptsHash ? s.api :
-      projectApi(p, p.perFile && sameImports ? s.api : undefined)
+    const reuseApi = sameImports && !s.api.refs?.length && s.scriptsHash === scriptsHash
+    const api = reuseApi ? s.api : projectApi(p, p.perFile && sameImports ? s.api : undefined,{watch})
+    if (watch && reuseApi && p.dependencies.length) {
+      watch(api.inputs)
+      watch(api.context.snapshotInputs)
+    }
     const { key, shared } = fingerprint(p, kotlin, api)
     const input = snapshot(kotlin)
     const tree = s && JSON.stringify(kotlin) !== JSON.stringify(s.kotlin)
@@ -431,6 +446,10 @@ export function developmentCompiler(root, env) {
       // new TS caller. Check them as a pair once K2 has produced the new ABI.
       s.checkScripts = p.perFile && (key !== s.key || !!s.held)
       if (!s.checkScripts) checkTS(p, scripts, p.types, api, s.tsCheck)
+      // The unchanged shared fingerprint means the binding ABI still matches
+      // the resident compiler. Retain its KLIB table and generated file paths.
+      api.files = s.api.files
+      api.context.libraries = s.api.context.libraries
       Object.assign(s, { scripts, scriptsHash, api })
     }
     if (s?.key === key && !s.held) return { changed: false, js: p.js, types: p.types }
@@ -440,7 +459,7 @@ export function developmentCompiler(root, env) {
         s = state = { p, kotlin, scripts, scriptsHash, shared, api, work: mkdtempSync(join(p.cache, "ic-")) }
         const stamp = join(p.output, "key")
         const reuse = !force && existsSync(stamp) && read(stamp) === key && existsSync(join(p.output, "generated"))
-        await initialize(s, reuse)
+        await initialize(s, reuse, inference)
       }
       let patch = !tree && s.canPatch && updateText(s.compiled, input)
       // Multiple pending files require a new coherent graph, not multiple
@@ -469,10 +488,11 @@ export function developmentCompiler(root, env) {
       s.canPatch = !!revision
       if (revision && Object.keys(patch.values).length) revision.text = patch.values
       const latest = importSources(p,{allowEmpty:p.perFile})
-      if (fingerprint(p, latest.kotlin, api).key !== key || scriptKey(latest.scripts) !== scriptsHash) {
+      if (fingerprint(p, latest.kotlin, api).key !== key || scriptKey([...latest.scripts,...p.imports.resources]) !== scriptsHash) {
         throw new Error("Sources changed during compilation")
       }
       const result = commit(s, key, revision, stats, timestamp)
+      if (stats.mode==="cold" && s.service.snapshots) stats.snapshots=s.service.snapshots
       result.localModules = p.imports.locals
       if (p.perFile) s.published = input
       stats.total = ms(start)
@@ -507,5 +527,7 @@ export function developmentCompiler(root, env) {
       throw error
     }
   }
-  return { build, close }
+  return { build, async close() {
+    try { await close() } finally { await inference.close() }
+  } }
 }

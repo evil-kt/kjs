@@ -128,6 +128,10 @@
         "compilerPlugins": {
           "$ref": "#/definitions/strings"
         },
+        "plugins": {
+          "$ref": "#/definitions/strings",
+          "description": "Packages providing kjs Node binding plugins. Omit for discovery, [] to disable."
+        },
         "trustedPlugins": {
           "$ref": "#/definitions/strings"
         },

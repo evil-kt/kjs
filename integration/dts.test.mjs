@@ -142,7 +142,7 @@ fun kotlinProfile() = record("user" to preset(), "card" to badge())
 @JsExport fun maybe(flag: Boolean) = if (flag) preset() else null
 @JsExport fun inspect(user: @JsView("{ name: string }") jsinfer) = record("label" to user.name)
 @JsExport @Rule("<T>(value: T): T") fun echo(value: dynamic): jsinfer = value
-fun hidden() = preset()
+@dev.kjs.JsIgnore fun hidden() = preset()
 `
     write(file,kt)
     const ts = join(app,"src/check.ts")

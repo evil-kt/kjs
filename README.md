@@ -19,6 +19,30 @@ npm run dev
 
 开发时，Kotlin 编译失败会在 [Vite 原生错误浮层](docs/vite-diagnostics.md) 中显示源码和出错位置。使用 `npx kjs idea` 打开同一工程后，点击位置即可跳到 IDEA 中对应的字符。
 
+## JS 和 TypeScript 直接使用 Kotlin
+
+kjs 默认导出当前模块手写源码中的公开声明。Kotlin 省略可见性时默认为 `public`，无需逐个添加 `@JsExport`。只给 Kotlin 使用的公开声明可以标记 `@JsIgnore`。
+
+```kotlin
+import dev.kjs.JsIgnore
+
+class Book(val title: String)
+
+fun current() = Book("海风来信")
+
+@JsIgnore
+fun cacheKey(book: Book) = book.title.lowercase()
+```
+
+```ts
+import { Book, current } from "virtual:kotlin"
+
+const book: Book = current()
+console.log(book.title)
+```
+
+`internal` 和 `private` 继续遵守 Kotlin 可见性。旧文件可以用 `@file:dev.kjs.JsIgnore` 恢复仅显式导出。详见[导出和迁移规则](docs/typescript-exports.md#默认导出与主动隐藏)和[可运行示例](examples/interop)。
+
 ## Kotlin 调用 JS、TS 和 npm
 
 书架直接从 [catalog.ts](examples/kvue-vite/src/catalog.ts)、[readingStatus.js](examples/kvue-vite/src/readingStatus.js) 和 Vue 导入函数。[kotlin.json](examples/kvue-vite/kotlin.json) 无需列出模块或导出。Kotlin 传入的字段列表决定回调中能访问哪些属性。
@@ -41,6 +65,74 @@ val status: String = statusLabel(144.0, 256.0)
 import { bookshelf } from "./App.kt"
 ```
 
+## 让 TypeScript 直接操作 Kotlin 行对象
+
+在仓库根目录运行 `npm run demo:store`。在[这个示例](examples/native-store)中，Kotlin 2.5.0 的 `ArrayList` 是 JS 数组子类。TS 直接使用原列表和公开属性，不需要逐行复制。Kotlin 的 `is Array<*>` 仍能区分数组和列表。
+
+```kotlin
+import local.store.default as BookStore
+
+data class Book(val id: Int, var title: String)
+
+val books = arrayListOf(Book(1, "Kotlin"))
+val store = BookStore(books)
+val title: String = store.find(1.0).title
+```
+
+还可以导入 TS 的 `interface`、类型别名和泛型类。运行 `npm run idea:store` 体验补全和错误检查。已保存的 Kotlin `Array<T>` 能传给 `readonly T[]`，调用可能改变数组长度的 API 时应使用元素兼容的 `ArrayList<T>` 或 `JsArray<T>`。详见[数组边界](docs/native-interop.md#静态数组类型)和[命名类型](docs/named-types.md)。
+
+## Kotlin 和 TypeScript 共用 Map 与 Set
+
+运行 `npm run demo:collections`。在[集合示例](examples/native-collections)中，Kotlin 创建的集合可以直接传给 TS 的 `Map<string, number>` 和 `Set<string>`。两端使用同一份存储。
+
+```kotlin
+val counts = mutableMapOf("kt" to 120.0)
+val tags = mutableSetOf("kotlin")
+addToShelf(counts, tags)  // TS 调用 counts.set 和 tags.add
+check(counts["js"] == 90.0 && "javascript" in tags)
+```
+
+Kotlin 也能直接用 `catalog["kt"]?.title` 访问 TS 返回的 `Map<string, Book>`。`mapOf` 和 `setOf` 的只读限制会传到 TS。适用版本、键相等性和升级说明见[原生 Map 与 Set](docs/native-interop.md#原生-map-与-set)。
+
+## 用 Kotlin 协程等待 TypeScript 的 Promise
+
+运行 `npm run demo:coroutines` 试用[异步书架](examples/async-books)。Kotlin 显式等待请求，JS 可以直接 `await findBook(1)`。
+
+```kotlin
+import local.catalog.*
+
+suspend fun findBook(id: Double): Book? =
+    if (id == 0.0) null else fetchBook(id).await()
+
+suspend fun visitBook(id: Double, visit: suspend (Book) -> Unit) {
+    visit(fetchBook(id).await())
+}
+```
+
+JS 调用 `await visitBook(1, async book => save(book))` 时，回调只收到 `book`。保存成功后，等待结果是 `undefined`。
+
+同一个 TS 事件参数可以接收普通函数和挂起函数。IDEA 会补全 `book.title` 并检查不存在的字段。基础用法只需要 kjs。需要任务作用域、取消或 Flow 时，可安装本地 `@evil-kt/coroutines` 包。详见[协程与 Promise](docs/coroutines.md)。
+
+## 在 IDEA 中实时编辑 Kotlin 和 TypeScript
+
+运行 `npm run idea:references`，将 [Book.kt](examples/idea-references/src/Book.kt) 和 [catalog.ts](examples/idea-references/src/catalog.ts) 分栏打开。在 `Book` 类里添加 `val edition get() = title.uppercase()`，无需保存，TS 的 `book.` 就能补全 `edition`。把表达式改成 `pages`，`const text: string = book.edition` 会报类型错误。删除属性后，同一处会报找不到成员。无需运行 Vite。详见[实时导出和适用范围](docs/live-typescript.md)。
+
+## 在 IDEA 中跨语言重命名
+
+运行 `npm run idea:references` 打开[独立示例](examples/idea-references)。在 [Book.kt](examples/idea-references/src/Book.kt) 的 `Book.title` 上查找用法，或直接在 [Vue 模板](examples/idea-references/src/BookCard.vue) 的 `book.title` 上按 `Shift+F6`。如果 IDEA 提供多个目标，选 `Rename Kotlin property 'Book.title'`。重命名为 `displayName` 后，Kotlin、JS、TS 和 Vue 模板一起更新，`Album.title` 和解构出来的局部变量保留原名。需要 IntelliJ IDEA 2026.3，支持范围见 [IDEA 说明](idea/README.md#跨语言引用与原生重构)。
+
+## 在 Kotlin 中调用 Vue 组件
+
+运行 `npm run demo:bindings` 试用[混编示例](examples/vue-bindings)。[BookCard.vue](examples/vue-bindings/src/components/BookCard.vue) 声明 Props 和 `select` 事件，KVUE 的 `RenderFun` 直接使用组件。组件经过 Kotlin 变量赋值、泛型函数和容器后依然支持具名参数及回调补全。
+
+```kotlin
+import `components/BookCard.vue`.default as BookCard
+
+// 在 RenderFun 中
+val card = Holder(identity(BookCard)).value
+card(book = findBook(2.0), onSelect = { book -> selected = book.title })
+```
+
 ## 常用命令
 
 在仓库根目录运行。
@@ -48,7 +140,17 @@ import { bookshelf } from "./App.kt"
 | 命令 | 用途 |
 | --- | --- |
 | `npm run build` | 构建书架到 `examples/kvue-vite/dist/` |
+| `npm run demo:store` | 运行 Kotlin 列表和 TypeScript BookStore |
+| `npm run demo:coroutines` / `npm run idea:coroutines` | 运行或在 IDEA 中打开异步书架 |
+| `npm run pack:async-books` / `npm run pack:coroutines` | 分别打包独立书架工程和可选协程 KLIB |
+| `npm run demo:collections` / `npm run idea:collections` | 运行或在 IDEA 中打开双向传递 Map、Set 的书架索引 |
+| `npm run pack:collections` | 生成独立示例 `release/native-collections-starter.tar.gz` |
+| `npm run pack:starter -- --store` | 生成 `release/native-store-starter.tar.gz`，含本地 CLI 和锁文件 |
 | `npm run demo:ts` | 用 TypeScript 调用两个 Kotlin 库 |
+| `npm run pack:bindings` | 打包 Kotlin 调用 Vue 组件的独立示例和本地插件 |
+| `npm run test:exports` | 自动导出、隐藏、KLIB 隔离、重载命名冲突和开发期更新 |
+| `npm run test:interop` | 跨包类型、双向引用、Vue 绑定和集合运行时 |
+| `npm run bench:members` | 在书架副本上对照内联和共享模式的成员数、JS 体积与 gzip 大小 |
 | `npm run bench:stdlib` | 对照内联、原始共享、支持 Tree Shaking 的共享运行时 |
 | `npm run bench:shelf` | 比较书架生产包大小和常驻增量编译耗时 |
 | `npm run pack:shelf:shared` | 生成启用共享标准库和组件 HMR 的独立书架 |
@@ -62,12 +164,25 @@ import { bookshelf } from "./App.kt"
 | `npm run bench:members:live` | 单独修改页头或封面使用的方法，核对 Vite 接收方、Vue 挂载次数和 DOM 节点身份 |
 | `npm run demo:klib` | 用 Kotlin 读取同一组库的 KLIB |
 | `npm run idea:shelf` | 在隔离的 IntelliJ IDEA 2026.3 实例中打开书架 |
+| `npm run idea:references` | 打开实时 TS 声明和跨语言重构的 Book 示例 |
+| `npm run pack:references` | 打包可以独立安装的 Book 示例 |
+| `npm run test:idea:live` | 验证 Kotlin 未保存时的 TS 补全、类型错误和引用更新 |
+| `npm run test:idea:diagnostics` | 验证投影错误的属性路径、字段差异和源码位置 |
+| `npm run test:array` | 验证原生集合和数组读写限制 |
+| `npm run test:collections` / `npm run test:idea:collections` | 验证原生 Map、Set、Vue 代理、Vite、KLIB 和 IDEA 检查 |
+| `npm run test:snapshots` | 验证 TS 声明快照复用与 Vite 纠错恢复 |
+| `npm run bench:idea:live` | 测量声明更新、补全、诊断和自动标红的延迟 |
 | `npm test` | 运行基础测试 |
+| `npm run test:integration` | 依次运行 CLI、KLIB、Vite、HMR 和语言互操作集成测试 |
 
 ## 文档
 
 - [工程配置、Vite 与增量编译](docs/guide.md)
+- [原生数组、对象和 ElTable 实测](benchmarks/native-interop/README.md)
 - [从 Kotlin 直接导入 JS、TS 与 npm](docs/transparent-imports.md)
+- [KotlinBinding、TsView 和 npm 绑定插件](docs/binding-plugins.md)
+- [使用 Book 的 Kotlin 与 TypeScript 循环引用示例](examples/interop/README.md)
+- [跨模块互操作、自动导出、同步迭代与运行时决策](docs/interop-round.md)
 - [让独立的 npm 包共享 Kotlin/JS 标准库](docs/shared-stdlib.md)
 - [KVUE 书架的体积与热更新对照](benchmarks/kvue-stdlib.md)
 - [按 Kotlin 文件输出 ESM 与 Vite 热更新](docs/per-file.md)

@@ -15,6 +15,28 @@ function tags(tree, kind) {
 }
 const binding = (plan, symbol) => plan.slice(3).find(n => n[1] === symbol)
 
+test("native promise identity, callback this parameters and checker wire types",t=>{
+  const checker=snapshot(t,`
+    declare namespace Local { interface Promise<T> { readonly data:T } }
+    export declare function next<T,R>(this:T, fn:(this:T)=>R|Promise<R>):Promise<Awaited<R>>
+    export declare function needsReceiver(this:{id:number}):Promise<number>
+    export declare function fromLike<T>(value:PromiseLike<T>): Promise<Awaited<T>>
+    export declare function nested<T>(v:T): Promise<Awaited<T>>
+    export declare function sameName(): Local.Promise<string>
+    export declare function stream<T>(xs:AsyncIterable<T>):AsyncIterable<T>
+  `)
+  const plan=checker.plan()
+  assert.deepEqual(tags(binding(plan,"next"),"required").map(p=>p[1]),["fn"])
+  assert.equal(tags(binding(plan,"next"),"awaited").length,1)
+  assert.equal(tags(binding(plan,"needsReceiver"),"unsupported")[0][1],"explicit this")
+  assert.equal(tags(binding(plan,"sameName"),"promise").length,0)
+  const p=node("promise","",node("string"))
+  assert.deepEqual(checkerCall(checker,{name:"fromLike",args:[node("promiseLike","",node("string"))]}),p)
+  assert.deepEqual(checkerCall(checker,{name:"nested",args:[node("promise","",p)]}),p)
+  const stream=node("asyncIterable","",node("number"))
+  assert.deepEqual(checkerCall(checker,{name:"stream",args:[stream]}),stream)
+})
+
 test("IR is a versioned graph, retains aliases and lowers mapped types by declaration", t => {
   const checker = snapshot(t, `
     interface Row {readonly id: number; title: string; note?: string}

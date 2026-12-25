@@ -68,7 +68,8 @@ internal fun field(name: String, value: TsType, mutable: Boolean, optional: Bool
     TsType((if (mutable) "var" else "val") + (if (optional) "?" else ""), name, listOf(value))
 
 internal data class TypePlan(val declarations: Map<String, TsType>, val bindings: Map<String, TsType>,
-                             val uncheckedIndex: Boolean = false) {
+                             val uncheckedIndex: Boolean = false, val named: Map<String,TsType> = emptyMap(),
+                             val exactOptional: Boolean = false) {
     // Tokens have meaning only in their own immutable declaration plan.
     val origins: Map<String, String> by lazy {
         buildMap {
@@ -84,9 +85,9 @@ internal data class TypePlan(val declarations: Map<String, TsType>, val bindings
         fun read(plan: TsType): TypePlan {
             require(plan.kind == "plan" && plan.text == TYPE_IR_VERSION) { "Expected $TYPE_IR_VERSION declaration plan" }
             require(plan.parts.firstOrNull()?.kind == "definitions")
-            require(plan.parts.drop(1).all { it.kind == "binding" && it.parts.isNotEmpty() })
-            return TypePlan(plan[0].parts.associateBy { it.text }, plan.parts.drop(1).associateBy { it.text },
-                plan[0].text == "unchecked")
+            require(plan.parts.drop(1).all { it.kind in setOf("binding","named") && it.parts.isNotEmpty() })
+            return TypePlan(plan[0].parts.associateBy { it.text }, plan.parts.drop(1).filter { it.kind=="binding" }.associateBy { it.text },
+                plan[0].text == "unchecked", plan.parts.drop(1).filter { it.kind=="named" }.associateBy { it.text })
         }
     }
 }
@@ -108,11 +109,19 @@ internal class TypeSnapshot(endpoint: String) {
     val imports = data[0].parts.filter { it.kind == "import" }.associate { it.text to it.only.text }
     val fallback = data[1].text.also { require(it in setOf("typescript", "dynamic", "error")) }
     val exactOptional = data[1].parts.any { it.kind == "exactOptional" && it.text == "true" }
-    val plan = TypePlan.read(data[2])
+    private val libraries = data.parts.drop(3).filter { it.kind == "library" }.flatMap { it.parts }
+    val plan = TypePlan.read(data[2]).copy(exactOptional=exactOptional).let { local ->
+        val incoming = libraries.filter { it.kind=="catalog" }.flatMap { it.parts }
+        if (incoming.isEmpty()) local else local.copy(
+            declarations=incoming.filter { it.kind=="definition" }.associateBy { it.text } + local.declarations,
+            named=incoming.filter { it.kind=="named" }.associateBy { it.text } + local.named)
+    }
     val module = data[0].parts.firstOrNull { it.kind == "module" }?.text.orEmpty()
     val contracts = ConcurrentHashMap(data.parts.drop(3).filter { it.kind == "contract" }.associate { it.text to it.only })
-    private val libraries = data.parts.drop(3).filter { it.kind == "library" }.flatMap { it.parts }
     val projections = libraries.filter { it.kind == "projection" }
+    private val bindings = data.parts.drop(3).filter { it.kind == "bindings" }.flatMap { it.parts }
+    val views = bindings.filter { it.kind == "projection" }
+    val lowerings = bindings.filter { it.kind == "lowering" }.associateBy { it.text }
     // A contract from a dependency may be used only by the matching binary
     // symbol. Import aliases and local functions with the same name are safe.
     private val rules = libraries.filter { it.kind == "rule" }.associate { (it.text to it[0].text) to it[1] }

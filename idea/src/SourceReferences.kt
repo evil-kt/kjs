@@ -1,0 +1,372 @@
+package dev.kjs.query
+
+import com.google.gson.JsonObject
+import dev.kjs.dev.jsEntry
+import dev.kjs.dev.publicJsMember
+import com.google.gson.JsonArray
+import com.intellij.codeInsight.navigation.actions.GotoDeclarationHandler
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.application.readAction
+import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.TextRange
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.psi.*
+import com.intellij.psi.search.searches.ReferencesSearch
+import com.intellij.refactoring.rename.RenamePsiElementProcessor
+import com.intellij.refactoring.rename.RenameUtil
+import com.intellij.util.IncorrectOperationException
+import com.intellij.util.Processor
+import com.intellij.util.QueryExecutor
+import kotlinx.coroutines.*
+import org.jetbrains.kotlin.idea.references.mainReference
+import org.jetbrains.kotlin.psi.*
+import org.jetbrains.kotlin.psi.psiUtil.getParentOfType
+import org.jetbrains.kotlin.lexer.KtTokens
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.ConcurrentHashMap
+
+internal fun Project.links() = getServiceIfCreated(ProjectSync::class.java)?.references
+private fun fileAt(path: String) = LocalFileSystem.getInstance().findFileByPath(path)
+private fun Project.psi(path: String) = fileAt(path)?.let { PsiManager.getInstance(this).findFile(it) }
+private fun digest(text: String) = java.util.HexFormat.of().formatHex(
+    MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
+
+private fun KtModifierListOwner.annotation(name:String) = annotationEntries.firstOrNull { it.shortName?.asString() == name }
+private fun KtNamedDeclaration.exportName():String? {
+    val rename = annotation("JsName") ?: return name
+    return rename.valueArguments.singleOrNull()?.getArgumentExpression()?.text?.removeSurrounding("\"")
+}
+private fun KtClass.sourceProperties():List<KtNamedDeclaration> = buildList {
+    addAll(primaryConstructorParameters.filter { it.hasValOrVar() })
+    addAll(declarations.filterIsInstance<KtProperty>())
+}
+
+// The Node provider is driven asynchronously. Native searches perform local
+// PSI reads only, so no read action waits for TS, Vue or another process.
+internal class SourceReferences(private val project:Project,private val scope:CoroutineScope) {
+    private val revision = AtomicLong()
+    private val tracked = ConcurrentHashMap<ExportKey,SmartPsiElementPointer<KtNamedDeclaration>>()
+    @Volatile private var child:Process? = null
+    @Volatile private var files = emptySet<String>()
+    @Volatile private var destinations = emptyMap<Pair<String,String>,SourceTarget>()
+    @Volatile private var bridges = emptyMap<String,String>()
+    @Volatile private var modules = emptyMap<String,List<String>>()
+    @Volatile private var owners = emptyMap<String,String>()
+    @Volatile private var drafts = emptyMap<String,String>()
+    @Volatile private var snapshot:ReferenceSnapshot? = null
+    @Volatile private var ready = false
+    @Volatile var failure:String? = null
+        private set
+    private var delayed:Job? = null
+    val current get() = snapshot?.takeIf { it.revision == revision.get() }
+    fun hasImports(file:KtFile) = bridges.isNotEmpty() && modules.values.any { file.virtualFile?.path in it }
+    @Synchronized fun reset() {
+        revision.incrementAndGet()
+        delayed?.cancel()
+        ready = false
+        child = null
+        snapshot = null
+        tracked.clear()
+        files = emptySet()
+        bridges = emptyMap()
+        destinations = emptyMap()
+        modules = emptyMap()
+        owners = emptyMap()
+        drafts = emptyMap()
+        failure = null
+    }
+    // A lost worker cannot establish that there are no foreign usages.
+    // Keep just enough of the model to guard renames until the next sync.
+    @Synchronized fun disconnected(process:Process, message:String) {
+        if (process !== child) return
+        val previous = owners
+        reset()
+        owners = previous
+        failure = message
+    }
+    fun install(process:Process, records:List<JsonObject>) {
+        reset()
+        files = records.flatMap { r -> r.getAsJsonArray("consumers")?.map { it.asString }.orEmpty() }.toSet()
+        modules = records.associate { r -> r["module"].asString to r.getAsJsonArray("files").map { it.asString } }
+        owners = buildMap {
+            for (r in records) if (r["reverse"]?.asBoolean==true) {
+                val module = r["module"].asString
+                for (file in modules[module].orEmpty()) put(file,module)
+            }
+        }
+        bridges = records.flatMap { it.getAsJsonArray("bridges")?.toList().orEmpty() }.associate {
+            it.asJsonObject["generated"].asString to it.asJsonObject["file"].asString
+        }
+        destinations = buildMap {
+            for (record in records) for (entry in record.getAsJsonArray("bridges")?.toList().orEmpty()) {
+                val bridge = entry.asJsonObject
+                for (item in bridge.getAsJsonArray("targets")?.toList().orEmpty()) {
+                    val target = item.asJsonObject
+                    put(bridge["generated"].asString to target["name"].asString,
+                        SourceTarget(target["file"].asString,target["offset"].asInt))
+                }
+            }
+        }
+        child = process
+    }
+    fun start(process:Process) {
+        if (process !== child || files.isEmpty() && owners.isEmpty()) return
+        ready = true
+        refresh(0)
+    }
+    fun edited(path:String) {
+        // Kotlin's in-place renamer edits and rolls back a temporary name
+        // before the real RenameProcessor searches for the original usages.
+        // Keep the foreign snapshot valid across both steps. The first real
+        // JS/TS/Vue write (also on undo/redo) schedules the new snapshot,
+        // and refresh reads the final Kotlin names after the write command.
+        if (path in files) refresh(180)
+    }
+    @Synchronized fun changedDeclarations(process:Process, replacements:Map<String,String>) {
+        if (process !== child || replacements == drafts) return
+        drafts = replacements
+        refresh(0)
+    }
+    @Synchronized private fun refresh(wait:Long) {
+        val epoch = revision.incrementAndGet()
+        val target = child ?: return
+        if (!ready) return
+        delayed?.cancel()
+        delayed = scope.launch(Dispatchers.IO) {
+            delay(wait)
+            val message = readAction {
+                val data = JsonObject()
+                val manager = FileDocumentManager.getInstance()
+                for (doc in manager.unsavedDocuments) {
+                    val path = manager.getFile(doc)?.path ?: continue
+                    if (path in files) data.addProperty(path,doc.immutableCharSequence.toString())
+                }
+                val changes = JsonArray()
+                for ((key,pointer) in tracked) {
+                    val name = pointer.element?.exportName() ?: continue
+                    if (name==key.original) continue
+                    changes.add(JsonObject().apply {
+                        addProperty("module",key.module)
+                        addProperty("kotlin",key.kotlin)
+                        addProperty("owner",key.owner)
+                        addProperty("from",key.original)
+                        addProperty("to",name)
+                    })
+                }
+                JsonObject().apply {
+                    addProperty("revision",epoch)
+                    add("overlays",data)
+                    add("renames",changes)
+                    add("declarations",JsonObject().apply {
+                        for ((path,text) in drafts) addProperty(path,text)
+                    })
+                }
+            }
+            if (epoch != revision.get() || child !== target) return@launch
+            try {
+                synchronized(target) {
+                    target.outputStream.write((message.toString()+"\n").toByteArray())
+                    target.outputStream.flush()
+                }
+            } catch (e:java.io.IOException) { if (target === child) failure = e.message }
+        }
+    }
+    fun accept(process:Process, event:JsonObject) {
+        val epoch = event["revision"].asLong
+        if (process !== child || epoch != revision.get()) return
+        failure = event["error"]?.asString
+        if (failure != null) return
+        val hashes = mutableMapOf<String,String>()
+        val links = linkedSetOf<SourceUse>()
+        val definitions = mutableMapOf<Pair<String,String>,SourceTarget>()
+        val problems = mutableMapOf<String,List<String>>()
+        for (result in event.getAsJsonArray("results").map { it.asJsonObject }) {
+            val module = result["module"].asString
+            val sources = modules[module] ?: continue
+            val issues = result.getAsJsonArray("problems").map { it.asString }
+            if (issues.isNotEmpty()) problems[module] = issues
+            for (d in result.getAsJsonArray("documents").map { it.asJsonObject }) {
+                val path = d["file"].asString
+                if (path in files) hashes[path] = d["digest"].asString
+            }
+            for (d in result.getAsJsonArray("links").map { it.asJsonObject }) {
+                val file = d["file"].asString
+                if (file !in hashes) continue
+                val source = d["kotlin"].takeUnless { it.isJsonNull }?.asString
+                if (source != null && source !in sources) continue
+                val key = ExportKey(module,source,d["owner"].asString,d["name"].asString,d["kind"].asString,d["original"].asString)
+                links.add(SourceUse(key,file,d["start"].asInt,d["end"].asInt,UsageForm.valueOf(d["edit"].asString.uppercase())))
+            }
+            for (d in result.getAsJsonArray("navigation").map { it.asJsonObject }) {
+                val file = d["file"].asString
+                if (file in hashes) definitions[d["module"].asString to d["export"].asString] = SourceTarget(file,d["offset"].asInt)
+            }
+        }
+        if (process === child && epoch == revision.get()) snapshot = ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems)
+    }
+
+    private fun resolve(key:ExportKey):KtNamedDeclaration? {
+        val inputs = key.kotlin?.let { listOf(it) } ?: modules[key.module].orEmpty()
+        return inputs.asSequence().mapNotNull { project.psi(it) as? KtFile }.flatMap { file ->
+            file.declarations.asSequence().filterIsInstance<KtNamedDeclaration>().filter { it.jsEntry() }.mapNotNull { declaration ->
+                when (key.kind) {
+                    "property" -> (declaration as? KtClass)?.takeIf { it.exportName()==key.owner }
+                        ?.sourceProperties()?.singleOrNull { it.publicJsMember() && it.exportName()==key.name }
+                    "class" -> (declaration as? KtClass)?.takeIf { it.exportName()==key.name }
+                    "function" -> (declaration as? KtNamedFunction)?.takeIf { it.exportName()==key.name }
+                    else -> null
+                }
+            }
+        }.singleOrNull()
+    }
+
+    fun generated(target:KtNamedDeclaration):PsiElement? {
+        val path = target.containingFile.virtualFile?.path ?: return null
+        val source = bridges[path] ?: return null
+        val name = target.name ?: return null
+        val data = current
+        val result = data?.definitions?.get(source to name) ?: destinations[path to name]
+            ?: return if (name=="default") project.psi(source) else null
+        val dest = project.psi(result.file) ?: return null
+        val known = data?.digests?.get(result.file)
+        if (known != null && digest(dest.text)!=known) return null
+        return dest.findElementAt(result.offset)
+    }
+
+    fun goTo(path:String, offset:Int):PsiElement? {
+        val data = current ?: return null
+        val hit = data.at(path,offset) ?: return null
+        val file = project.psi(path) ?: return null
+        if (digest(file.text)!=data.digests[path]) return null
+        return resolve(hit.key)
+    }
+
+    // Navigation can follow aliases and fixed JS names. Only editable
+    // occurrences of a property whose name follows Kotlin can start a rename.
+    fun renameTarget(data:ReferenceSnapshot, hit:SourceUse):KtNamedDeclaration? {
+        if (data !== current || hit.key.kind!="property" || hit.key.module in data.problems) return null
+        if (hit.form!=UsageForm.DIRECT && hit.form!=UsageForm.DESTRUCTURE) return null
+        val target = resolve(hit.key) ?: return null
+        if (!isExportedProperty(target) || target.annotation("JsName")!=null || !target.isWritable) return null
+        if (data.byName[hit.key.name].orEmpty().any { it.key==hit.key && it.form==UsageForm.UNCERTAIN }) return null
+        return target
+    }
+
+    fun usages(element:KtNamedDeclaration):List<SourceUse> {
+        val data = current ?: return emptyList()
+        if (!isExportedProperty(element)) return emptyList()
+        val name = element.exportName() ?: return emptyList()
+        val uses = data.byName[name] ?: return emptyList()
+        val keys = uses.map { it.key }.distinct().filter { it.kind=="property" && resolve(it)==element }
+        return uses.filter { it.key in keys }
+    }
+
+    fun isExportedProperty(element:KtNamedDeclaration):Boolean {
+        if (element !is KtProperty && (element !is KtParameter || !element.hasValOrVar())) return false
+        if (element.containingFile.virtualFile?.path !in owners ||
+            !element.publicJsMember()) return false
+        val owner = element.getParentOfType<KtClass>(true) ?: return false
+        return owner.isTopLevel() && owner.jsEntry() && owner.sourceProperties().contains(element)
+    }
+
+    fun checkRename(element:KtNamedDeclaration, newName:String) {
+        if (element.annotation("JsName")!=null) return
+        val data = current ?: throw IncorrectOperationException(failure ?: "kjs is updating JavaScript references. Retry after indexing.")
+        val module = owners[element.containingFile.virtualFile?.path]
+        data.problems[module]?.firstOrNull()?.let { throw IncorrectOperationException(it) }
+        val uses = usages(element)
+        if (uses.any { it.form==UsageForm.UNCERTAIN })
+            throw IncorrectOperationException("Ambiguous JavaScript or Vue usage of "+element.name)
+        if (!newName.matches(Regex("[\\p{L}_][\\p{L}\\p{N}_]*")) || newName=="constructor")
+            throw IncorrectOperationException("Unsupported JavaScript property name: "+newName)
+        val owner = element.getParentOfType<KtClass>(true)
+        if (owner!=null && (owner.sourceProperties() + owner.declarations.filterIsInstance<KtNamedFunction>())
+                .any { it!=element && it.exportName()==newName })
+            throw IncorrectOperationException("JavaScript property '"+newName+"' already exists in "+owner.name)
+        for (path in uses.map { it.file }.distinct()) {
+            val file = project.psi(path)
+            if (file==null || !file.isWritable || digest(file.text)!=data.digests[path])
+                throw IncorrectOperationException("Stale or read-only JavaScript reference in "+path)
+        }
+        if (current !== data) throw IncorrectOperationException("kjs references changed. Retry after indexing.")
+        for (key in uses.map { it.key }.distinct()) {
+            tracked[key.copy(name=key.original)] = SmartPointerManager.getInstance(project).createSmartPsiElementPointer(element)
+        }
+    }
+
+    fun references(element:KtNamedDeclaration):List<PsiReference> {
+        val data = current ?: return emptyList()
+        return usages(element).groupBy { it.file }.flatMap { (path,uses) ->
+            val file = project.psi(path) ?: return@flatMap emptyList()
+            if (digest(file.text)!=data.digests[path]) return@flatMap emptyList()
+            val doc = PsiDocumentManager.getInstance(project).getDocument(file) ?: return@flatMap emptyList()
+            uses.mapNotNull { use ->
+                if (use.form==UsageForm.UNCERTAIN || use.start<0 || use.end>doc.textLength ||
+                    doc.charsSequence.substring(use.start,use.end)!=use.key.name) null
+                else ForeignReference(file,element,use,doc.createRangeMarker(use.start,use.end),element.annotation("JsName")!=null)
+            }
+        }
+    }
+}
+
+private class ForeignReference(
+    file:PsiFile, private val declaration:KtNamedDeclaration, private val use:SourceUse,
+    private val marker:com.intellij.openapi.editor.RangeMarker, private val fixed:Boolean
+) : PsiReferenceBase<PsiFile>(file,TextRange(use.start,use.end)) {
+    override fun getRangeInElement() = if (marker.isValid) TextRange(marker.startOffset,marker.endOffset) else super.getRangeInElement()
+    override fun resolve():PsiElement = declaration
+    override fun handleElementRename(newElementName:String):PsiElement {
+        if (fixed) return element
+        val text = use.replacement(newElementName) ?: return element
+        val doc = marker.document
+        if (!marker.isValid || doc.getText(rangeInElement)!=use.key.name)
+            throw IncorrectOperationException("Outdated kjs reference")
+        doc.replaceString(marker.startOffset,marker.endOffset,text)
+        return element
+    }
+}
+
+class KjsUsageSearch : QueryExecutor<PsiReference,ReferencesSearch.SearchParameters> {
+    override fun execute(query:ReferencesSearch.SearchParameters, consumer:Processor<in PsiReference>):Boolean =
+        ReadAction.computeBlocking<Boolean,RuntimeException> {
+            val declaration = query.elementToSearch as? KtNamedDeclaration ?: return@computeBlocking true
+            val service = declaration.project.links() ?: return@computeBlocking true
+            service.references(declaration).all { !query.effectiveSearchScope.contains(it.element.containingFile.virtualFile) || consumer.process(it) }
+        }
+}
+
+class KjsNavigation : GotoDeclarationHandler {
+    override fun getGotoDeclarationTargets(sourceElement:PsiElement?, offset:Int, editor:Editor):Array<PsiElement>? {
+        val file = sourceElement?.containingFile ?: return null
+        val links = file.project.links() ?: return null
+        val target = if (file is KtFile) {
+            if (!links.hasImports(file)) return null
+            val name = sourceElement.getParentOfType<KtNameReferenceExpression>(false) ?: return null
+            val declaration = name.mainReference.resolve() as? KtNamedDeclaration ?: return null
+            links.generated(declaration)
+        } else links.goTo(file.virtualFile?.path ?: return null,offset)
+        return target?.let { arrayOf(it) }
+    }
+}
+
+// Run alongside the Kotlin processor. Kotlin owns the declaration, the native
+// usages, the preview and the single undo command.
+class KjsRenameGuard : RenamePsiElementProcessor() {
+    override fun canProcessElement(element:PsiElement) =
+        element is KtNamedDeclaration && element.project.links()?.isExportedProperty(element)==true
+    override fun prepareRenaming(element:PsiElement,newName:String,allRenames:MutableMap<PsiElement,String>) {
+        try {
+            element.project.links()?.checkRename(element as KtNamedDeclaration,newName)
+        } catch (e: IncorrectOperationException) {
+            // prepareRenaming runs before the platform's rename error handler.
+            if (ApplicationManager.getApplication().isHeadlessEnvironment) throw e
+            RenameUtil.showErrorMessage(e,element,element.project)
+            throw ProcessCanceledException(e)
+        }
+    }
+}

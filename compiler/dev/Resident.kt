@@ -162,7 +162,7 @@ internal class Resident(
         val files = (factory.stageController as WholeWorldStageController).withInitialIr {
             // Register the entire dirty group before reading any bodies.
             // A caller may precede the declaration, including in cycles.
-            val sources = (0 until ir.irFileCount).mapNotNull { i ->
+            val registered = (0 until ir.irFileCount).mapNotNull { i ->
                 val proto = ProtoFile.parseFrom(ir.irFile(i).codedInputStream, ExtensionRegistryLite.getEmptyRegistry())
                 val reader = IrLibraryFileFromBytes(IrKlibBytesSource(ir, i))
                 val f = reader.createFile(module, proto, entries)
@@ -184,12 +184,24 @@ internal class Resident(
                     reader, f, IrDeserializationSettings(), local, { _, _ -> }, { true }, null, interner, entries)
                 val source = IrFileDeserializerImpl(f, reader, proto, local, declarations)
                 for (id in source.reversedSignatureIndex.keys) owners[id] = local
-                source
+                source to proto.explicitlyExportedToCompilerList
             }
-            check(sources.size == changed.size) { "Missing dirty IR input" }
-            for (source in sources) {
+            check(registered.size == changed.size) { "Missing dirty IR input" }
+            val sources = registered.map { (source, exported) ->
                 source.deserializeFileImplicitDataIfFirstUse()
-                source.reversedSignatureIndex.keys.forEach { source.deserializeDeclaration(it) }
+                // Match FileDeserializationStateImpl: the linker enqueues
+                // compiler exports first, then the remaining declarations.
+                // This order also determines JS module first-use order.
+                val ids = source.reversedSignatureIndex.keys
+                val order = if (exported.isEmpty()) ids else {
+                    val symbols = source.symbolDeserializer
+                    exported.mapTo(linkedSetOf()) { encoded ->
+                        val data = symbols.parseSymbolData(encoded)
+                        symbols.deserializeIdSignature(data.signatureId).topLevelSignature()
+                    }.apply { addAll(ids) }
+                }
+                order.forEach { source.deserializeDeclaration(it) }
+                source
             }
             // Fake overrides are synthesized by the initial linker and are
             // absent from a single serialized source fragment. Retain their

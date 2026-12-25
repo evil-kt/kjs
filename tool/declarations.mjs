@@ -1,13 +1,49 @@
 import ts from "typescript"
 import { signatureDeclaration } from "./infer.mjs"
+import { containerNames, collectionNames } from "./type-ir.mjs"
 
 // KLIB slots and rows are the serialized form of TsType. Only the reachable
 // graph of the current public signature contributes to the declaration file.
 function renderer(indices, reserved) {
-  const rows = new Map(indices.flatMap(index => index.types.map(({ tree }) => [tree[1], tree[3] ?? tree[2]])))
-  const seen = new Map(), aliases = []
+  // An invoke capability is a Kotlin DSL, not a JavaScript call signature.
+  const applications = new Map()
+  const definitions = new Map(indices.flatMap(index=>(index.catalog?.tree ?? index.catalog ?? []).slice(2).map(d=>[d[1],d])))
+  const rows = new Map(indices.flatMap(index => index.types.map(({ tree }) => {
+    const raw = tree[2]
+    const app = tree.slice(3).find(t=>t[0]==="application")
+    if (app) applications.set(tree[1],app)
+    const type = tree[3]?.[0]==="invoke" ? (raw.length===2 ? ["unknown",""] : raw) : app ? raw : tree[3] ?? raw
+    return [tree[1],type]
+  })))
+  const seen = new Map(), aliases = [], brands = new Map()
+  function nominal(type, markers) {
+    for(const [kind,id] of markers) if (kind==="brand") {
+      if(!brands.has(id)) {
+        let name="__kjsBrand"+brands.size
+        while(reserved.has(name)) name+="_"
+        brands.set(id,name)
+        reserved.add(name)
+        aliases.push("declare const "+name+": unique symbol;")
+      }
+      type+=" & { readonly ["+brands.get(id)+"]: never }"
+    }
+    return type
+  }
   const identifier = /^[A-Za-z_$][\w$]*$/
   const title = key => key[0].toUpperCase() + key.slice(1)
+  function publicType(meta,args,hint) {
+    const module = meta?.[2]?.[1]
+    if (!module || !identifier.test(meta[1])) return
+    const name = "import("+JSON.stringify(module)+")."+meta[1]
+    if (meta[0]==="value") {
+      let text="typeof "+name
+      const containers=meta.find(t=>t[0]==="containers")
+      if (containers) for (const kind of containers[1].split("."))
+        text=kind==="nullable" ? "NonNullable<"+text+">" : "("+text+")[number]"
+      return text
+    }
+    return name + (args.length ? "<"+args.map(t=>render(t,hint+"Arg")).join(", ")+">" : "")
+  }
   function shape(id, hint) {
     const old = seen.get(id)
     if (old) {
@@ -24,10 +60,13 @@ function renderer(indices, reserved) {
     }
     const row = rows.get(id)
     if (!row) throw Error("Missing TypeScript export row for " + hint)
-    const item = { hint: title(hint) }
+    const app = applications.get(id)
+    const label = app?.[2]?.[1]
+    const item = { hint: label && label!=="default" && identifier.test(label) ? label : title(hint) }
     seen.set(id, item)
-    const body = render(row, hint)
-    if (body.length > 512 && !item.alias) shape(id, hint)
+    const external = app && publicType(app[2],app[3].slice(2),hint)
+    const body = external ?? nominal(render(row,hint),app?.slice(4) ?? [])
+    if (!external && (body.length > 512 || app) && !item.alias) shape(id, hint)
     if (item.alias) aliases.push("type " + item.alias + " = " + body + ";")
     return item.body = item.alias ?? body
   }
@@ -46,6 +85,26 @@ function renderer(indices, reserved) {
     for (const [mode, key, child, ...extra] of fields) {
       const name = identifier.test(key) ? key : JSON.stringify(key)
       const nested = hint + (identifier.test(key) ? title(key) : "Field")
+      if (mode === "operation") {
+        const op = child[1]
+        if (extra.some(s=>s[0]!=="signature")) {
+          if (op==="method") parts.push("readonly "+name+": unknown")
+          continue
+        }
+        for (const [, ,generics,params,result] of extra) {
+          const typeParameters = generics.slice(2).map(([,param,bound,init])=>{
+            if (!identifier.test(param)) throw Error("Invalid type parameter in "+nested)
+            return param+(bound[0]==="missing"?"":" extends "+render(bound,nested))+
+              (init[0]==="missing"?"":" = "+render(init,nested))
+          })
+          const prefix = op==="construct"?"new ":op==="call"?"":name
+          const args = params.slice(2).map(([kind,,value],i)=>(kind==="rest"?"...":"")+"arg"+i+
+            (kind==="optional"?"?":"")+": "+render(value,nested))
+          parts.push(prefix+(typeParameters.length?"<"+typeParameters.join(", ")+">":"")+
+            "("+args.join(", ")+"): "+render(result,nested+"Result"))
+        }
+        continue
+      }
       if (mode === "operator") {
         if (key === "invoke") parts.push(fn(child, nested, true, extra))
         else if (key === "get") {
@@ -53,6 +112,20 @@ function renderer(indices, reserved) {
           parts.push((writable ? "" : "readonly ") + "[key: string]: " + render(child.at(-1), nested))
         } else if (key !== "set") throw Error("Unsupported operator on " + hint)
         continue
+      }
+      if (mode==="pending" && extra[0]?.[0]==="localField") {
+        // The stored member is a closed, substituted type expression.
+        // Keep missing remote members opaque, without losing local siblings.
+        const prop=extra[0][2]
+        if (prop && prop[1]===key && /^(var|val)\??$/.test(prop[0])) {
+          try {
+            const body=record([prop],hint)
+            parts.push(body.slice(2,-2))
+            continue
+          } catch (error) {
+            if (!error.message.startsWith("Cannot emit ")) throw error
+          }
+        }
       }
       if (mode === "pending" || mode === "remoteMethod") {
         parts.push("readonly " + name + ": unknown")
@@ -71,8 +144,33 @@ function renderer(indices, reserved) {
   }
   function render([kind, text, ...parts], hint) {
     const child = t => render(t, hint + "Item")
+    if (containerNames.has(kind)) return containerNames.get(kind)+"<"+child(parts[0])+">"
+    if (collectionNames.has(kind)) return collectionNames.get(kind)+"<"+parts.map(child).join(", ")+">"
     switch (kind) {
       case "shape": return shape(text, hint)
+      case "param":
+        if (!identifier.test(text)) throw Error("Invalid type parameter in "+hint)
+        return text
+      case "instance": return child(parts[0])
+      case "tagged": return nominal(child(parts[0]),parts.slice(1))
+      case "keys": return "keyof "+child(parts[0])
+      case "index": return child(parts[0])+"["+child(parts[1])+"]"
+      case "ref": case "namedRef": {
+        const d = definitions.get(text)
+        const key = kind==="ref" ? d?.[6]?.[1] : text
+        const info = definitions.get(key)?.[2]
+        const exported = publicType(info,parts,hint)
+        if (exported) return exported
+        if (rows.has(key) && !parts.length) return shape(key,hint)
+        if (d?.[0]==="definition" && d[3][0]==="record" && !parts.length) return child(d[3])
+        return "unknown"
+      }
+      case "kotlin": {
+        const name=text.split(".").at(-1)
+        if (!identifier.test(name) || !reserved.has(name)) throw Error("Missing exported Kotlin class "+text+" in "+hint)
+        return name
+      }
+      case "object": return "object"
       case "record": return record(parts, hint)
       case "nullable": return child(parts[0]) + (text === "both" ? " | null | undefined" : text === "undefined" ? " | undefined" : " | null")
       case "array": case "readonlyArray": return (kind === "array" ? "Array<" : "ReadonlyArray<") + child(parts[0]) + ">"
@@ -86,7 +184,7 @@ function renderer(indices, reserved) {
       case "string": case "boolean": case "number": case "void": case "never":
       case "unknown": case "null": case "undefined": case "any": return kind
       case "dynamic": return "any"
-      case "opaque": case "callable": return "unknown"
+      case "unsupported": case "reference": case "opaque": case "callable": return "unknown"
     }
     throw Error("Cannot emit " + kind + " in TypeScript declaration for " + hint)
   }
@@ -107,9 +205,16 @@ function parse(text, file = "module.d.mts") {
 // Keep the original syntax of a generic rule. A reduced Kotlin view (or
 // even a single instantiated TsType) cannot recover const parameters,
 // mapped key expressions, default arguments or the spelling of aliases.
-function contract(symbol) {
-  const { name, inputs, vararg } = symbol.jsExport
-  const declaration = parse(signatureDeclaration(symbol.signature)).statements[0]
+function contract(symbol, namespace = false) {
+  const signatures = parse(signatureDeclaration(symbol.signature)).statements
+  const items = signatures.map(d=>renderSignature(symbol,namespace,d))
+  if (!items.every(s=>s.rest===items[0].rest))
+    throw Error("Inconsistent JS rest ABI in "+symbol.name)
+  return {text:items.map(s=>s.text).join(symbol.jsExport.owner?"\n    ":"\n"),rest:items[0].rest}
+}
+
+function renderSignature(symbol,namespace,declaration) {
+  const {name,inputs,vararg}=symbol.jsExport
   if (symbol.plan?.[0] !== "plan") throw Error("Cannot resolve exported @JsSignature for " + symbol.name)
   const parameters = declaration.parameters
   const rest = parameters.findIndex(p => p.dotDotDotToken)
@@ -117,10 +222,15 @@ function contract(symbol) {
       parameters.some(p => p.name.getText() === "this")) {
     throw Error("@JsSignature parameters do not match the exported Kotlin function " + symbol.name)
   }
+  const result = symbol.suspend ? ts.factory.createTypeReferenceNode("Promise",[
+    ts.factory.createTypeReferenceNode("Awaited",[declaration.type])]) : declaration.type
   const renamed = ts.factory.updateFunctionDeclaration(declaration, declaration.modifiers, undefined, name,
-    declaration.typeParameters, parameters, declaration.type, undefined)
+    declaration.typeParameters, parameters, result, undefined)
   const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
-  return { text: "export " + printer.printNode(ts.EmitHint.Unspecified, renamed, declaration.getSourceFile()), rest }
+  const text = printer.printNode(ts.EmitHint.Unspecified, renamed, declaration.getSourceFile())
+  if (symbol.jsExport.owner && rest>=0) throw Error("A method rest bridge would replace Kotlin dispatch for "+symbol.name)
+  return { text:symbol.jsExport.owner ? text.replace(/^declare function /,"") :
+    namespace ? text.replace(/^declare /,"") : "export " + text, rest }
 }
 
 // Change only the ESM export binding. Kotlin-to-Kotlin calls keep their
@@ -205,24 +315,82 @@ function cleanHelpers(source, paired, omitted) {
   return edits(source,file.statements.filter(s => !keep.has(s)).map(s => [s.pos,s.end,""])).trimStart()
 }
 
-export function publicModule(js, types, index, libraries = [], pairModule) {
+const isStorage = type => type?.[0]==="nativeCollection" || type?.[0]==="nativeContainer"
+
+// Kotlin prints its branded KtMutableMap/KtSet (sometimes inside Nullable).
+// Keep that part, including type parameters and exported classes, so the
+// result is still valid input to a Kotlin function. Add the native JS API.
+function nativeResult(type,storage,file) {
+  const [tag,kind,...parts]=storage
+  if (!ts.isTypeReferenceNode(type)) throw Error("Unsupported native collection return in "+file.fileName)
+  const label=type.typeName.getText(file)
+  const args=type.typeArguments ?? []
+  if (label==="Nullable" && args.length===1) return "Nullable<"+nativeResult(args[0],storage,file)+">"
+  if (tag==="nativeContainer") {
+    if (args.length!==1 || (label!==kind && !(kind==="Array" && label==="ReadonlyArray")))
+      throw Error("Invalid "+kind+" container in "+file.fileName)
+    return label+"<"+nativeResult(args[0],parts[0],file)+">"
+  }
+  const name=collectionNames.get(kind)
+  if (!name) throw Error("Unsupported native collection return in "+file.fileName)
+  if (args.length!==(name.endsWith("Map")?2:1)) throw Error("Invalid "+name+" return type")
+  const values=args.map((t,i)=>parts[i] && parts[i][0]!=="missing"?nativeResult(t,parts[i],file):t.getText(file))
+  return type.getText(file)+" & "+name+"<"+values.join(", ")+">"
+}
+
+// Non-ES modules retain Kotlin package namespaces. CommonJS wraps only
+// the public binding, keeping internal Kotlin calls on their array ABI.
+function wrapCommon(js, bridges) {
+  for (const [key,{vararg,pairs}] of bridges) {
+    const path = "module.exports"+key.split(".").map(part=>"["+JSON.stringify(part)+"]").join("")
+    const args = Array.from({length:vararg},(_,i)=>"a"+i)
+    const rest = pairs ? "items.map(([a,b])=>new module.exports.kotlin.Pair(a,b))" : "items"
+    js += "\n"+path+" = (fn => ("+[...args,"...items"].join(",")+") => fn("+[...args,rest].join(",")+"))("+path+");\n"
+  }
+  return js
+}
+
+export function publicModule(js, types, index, libraries = [], pairModule, moduleKind="es") {
+  const namespace = moduleKind!=="es"
+  const keyOf = symbol => {
+    const path = symbol.name.split(".").slice(0,-1-(symbol.jsExport.owner?.split(".").length ?? 0))
+    return namespace && path.length ? path.join(".")+"." : ""
+  }
   const own = new Map()
+  const members = new Map()
+  const memberId = (owner, name) => JSON.stringify([owner,name])
   const inherited = new Set()
+  const nativeInherited = new Set(), suspendInherited = new Set()
   let paired = false
-  for (const lib of libraries) for (const s of lib.symbols) if (s.jsExport) {
+  for (const lib of libraries) for (const s of lib.symbols) if (s.jsExport && !s.jsExport.automatic && !namespace) {
+    if (s.jsExport.owner) {
+      const key = memberId(s.jsExport.owner,s.jsExport.name)
+      // A single linked declaration cannot identify two different owners.
+      members.set(key,members.has(key) ? null : s)
+      continue
+    }
     inherited.add(s.jsExport.name)
+    if (s.suspend) suspendInherited.add(s.jsExport.name)
+    if (isStorage(s.jsExport.output)) nativeInherited.add(s.jsExport.name)
     paired ||= !!s.jsExport.pairs
   }
   for (const symbol of index?.symbols ?? []) if (symbol.jsExport) {
-    const name = symbol.jsExport.name
-    if (!ts.isIdentifierText(name, ts.ScriptTarget.Latest)) throw Error("Invalid ESM export name " + name)
+    const {owner} = symbol.jsExport
+    const name = keyOf(symbol)+symbol.jsExport.name
+    if (owner) {
+      const key = memberId(keyOf(symbol)+owner,symbol.jsExport.name)
+      if (members.has(key)) throw Error("Ambiguous JS method "+owner+"."+name+". Use @JsName to disambiguate it.")
+      members.set(key,symbol)
+      continue
+    }
+    if (!ts.isIdentifierText(symbol.jsExport.name, ts.ScriptTarget.Latest)) throw Error("Invalid ESM export name " + name)
     if (own.has(name) || inherited.has(name)) throw Error("Ambiguous jsinfer export " + name + ". Use @JsName to disambiguate it.")
     own.set(name, symbol)
   }
-  if (!own.size && !inherited.size) return { js, types }
+  if (!own.size && !inherited.size && !members.size) return { js, types }
   const bridges = new Map(), contracts = new Map()
   for (const [name, s] of own) if (s.signature) {
-    const rule = contract(s)
+    const rule = contract(s,namespace)
     contracts.set(name, rule.text)
     if (rule.rest >= 0) {
       bridges.set(name, s.jsExport)
@@ -237,33 +405,86 @@ export function publicModule(js, types, index, libraries = [], pairModule) {
     // The Kotlin linker also emits the exported functions of dependencies.
     // Those belong to their original npm entry, not this module. In particular
     // several dependencies may export the same name with different row types.
-    for (const stmt of file.statements) {
-      if (!ts.isFunctionDeclaration(stmt) || !stmt.name || !stmt.type) continue
-      const name = stmt.name.text
-      if (inherited.has(name)) {
-        if (!/\bjsinfer\b/.test(stmt.getText(file))) throw Error("Conflicting JS export " + name + ". Use @JsName to disambiguate it.")
-        changes.push([stmt.pos, stmt.end, ""])
-        continue
+    function enhance(stmt, owner, prefix="", outer=stmt) {
+      const ctor=ts.isConstructorDeclaration(stmt)
+      if (!ctor && (!stmt.name || !stmt.type && !ts.isSetAccessorDeclaration(stmt))) return
+      const label=ctor ? "constructor" : stmt.name.text
+      const name = prefix+label
+      if (!owner && inherited.has(name)) {
+        if (!(suspendInherited.has(name) && ts.isTypeReferenceNode(stmt.type) && stmt.type.typeName.getText(file)==="Promise") &&
+            !/\bjsinfer\b/.test(stmt.getText(file)) && !(nativeInherited.has(name) &&
+            /\bKt(?:Mutable)?(?:Map|Set)\b/.test(stmt.type.getText(file))))
+          throw Error("Conflicting JS export " + name + ". Use @JsName to disambiguate it.")
+        changes.push([outer.pos, outer.end, ""])
+        return
       }
-      const s = own.get(name)
-      if (!s) continue
-      if (contracts.has(name)) {
-        changes.push([stmt.getStart(file), stmt.end, contracts.get(name)])
-        continue
+      const s = owner ? members.get(memberId(prefix+owner.name.text,label)) : own.get(name)
+      if (!s) return
+      if (s.signature) {
+        changes.push([stmt.getStart(file), stmt.end, owner ? contract(s,true).text : contracts.get(name)])
+        return
       }
-      const slot = (node, type, hint) => {
-        if (type[0] === "missing") return
+      const slot = (node, type, hint, suspend=false) => {
+        if (type[0] === "missing" && !suspend) return
         if (!node) throw Error("Missing Kotlin type for " + hint)
-        changes.push([node.getStart(file), node.end, render(type, hint)])
+        // The linker already emitted Promise<...>. Apply collection and
+        // jsinfer projections to the payload, keeping the outer wrapper.
+        if (suspend) {
+          if (!ts.isTypeReferenceNode(node) || node.typeName.getText(file)!=="Promise" || node.typeArguments?.length!==1)
+            throw Error("Missing Kotlin/JS Promise boundary for "+name)
+          node=node.typeArguments[0]
+        }
+        let text=type[0]==="missing" ? node.getText(file) :
+          isStorage(type) ? nativeResult(node,type,file) : render(type,hint)
+        if (suspend && (stmt.typeParameters?.length || owner?.typeParameters?.length || /\bPromise(?:Like)?\s*</.test(text)))
+          text="Awaited<"+text+">"
+        if (type[0]==="missing" && text===node.getText(file)) return
+        changes.push([node.getStart(file), node.end, text])
       }
-      s.jsExport.inputs.forEach((t,i) => slot(stmt.parameters[i]?.type, t, name + "Input" + i))
-      slot(stmt.type, s.jsExport.output, name + "Result")
+      const result=s.jsExport.output
+      if (s.kind==="property") {
+        // ESM top-level values are getter/setter objects. In classes and
+        // other module kinds Kotlin exposes ordinary property access.
+        if (!owner && !namespace && ts.isTypeLiteralNode(stmt.type)) {
+          for (const m of stmt.type.members) {
+            if (m.name?.text==="get") slot(m.type,result,label)
+            if (m.name?.text==="set") slot(m.parameters[0].type,result,label)
+          }
+        } else slot(ts.isSetAccessorDeclaration(stmt)?stmt.parameters[0].type:stmt.type,result,label)
+        return
+      }
+      s.jsExport.inputs.forEach((t,i) => slot(stmt.parameters[i]?.type, t, label + "Input" + i))
+      if (s.kind!=="constructor") slot(stmt.type, result, label + "Result",s.suspend)
     }
+    function scan(stmt,prefix="") {
+      if (ts.isFunctionDeclaration(stmt)) enhance(stmt,null,prefix)
+      else if (ts.isVariableStatement(stmt)) {
+        for (const v of stmt.declarationList.declarations) enhance(v,null,prefix,stmt)
+      } else if (stmt.name && (ts.isClassDeclaration(stmt) || ts.isInterfaceDeclaration(stmt))) {
+        // Kotlin places object members on X.$metadata$.constructor, and
+        // nested class declarations in their outer class's namespace.
+        const singleton=prefix.endsWith(".$metadata$.") && stmt.name.text==="constructor"
+        const owner=singleton ? {name:{text:prefix.slice(0,-".$metadata$.".length)}} : stmt
+        for (const m of stmt.members) if (ts.isConstructorDeclaration(m) || ts.isMethodDeclaration(m) || ts.isMethodSignature(m) ||
+            ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m) ||
+            ts.isPropertyDeclaration(m) || ts.isPropertySignature(m)) enhance(m,owner,singleton?"":prefix)
+      } else if (ts.isModuleDeclaration(stmt) && stmt.body) {
+        const path=prefix+stmt.name.text+"."
+        if (ts.isModuleBlock(stmt.body)) stmt.body.statements.forEach(child=>scan(child,path))
+        else scan(stmt.body,path)
+      }
+    }
+    file.statements.forEach(s=>scan(s))
     if (changes.length) {
       types = edits(types, changes).trimEnd() + "\n"
       if (aliases.length) types += aliases.join("\n") + "\n"
-      types = cleanHelpers(types, paired, inherited)
+      if (!namespace) types = cleanHelpers(types, paired, inherited)
+      parse(types)
     }
+  }
+  if (namespace) {
+    if (bridges.size && moduleKind!=="commonjs") throw Error("Rest exports require ESM or CommonJS")
+    return { js:wrapCommon(js,bridges), types }
   }
   return { js: adaptExports(js, bridges, inherited, pairModule), types }
 }

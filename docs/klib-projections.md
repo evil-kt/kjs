@@ -16,11 +16,17 @@ kjs `0.18.0-dts.1` 的 [KL-01 至 KL-03](../TODO.md#2-跨模块与-klib) 已接�
 
 `@JsSignature`、`@JsView` 和 `jsinfer` 的定义由[工具链](../src/toolchain.ts)按 Kotlin 版本和[标记源码](../tool/JsSignature.kt)的 SHA-256 缓存。首次在临时目录编译，再原子移入缓存。KSP、FIR、链接器、增量进程和 IDEA 使用同一份依赖。业务 KLIB 只引用这些符号。
 
+## 命名类型与泛型类
+
+存在命名声明时使用索引 v3。原有结构投影继续使用 v2，可读取 v1 索引。`catalog` 保存公开签名可达的声明、类型参数、约束和方法重载。成员引用按声明 ID 相连，应用记录保存实参和公开的 npm 名称。IR 里的实例仍为原始 JS 对象。消费者可以从 `Box<Book>` 恢复 `get<K extends keyof Book>(key: K)`，也可以接收构造器值。索引不携带生产者文件路径、编译器对象或加载构造器的指令。
+
+运行 `npm run test:named-klib` 检查独立 TS 消费端，再删除类型声明和 Kotlin 生产包的源码、JS 入口，验证 KLIB 消费、错误键、只读属性及共享列表身份。详见[命名类型](named-types.md)。
+
 ## 写入和加载
 
 1. [KlibIndex](../compiler/fir/KlibIndex.kt) 在 FIR 解析完成、局部类型擦除之前访问声明。它从函数和属性签名收集可达的结构及跨模块引用，读取实际的注解常量。未在生产包中调用过的泛型也会保留规则。函数体和具体调用记录不会放进索引。
 2. [TypeProjection](../compiler/fir/TypeProjection.kt) 为模块内的相同记录复用表项。独立模块保持各自的结构标识，同一个 `jsinfer` 分类器可用于所有记录。表中保留读写类型、可选标记、数值类型和可用的联合分支。`@JsView` 指向具体表项，嵌套结构通过键引用。
-3. [制包逻辑](../tool/klib.mjs) 将 `format: 2`、`irVersion: "kjs-ts-3"`、`module`、`symbols`、`types` 和 `references` 写入 KLIB 内部的 `default/resources/kjs/projections.json`。符号标识包含模块、种类、限定名和参数摘要。TS 签名位置及定义引用重定位到该规则自己的表中。符号与结构各有 SHA-256，`default/manifest` 另存索引整体摘要。npm 的 `kjs.integrity` 在制包完成后计算，覆盖整个 KLIB。
+3. [制包逻辑](../tool/klib.mjs) 将格式号（结构表为 2，带命名声明的表为 3）、`irVersion: "kjs-ts-3"`、`module`、`symbols`、`types` 和 `references` 写入 KLIB 内部的 `default/resources/kjs/projections.json`。符号标识包含模块、种类、限定名和参数摘要。TS 签名位置及定义引用重定位到该规则自己的表中。符号与结构各有 SHA-256，`default/manifest` 另存索引整体摘要。npm 的 `kjs.integrity` 在制包完成后计算，覆盖整个 KLIB。
 4. [依赖扫描](../src/packages.ts) 在原有 KLIB 发现流程中读取清单和资源。普通 KLIB 不需要索引。声明了摘要却缺失资源、摘要不匹配、版本不兼容、重复结构标识和失效的跨库引用都会报错。当前限制单个索引 4 MiB、类型树深度 96 层。摘要用于一致性校验。
 5. CLI、IDEA 和开发编译器均经 [prepareInputs](../tool/compile.mjs) 加载相同的规则。Node 生成当前环境的临时快照，[JVM](../compiler/fir/TypeModel.kt) 按限定名和签名常量查找已解析的规则。纯 KLIB 消费端可直接创建快照，遇到确需 TS 的请求才创建 TS Language Service。通用规则求值仍遵循该环境的回退策略。
 6. [FIR](../compiler/fir/TsView.kt) 从 `@JsView` 恢复类型属性，对当前接收者按需生成成员符号。[IR 转换](../compiler/fir/LowerJsMembers.kt)把成员访问改写为 JS 操作。[编译驱动](../src/kotlin.ts)只进行一次前端编译。再次导出时，引用表记录依赖模块、标识和摘要。
@@ -51,6 +57,6 @@ unzip -p node_modules/@kjs-example/records/dist/records.klib default/resources/k
 
 在仅启用 `kotlin` 的生产模块里，简单泛型和注解别名也会启用 FIR。声明本身用到 TS 标准库别名或元组数组时，生产模块应选用 `es` 等相应平台。已解析的规则可以连同所用的定义一起传递。
 
-可恢复的结构与需要原 TS 声明的部分分开处理。例如，含有自身引用和 TS 方法的 `state` 仍可正常生成 JS，`field(state.child, "name")` 仍可推断成 `String`。若下游调用只有 Kotlin 占位签名的 `state.greet()`，编译器会说明缺失的方法签名，不会对下游的 TS Program 查询旧接收者。依赖私有品牌的规则也会在使用处报告限制。
+可恢复的结构与需要原 TS 声明的部分分开处理。例如，含有自身引用和 TS 方法的 `state` 仍可正常生成 JS，`field(state.child, "name")` 仍可推断成 `String`。生产端已有完整方法签名时，`state.greet("hi")` 可在纯 KLIB 消费端检查。仅有参数数量而没有完整签名时，编译器仍会报告缺失的方法，避免查询失效的生产端接收者。
 
-读取器兼容原版 v1 索引。已验证仅升级 kjs、保留旧版两个业务包的消费场景。新 KLIB 的结构成员依赖 FIR 插件。若显式设置 `compilerPlugins: []`，需要手动使用 `asDynamic()` 或提供自己的静态声明。普通 KLIB 不受影响。未恢复的外部 TS 身份、复杂重载和私有品牌留给 KL-05，面向 TS 的顶层函数导出见 [KL-06](typescript-exports.md)。
+读取器兼容原版 v1 索引。已验证仅升级 kjs、保留旧版两个业务包的消费场景。新 KLIB 的结构成员依赖 FIR 插件。若显式设置 `compilerPlugins: []`，需要手动使用 `asDynamic()` 或提供自己的静态声明。普通 KLIB 不受影响。[跨包验证](../integration/named-klib.test.mjs)覆盖递归访问、字面量重载、不同 unique symbol 和泛型外部依赖。命名类型和品牌按声明身份复建。依赖原 TS Program 的私有规则仍会单独拒绝。类型表摘要与过期诊断见[跨模块说明](interop-round.md#klib-与公开类型)。

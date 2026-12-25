@@ -24,6 +24,7 @@ import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.FileEditorOpenRequest
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.wm.WindowManager
@@ -82,7 +83,7 @@ private fun isProject(root: File) = File(root, "kotlin.json").isFile ||
     manifest(root).getAsJsonObject("kjs")?.let { !it.has("format") && (!it.has("platforms") || it.has("module")) } == true
 
 private val configFiles = setOf("kotlin.json", "package.json", "package-lock.json", "tsconfig.json")
-private val sourceKinds = setOf("kt", "ts", "js", "mts", "mjs")
+private val sourceKinds = setOf("kt", "ts", "js", "mts", "mjs", "tsx", "jsx", "cts", "cjs", "vue")
 private val ignored = setOf(".idea", ".git", ".kjs", ".kjs-idea", "dist", "node_modules")
 private const val ENV_KEY = "kjs.selectedEnvironment"
 
@@ -113,6 +114,8 @@ class SyncAction : AnAction() {
 
 @Service(Service.Level.PROJECT)
 internal class ProjectSync(private val project: Project, private val scope: CoroutineScope) : Disposable {
+    val references = SourceReferences(project,scope)
+    val live = LiveDeclarations(project,scope,references)
     private val lock = Mutex()
     private val log = logger<ProjectSync>()
     @Volatile var client: Inference? = null
@@ -146,10 +149,18 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         if (!listening) {
             listening = true
             val bus = ApplicationManager.getApplication().messageBus.connect(this)
+            project.messageBus.connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER,
+                object : FileEditorManagerListener {
+                    override fun fileOpened(source:FileEditorManager,file:com.intellij.openapi.vfs.VirtualFile) {
+                        live.opened(file.path)
+                    }
+                })
             EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
                 override fun documentChanged(event: DocumentEvent) {
                     val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
+                    references.edited(file.path)
                     if (file.extension != "kt" || models.none { model -> model.kotlinFiles.any { it.path == file.path } }) return
+                    live.edited(file.path)
                     schedule(root, 650, editorOnly = true)
                 }
             }, this)
@@ -195,7 +206,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 val factory = KtPsiFactory(project,false)
                 fun imports(source: String) = factory.createFile(source).importDirectives.mapNotNull { directive ->
                     val target = directive.importedFqName ?: return@mapNotNull null
-                    if (target.asString().substringBefore('.') !in setOf("local","npm","node")) return@mapNotNull null
+                    if (target.asString().substringBefore('.') !in setOf("local","npm","node") &&
+                        directive.importedReference?.text?.startsWith("`") != true) return@mapNotNull null
                     directive.importedReference?.text?.let { "import " + it + if (directive.isAllUnder) ".*" else "" }
                 }.toSet()
                 imports(text) - imports(saved)
@@ -246,7 +258,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     private suspend fun inputs(root: File): ByteArray {
         val hash = MessageDigest.getInstance("SHA-256")
         for (file in models.flatMap { it.npmFiles + it.inputs }.distinct()) {
-            hash.update("${file.path}:${file.length()}:${file.lastModified()}".toByteArray())
+            // An editor can replace a declaration or lock file and retain
+            // both its mtime and its size. Observe the VFS revision too.
+            val version = LocalFileSystem.getInstance().findFileByIoFile(file)?.modificationStamp
+            hash.update("${file.path}:${file.length()}:${file.lastModified()}:$version".toByteArray())
             hash.update(0)
         }
         val files = configFiles.map { root.resolve(it) }.filter { it.isFile } + root.walkTopDown()
@@ -280,6 +295,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         val node = System.getenv("KJS_NODE") ?: PathEnvironmentVariableUtil.findInPath("node")?.absolutePath ?: "node"
         val child = ProcessBuilder(node, bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
             environment()["KJS_IDEA_NAVIGATION"] = "1"
+            environment()["KJS_IDEA_REFERENCES"] = "1"
             environment().remove("KJS_IDEA_IMPORTS")
             if (extra.isNotEmpty()) environment()["KJS_IDEA_IMPORTS"] = "1"
             PropertiesComponent.getInstance(project).getValue(ENV_KEY)?.let { environment()["KJS_IDEA_ENV"] = it }
@@ -303,7 +319,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             }
             val data = next() ?: error("Node exited without a project model. " + tail.joinToString("\n"))
             check(data["event"].asString == "model") { data["message"].asString }
-            check(data["projection"]?.asString == "ts-view-1") {
+            check(data["projection"]?.asString == "ts-view-2") {
                 "Incompatible kjs type model. Launch with this project's npx kjs idea after upgrading kjs."
             }
             val fs = LocalFileSystem.getInstance()
@@ -349,6 +365,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     environments = data.getAsJsonArray("environments")?.map { it.asString } ?: listOf(model.name)
                     clients = mappings
                     models = nextModels
+                    references.install(child,records)
+                    live.reset(child,records.filter { it["reverse"]?.asBoolean==true }.flatMapTo(linkedSetOf()) { r ->
+                        listOf("files","consumers").flatMap { key -> r.getAsJsonArray(key).map { it.asString } }
+                    })
                     process = child
                     client = mappings.values.first()
                     project.messageBus.syncPublisher(KotlinModificationEvent.TOPIC)
@@ -366,6 +386,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         val event = next() ?: break
                         if (process !== child) break
                         when (event["event"].asString) {
+                            "referencesReady" -> references.start(child)
+                            "references" -> references.accept(child,event)
                             "navigate" -> {
                                 try { navigate(child,event) }
                                 catch (e: CancellationException) { throw e }
@@ -374,13 +396,30 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                             "types" -> {
                                 val path = event["path"].asString
                                 fs.refreshAndFindFileByPath(path)
+                                val environment = event["module"].asString
+                                val index = nextModels.indexOfFirst { it.name==environment }
+                                if (index>=0) try {
+                                    val consumers = records[index].getAsJsonArray("consumers").map { it.asString }.toSet()
+                                    live.attach(child,nextModels[index],event,consumers)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    live.unavailable(child,"Cannot load TypeScript declaration snapshots. Sync the project.")
+                                    log.warn("kjs declarations unavailable",e)
+                                }
+                                if (process !== child) break
                                 declarations = path
                             }
-                            "diagnostic" -> log.warn("Kotlin declarations unavailable: " + event["message"].asString)
+                            "diagnostic" -> {
+                                live.unavailable(child,"Kotlin export declarations failed. Fix compilation errors and sync.")
+                                log.warn("Kotlin declarations unavailable: " + event["message"].asString)
+                            }
                         }
                     }
                 } finally {
                     if (process === child && !project.isDisposed) {
+                        references.disconnected(child,"kjs reference service stopped. Use Tools → Sync kjs Project.")
+                        live.disconnected(child)
                         clients = emptyMap()
                         client = null
                         failure = "Node inference worker exited. Use Tools → Sync kjs Project."
@@ -420,6 +459,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     }
 
     private fun disconnect() {
+        live.reset()
+        references.reset()
         editorImports = emptyMap()
         clients = emptyMap()
         models = emptyList()

@@ -1,0 +1,5 @@
+{
+  "org.jetbrains.kotlinx:kotlinx-coroutines-core-js:1.10.2:klib": "2e275240653fb0e3c30a07aca9545a1aa5f1dfdc1770ae5e619b53d702efebe4",
+  "org.jetbrains.kotlinx:atomicfu-js:0.26.1:klib": "0417e8f07a940b27f9400a65592d757052fa989573f1eb55866c015f32b1e38f",
+  "org.jetbrains.kotlin:kotlin-dom-api-compat:2.5.0:klib": "b8f7e8f9a74abbab294188c4af40569449f640d8b15f58217b08f1dfac812f97"
+}

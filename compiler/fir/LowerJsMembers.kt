@@ -4,10 +4,16 @@ package dev.kjs.query
 
 import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
+import org.jetbrains.kotlin.backend.common.IrElementTransformerVoidWithContext
+import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
+import org.jetbrains.kotlin.ir.builders.*
+import org.jetbrains.kotlin.name.CallableId
+import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
 import org.jetbrains.kotlin.ir.expressions.impl.*
 import org.jetbrains.kotlin.ir.types.*
+import org.jetbrains.kotlin.ir.types.isNullable
 import org.jetbrains.kotlin.ir.types.impl.*
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.ir.visitors.*
@@ -18,10 +24,118 @@ import org.jetbrains.kotlin.types.Variance
 internal class LowerJsMembers : IrGenerationExtension {
     override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
         val dynamic = IrDynamicTypeImpl(emptyList(), Variance.INVARIANT)
-        moduleFragment.transformChildrenVoid(object : IrElementTransformerVoid() {
+        // The consumer can have the same adapter as an upstream KLIB. Always
+        // select the active module's implementation, including during IC.
+        val localFunctions by lazy {
+            moduleFragment.files.flatMap { it.declarations.filterIsInstance<IrSimpleFunction>() }
+                .groupBy { it.fqNameWhenAvailable?.asString() }
+        }
+        val localImports by lazy {
+            moduleFragment.files.flatMap { it.declarations.filterIsInstance<IrProperty>() }
+                .filter { it.isExternal }.associateBy { it.fqNameWhenAvailable?.asString() }
+        }
+        moduleFragment.transformChildrenVoid(object : IrElementTransformerVoidWithContext() {
+            private fun adapter(name: String) = localFunctions[name]?.singleOrNull()?.symbol ?: FqName(name).let {
+                pluginContext.referenceFunctions(CallableId(it.parent(),it.shortName())).singleOrNull()
+                    ?: error("Missing or overloaded kjs binding adapter $name")
+            }
+            private fun lowerBinding(call: IrCall, binding: KotlinBinding): IrExpression {
+                val target = adapter(checkNotNull(binding.target) { "Missing kjs plugin for "+binding.operation })
+                val start = call.startOffset
+                val end = call.endOffset
+                val context = binding.context != null
+                val offset = if (context) 2 else 1
+                check(call.arguments.size == offset + binding.parameters.size)
+                val params = target.owner.parameters
+                check(params.size == offset + (if (binding.scoped) 2 else 1) &&
+                    params[0].type.classFqName == inferId.asSingleFqName() &&
+                    (!context || params[1].type.classFqName?.asString() == binding.context) &&
+                    params.drop(offset).all { it.type is IrDynamicType } &&
+                    target.owner.returnType.classFqName?.asString() == binding.result) {
+                    "Invalid adapter ${binding.target} for ${binding.operation}"
+                }
+                val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
+                // FIR2IR has already ordered side effects for named arguments.
+                // A missing optional argument has no slot value and must not
+                // become a property with an explicit null/false value.
+                return builder.irBlock(resultType=call.type) {
+                    val receiver = irTemporary(checkNotNull(call.arguments[0]))
+                    val props = irTemporary(irCall(adapter("dev.kjs.bindings.newProps")))
+                    // An opted-in adapter may invoke a suspend callback inside
+                    // its own Job. Calling through JS first would start it in
+                    // EmptyCoroutineContext. Never infer this from JS arity.
+                    val modes = if (binding.scoped) irTemporary(irCall(adapter("dev.kjs.bindings.newProps"))) else null
+                    for ((i,param) in binding.parameters.withIndex()) {
+                        val value = call.arguments[offset+i] ?: continue
+                        if (modes!=null && binding.callbacks[param.text]?.scope=="context") {
+                            val suspended = suspendCallableName.matches(value.type.classFqName?.asString().orEmpty()) ||
+                                (value as? IrFunctionExpression)?.function?.isSuspend==true
+                            val mode = IrDynamicMemberExpressionImpl(start,end,dynamic,param.text,irGet(modes))
+                            +IrDynamicOperatorExpressionImpl(start,end,pluginContext.irBuiltIns.unitType,IrDynamicOperator.EQ).apply {
+                                this.receiver = mode
+                                arguments.add(builder.irBoolean(suspended))
+                            }
+                        }
+                        val key = binding.keys[param.text]
+                        val member = if (key==null) IrDynamicMemberExpressionImpl(start,end,dynamic,param.text,irGet(props))
+                            else IrDynamicOperatorExpressionImpl(start,end,dynamic,IrDynamicOperator.ARRAY_ACCESS).apply {
+                                this.receiver = irGet(props)
+                                arguments.add(builder.irString(key))
+                            }
+                        +IrDynamicOperatorExpressionImpl(start,end,pluginContext.irBuiltIns.unitType,IrDynamicOperator.EQ).apply {
+                            this.receiver = member
+                            arguments.add(value)
+                        }
+                    }
+                    +irCall(target).apply {
+                        arguments[0] = irGet(receiver)
+                        if (context) arguments[1] = checkNotNull(call.arguments[1])
+                        arguments[offset] = irGet(props)
+                        if (modes!=null) arguments[offset+1] = irGet(modes)
+                    }
+                }
+            }
+            override fun visitTypeOperator(expression: IrTypeOperatorCall): IrExpression {
+                super.visitTypeOperator(expression)
+                if (expression.operator != IrTypeOperator.INSTANCEOF && expression.operator != IrTypeOperator.NOT_INSTANCEOF ||
+                    expression.typeOperand.classFqName != inferId.asSingleFqName()) return expression
+                val start = expression.startOffset
+                val end = expression.endOffset
+                val key = CallSite(currentFile.fileEntry.name,start,end)
+                val name = checkNotNull(Inference.cli.classTests.remove(key)) { "Missing kjs constructor for $key" }
+                // An incremental fragment contains the edited Kotlin file
+                // alone. The external constructor can live in a clean file.
+                val ctor = localImports[name]?.getter ?: FqName(name).let { id ->
+                    pluginContext.referenceProperties(CallableId(id.parent(),id.shortName())).singleOrNull()?.owner?.getter
+                } ?: error("Missing external constructor $name for $key")
+                val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
+                return builder.irCall(adapter("dev.kjs.isJsInstance")).apply {
+                    arguments[0] = expression.argument
+                    arguments[1] = builder.irCall(ctor.symbol)
+                    arguments[2] = builder.irBoolean(expression.operator == IrTypeOperator.NOT_INSTANCEOF)
+                    arguments[3] = builder.irBoolean(expression.typeOperand.isNullable())
+                }
+            }
+
             override fun visitCall(expression: IrCall): IrExpression {
                 super.visitCall(expression)
                 val fn = expression.symbol.owner
+                if (fn.name.asString()=="jsObject" && fn.fqNameWhenAvailable?.asString()=="dev.kjs.jsObject") {
+                    val pairs = expression.arguments.singleOrNull() as? IrVararg ?: return expression
+                    val start = expression.startOffset
+                    val end = expression.endOffset
+                    val items = IrVarargImpl(start,end,pluginContext.irBuiltIns.arrayClass.typeWith(dynamic),dynamic)
+                    for (element in pairs.elements) {
+                        val pair = element as? IrCall ?: return expression
+                        if (pair.symbol.owner.fqNameWhenAvailable?.asString()!="kotlin.to") return expression
+                        val key = pair.arguments[0] as? IrConst ?: return expression
+                        if (key.value !is String) return expression
+                        items.elements.add(key)
+                        items.elements.add(checkNotNull(pair.arguments[1]))
+                    }
+                    val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
+                    return builder.irCall(adapter("dev.kjs.jsObjectData")).apply { arguments[0] = items }
+                }
                 val owner = fn.parent as? IrClass ?: return expression
                 if (owner.fqNameWhenAvailable?.asString() != "dev.kjs.jsinfer") return expression
                 val property = fn.correspondingPropertySymbol?.owner
@@ -29,7 +143,25 @@ internal class LowerJsMembers : IrGenerationExtension {
                 val start = expression.startOffset
                 val end = expression.endOffset
                 val get = property?.getter == fn
+                val origin = (fn.origin as? IrDeclarationOrigin.GeneratedByPlugin)?.pluginKey
+                if (origin is MemberKey && origin.action == "construct") {
+                    val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
+                    val values = IrVarargImpl(start,end,pluginContext.irBuiltIns.arrayClass.typeWith(dynamic),dynamic)
+                    for (value in expression.arguments.drop(1)) when (value) {
+                        is IrVararg -> values.elements.addAll(value.elements)
+                        null -> Unit
+                        else -> values.elements.add(value)
+                    }
+                    return builder.irCall(adapter("dev.kjs.constructJs")).apply {
+                        type = expression.type
+                        arguments[0] = checkNotNull(expression.arguments[0])
+                        arguments[1] = values
+                    }
+                }
                 if (fn.isOperator && name == "invoke") {
+                    val key = (fn.origin as? IrDeclarationOrigin.GeneratedByPlugin)?.pluginKey
+                    if (key is InvokeKey) return lowerBinding(expression,key.binding)
+                    check(fn.isExternal) { "Lost the binding for a projected invoke" }
                     val args = expression.arguments.drop(1)
                     val packed = args.lastOrNull() as? IrVararg
                     val callee = checkNotNull(expression.arguments.first())
@@ -65,15 +197,32 @@ internal class LowerJsMembers : IrGenerationExtension {
                         arguments.add(checkNotNull(expression.arguments[2]))
                     }
                 }
+                val rest = expression.arguments.lastOrNull() as? IrVararg
+                if (property==null && rest!=null && rest.elements.any { it is IrSpreadElement }) {
+                    val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
+                    return builder.irBlock(resultType=expression.type) {
+                        val target = irTemporary(checkNotNull(expression.arguments[0]))
+                        val method = IrDynamicMemberExpressionImpl(start,end,dynamic,name,irGet(target))
+                        +IrDynamicOperatorExpressionImpl(start,end,expression.type,IrDynamicOperator.INVOKE).apply {
+                            receiver = IrDynamicMemberExpressionImpl(start,end,dynamic,"apply",method)
+                            arguments.add(irGet(target))
+                            val values = IrVarargImpl(start,end,pluginContext.irBuiltIns.arrayClass.typeWith(dynamic),dynamic)
+                            for (arg in expression.arguments.drop(1).dropLast(1)) values.elements.add(checkNotNull(arg))
+                            values.elements.addAll(rest.elements)
+                            arguments.add(values)
+                        }
+                    }
+                }
                 val access = IrDynamicMemberExpressionImpl(start, end, if (get) expression.type else dynamic,
                     name, checkNotNull(expression.arguments.first()))
                 if (get) return access
                 return IrDynamicOperatorExpressionImpl(start, end, expression.type,
                     if (property == null) IrDynamicOperator.INVOKE else IrDynamicOperator.EQ).apply {
                     receiver = access
-                    for (arg in expression.arguments.drop(1)) {
-                        if (arg is IrVararg) arg.elements.forEach { arguments.add(it as IrExpression) }
-                        else arguments.add(checkNotNull(arg))
+                    for (arg in expression.arguments.drop(1)) when (arg) {
+                        null -> Unit // zero-argument call through a vararg FIR candidate
+                        is IrVararg -> arg.elements.forEach { arguments.add(it as IrExpression) }
+                        else -> arguments.add(arg)
                     }
                 }
             }

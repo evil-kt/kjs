@@ -5,10 +5,15 @@ import java.lang.invoke.MethodHandles
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicLong
 import org.jetbrains.kotlin.fir.FirSession
+import org.jetbrains.kotlin.fir.diagnostics.ConeDiagnostic
+import org.jetbrains.kotlin.fir.symbols.impl.FirClassLikeSymbol
+import org.jetbrains.kotlin.fir.symbols.FirBasedSymbol
+import org.jetbrains.kotlin.fir.analysis.checkers.context.CheckerContext
+import org.jetbrains.kotlin.fir.expressions.FirTypeOperatorCall
 import org.jetbrains.kotlin.fir.resolve.ScopeSession
 import org.jetbrains.kotlin.fir.scopes.FirTypeScope
-import org.jetbrains.kotlin.fir.types.ConeAttribute
-import org.jetbrains.kotlin.fir.types.ConeClassLikeType
+import org.jetbrains.kotlin.fir.types.*
+import org.jetbrains.kotlin.types.TypeCheckerState
 import org.jetbrains.kotlin.types.model.KotlinTypeMarker
 
 // K2 lives in the parent Kotlin plugin loader. The plugin owns the strong
@@ -26,6 +31,12 @@ internal object IdeaHooks {
         val lookup = MethodHandles.lookup()
         val bind = mapOf(
             "subtyping" to "org.jetbrains.kotlin.types.TypeCheckerState",
+            "dualDeclaration" to "org.jetbrains.kotlin.fir.resolve.ScopeUtilsKt",
+            "namedDiagnostic" to "org.jetbrains.kotlin.fir.resolve.ScopeUtilsKt",
+            "diagnosticPath" to "org.jetbrains.kotlin.diagnostics.AbstractKtDiagnosticWithParametersRenderer",
+            "typeDefaults" to "org.jetbrains.kotlin.fir.resolve.ScopeUtilsKt",
+            "expandAlias" to "org.jetbrains.kotlin.fir.resolve.ScopeUtilsKt",
+            "classTest" to "org.jetbrains.kotlin.fir.resolve.ScopeUtilsKt",
             "members" to "org.jetbrains.kotlin.fir.resolve.ScopeUtilsKt",
             "nullableUnion" to "org.jetbrains.kotlin.fir.resolve.ScopeUtilsKt"
         ).map { (name, owner) ->
@@ -42,11 +53,29 @@ internal object IdeaHooks {
         return true
     }
 
-    fun check_subtyping(original: Boolean?, sub: KotlinTypeMarker, sup: KotlinTypeMarker): Boolean? {
-        val result = subtyping(original,sub,sup)
+    fun check_subtyping(original: Boolean?, state: TypeCheckerState, sub: KotlinTypeMarker, sup: KotlinTypeMarker): Boolean? {
+        val result = subtyping(original,state,sub,sup)
         if (test && result == false && original == null) rejected.incrementAndGet()
         return result
     }
+
+    fun check_namedDiagnostic(builder:StringBuilder, type:ConeSimpleKotlinType, marker:String) =
+        namedDiagnostic(builder,type,marker)
+
+    fun check_diagnosticPath(message:String, diagnostic:org.jetbrains.kotlin.diagnostics.KtDiagnostic) =
+        diagnosticPath(message,diagnostic)
+
+    fun check_expandAlias(expanded: ConeKotlinType, input: ConeKotlinType, symbol: FirBasedSymbol<*>?) =
+        expandAlias(expanded,input,symbol)
+
+    fun check_typeDefaults(error: ConeDiagnostic?, args: MutableList<ConeTypeProjection>,
+                           alias: FirClassLikeSymbol<*>, path: List<FirQualifierPart>): ConeDiagnostic? =
+        typeDefaults(error,args,alias,path)
+
+    fun check_dualDeclaration(a: FirBasedSymbol<*>, b: FirBasedSymbol<*>): Boolean = dualDeclaration(a,b)
+
+    fun check_classTest(context: CheckerContext, expression: FirTypeOperatorCall): Boolean =
+        classTest(context,expression)
 
     fun check_members(base: FirTypeScope?, type: ConeClassLikeType, session: FirSession, scopes: ScopeSession): FirTypeScope? {
         val result = members(base,type,session,scopes)

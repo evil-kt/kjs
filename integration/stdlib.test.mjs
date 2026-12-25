@@ -65,11 +65,14 @@ test("shared ESM ABI across independent Kotlin/JS link jobs", async t=>{
     write(join(app,"kotlin.json"),environment(name))
   }
 
-  await t.test("npm provides the pinned official KLIB once and the link-only stub stays off the frontend path",async()=>{
+  await t.test("npm provides the pinned kjs KLIB once and the link-only stub stays off the frontend path",async()=>{
     const settings = projectAt(project("producer")).tools
     const tools = await provision(settings)
     assert.equal(tools.stdlib,join(dir,"dist/kotlin-stdlib-js.klib"))
     assert.deepEqual(tools.classpath,[tools.stdlib])
+    assert.equal(tools.stdlibAbi,"kjs-js-collections-v2")
+    const local = await provision({...settings,sharedStdlib:undefined})
+    assert.deepEqual(readFileSync(tools.stdlib),readFileSync(local.stdlib))
     await assert.rejects(provision({...settings,sharedStdlib:{...settings.sharedStdlib,klib:settings.sharedStdlib.layout}}),
       /does not match Kotlin/)
   })

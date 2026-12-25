@@ -35,8 +35,8 @@ export function developmentSession(root, env) {
     resolve()
   }))
   worker.on("error", error => { failure = error })
-  worker.on("message", ({ result, error, location }) => {
-    if (error) current.reject(Object.assign(error,{location}))
+  worker.on("message", ({ result, error, location, typeInputs }) => {
+    if (error) current.reject(Object.assign(error,{location,typeInputs}))
     else current.resolve(result)
     current = undefined
   })
@@ -60,7 +60,7 @@ export function compile(root = ".", options = {}) {
     const worker = new Worker(new URL("./worker.mjs", import.meta.url), {
       execArgv: [], workerData: { root: resolve(root), options },
     })
-    worker.once("message", ({ error, result, location }) => error ? reject(Object.assign(error,{location})) : accept(result))
+    worker.once("message", ({ error, result, location, typeInputs }) => error ? reject(Object.assign(error,{location,typeInputs})) : accept(result))
     worker.once("error", reject)
     worker.once("exit", code => reject(new Error("Build worker exited before returning output: " + code)))
   })

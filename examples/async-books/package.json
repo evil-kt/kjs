@@ -1,0 +1,13 @@
+{
+  "name": "@kjs-example/async-books",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "kjs check",
+    "demo": "kjs compile && node run.mjs"
+  },
+  "devDependencies": {
+    "kjs": "file:../.."
+  }
+}

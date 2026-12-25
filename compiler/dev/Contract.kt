@@ -35,3 +35,34 @@ internal fun KtPsiFactory.contract(text: String, bodyProperty: String?, bodyFact
     result.add(text.substring(start))
     return result
 }
+
+// Shared by the incremental ABI tracker and IDEA's unsaved PSI model.
+// The IR pass resolves the actual annotation symbols at compilation.
+internal fun KtAnnotated.hasJsMarker(id: String): Boolean {
+    if (annotationEntries.isEmpty()) return false
+    val simple = id.substringAfterLast('.')
+    return annotationEntries.any { annotation ->
+        val ref = annotation.typeReference?.text ?: return@any false
+        val head = ref.substringBefore('.')
+        val renamed = containingKtFile.importDirectives.firstOrNull {
+            it.importedName?.asString()==head && !it.isAllUnder
+        }?.importedFqName?.asString()
+        if (renamed!=null) renamed + ref.removePrefix(head)==id
+        else ref==id || (ref==simple && simple!="Ignore") || id.endsWith(".$ref") && '.' in ref
+    }
+}
+
+internal fun KtNamedDeclaration.publicJsMember(): Boolean =
+    !hasModifier(KtTokens.PRIVATE_KEYWORD) && !hasModifier(KtTokens.INTERNAL_KEYWORD) &&
+    !hasModifier(KtTokens.PROTECTED_KEYWORD) && !hasModifier(KtTokens.EXTERNAL_KEYWORD) &&
+    !hasModifier(KtTokens.EXPECT_KEYWORD) && !hasJsMarker("dev.kjs.JsIgnore") &&
+    !hasJsMarker("kotlin.js.JsExport.Ignore") &&
+    !(this is KtNamedFunction && typeParameters.any { it.hasModifier(KtTokens.REIFIED_KEYWORD) }) &&
+    !(this is KtClass && isAnnotation())
+
+internal fun KtNamedDeclaration.jsEntry(): Boolean {
+    if (parent !is KtFile || !publicJsMember()) return false
+    if (this !is KtClassOrObject && this !is KtNamedFunction && this !is KtProperty) return false
+    return !containingKtFile.hasJsMarker("dev.kjs.JsIgnore") ||
+        hasJsMarker("kotlin.js.JsExport") || containingKtFile.hasJsMarker("kotlin.js.JsExport")
+}

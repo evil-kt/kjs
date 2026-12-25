@@ -1,11 +1,13 @@
 // Invoked by the IDE only after project trust. The plugin owns stdin for
 // this process and never needs a global TS socket or a running Vite server.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { basename, join, sep } from "node:path"
+import { basename, dirname, join, relative, sep, posix } from "node:path"
 import { pathToFileURL } from "node:url"
 import { randomUUID } from "node:crypto"
 import { createInterface } from "node:readline"
+import { once } from "node:events"
 import { provision } from "../lib/toolchain.js"
+import { suspendLambdaExports } from "../lib/kotlin.js"
 import { projectApi } from "./api.mjs"
 import { importCatalog } from "./imports.mjs"
 import { prepareInputs, publish, compileEnvironment } from "./compile.mjs"
@@ -14,10 +16,54 @@ import { environmentsAt, selectProject, importSources } from "./project.mjs"
 import { globSync } from "tinyglobby"
 import { startInference } from "./service.mjs"
 import { startNavigation } from "./idea-navigation.mjs"
+import { documentAdapters, sourceProvider } from "./idea-references.mjs"
+import { referenceChannel } from "./idea-queries.mjs"
+
+// A file with no exports has no exporter in K2JS's manifest. Give it an
+// empty IDE-only module on initial sync so a first unsaved public declaration has
+// a stable TS document and both import routes. The CLI and Vite graphs
+// never see these placeholders. No draft text is written to these files.
+export function liveEntries(root,kotlin,out,entry) {
+  const result = JSON.parse(readFileSync(join(out,"kt-modules.json"),"utf8"))
+  const additions=[]
+  for (const source of kotlin) {
+    const file = relative(root,source).split(sep).join("/")
+    if (Object.hasOwn(result,file) || !file.endsWith(".kt") || file.includes("\\") ||
+        file.split("/").some(part=>!part || part===".." || part===".")) continue
+    const base = file.slice(0,-3)
+    const mirror = "kt/"+base+".d.kt.ts"
+    const module = "live/"+base+".mjs"
+    const target = join(out,"live",base+".d.mts")
+    const adapter = join(out,mirror)
+    mkdirSync(dirname(target),{recursive:true})
+    mkdirSync(dirname(adapter),{recursive:true})
+    writeFileSync(target,"type Nullable<T> = T | null | undefined\nexport {};\n",{flag:"wx"})
+    writeFileSync(adapter,"export * from "+JSON.stringify(posix.relative(posix.dirname(mirror),module))+";\n",{flag:"wx"})
+    result[file] = module
+    additions.push("export * from "+JSON.stringify("./"+module)+";")
+  }
+  if (additions.length) writeFileSync(join(out,entry),"\n"+additions.join("\n")+"\n",{flag:"a"})
+  return result
+}
+
+// Scope the IDE index to real application sources. TS handles its configured
+// JS/TS roots. Framework documents need an additional discovery step.
+function referenceSources(p, scripts) {
+  const patterns = p.roots.flatMap(dir => Object.keys(documentAdapters).map(ext =>
+    (relative(p.root,dir) || ".") + "/**/*" + ext))
+  const projected = globSync(patterns, {
+    cwd:p.root, absolute:true, ignore:p.exclude, followSymbolicLinks:false
+  })
+  return [...new Set([
+    ...scripts.filter(f => /\.[cm]?[jt]sx?$/.test(f) && !/\.d\.[cm]?ts$/.test(f)), ...projected
+  ])].filter(file => file.startsWith(p.root+sep) && !relative(p.root,file).split(sep)
+    .some(s => [".kjs",".kjs-idea","node_modules","dist"].includes(s)) &&
+    existsSync(file) && realpathSync(file)===file)
+}
 
 // IDEA owns each source tree once. When environments overlap, make the user's
 // selection the owner. The CLI still builds every requested variant.
-export async function openIdeaProject(root, send, additions) {
+export async function openIdeaProject(root, send, additions, messages) {
   const graph = environmentsAt(root)
   root = graph[0].root
   const selected = selectProject(graph, graph.find(p => p.name === process.env.KJS_IDEA_ENV)?.name)
@@ -34,6 +80,7 @@ export async function openIdeaProject(root, send, additions) {
   const marker = ".generated-by-kjs"
   const generation = randomUUID()
   const services = [], models = [], declarations = []
+  const providers = []
   const cache = join(root, ".kjs")
   mkdirSync(cache, { recursive: true })
   const work = mkdtempSync(join(cache, "idea-"))
@@ -47,6 +94,9 @@ export async function openIdeaProject(root, send, additions) {
     for (const dep of graph) if (required.has(dep)) await compileEnvironment({ ...dep, outputDir: undefined })
     for (const p of active) {
       const { kotlin, scripts } = importSources(p, { allowEmpty: true, idea:true, additions })
+      const candidates = messages ? referenceSources(p,scripts) : []
+      const reverse = ["library","application"].includes(p.kind) && p.tools.compilerOptions.generateDts &&
+        [...new Set([...scripts,...candidates])].some(f => /virtual:kotlin|\.kt["']/.test(readFileSync(f, "utf8")))
       const api = projectApi(p, undefined, {idea:true})
       const tools = await provision(p.tools)
       const scratch = join(work, p.name + "-build")
@@ -59,6 +109,15 @@ export async function openIdeaProject(root, send, additions) {
       cpSync(join(scratch, "bindings"), join(generated, "bindings"), { recursive: true })
       if (components.length) cpSync(join(scratch, "generated"), join(generated, "components"), { recursive: true })
       const types = join(sub, basename(p.types))
+      const bridges = p.imports.entries.flatMap(e=>{
+        const symbols = (api.symbols ?? []).filter(s=>s.alias===e.alias && s.source?.file)
+        const file = e.source ?? symbols[0]?.source.file
+        if (!file) return []
+        return [{generated:join(output,sub,"kotlin/bindings/Npm_"+e.alias+".kt"),file,
+          targets:symbols.map(s=>({name:s.export,...s.source}))}]
+      })
+      if (p.api) bridges.push({generated:join(output,sub,"kotlin/bindings/Local.kt"),file:p.api})
+      const consumers = reverse || bridges.length ? candidates : []
       if (existsSync(join(output, types))) cpSync(join(output, types), join(next, types))
       const service = tools.projection && !api.empty ? await startInference(api.header, api.base, api.context) : null
       if (service) services.push(service)
@@ -70,38 +129,55 @@ export async function openIdeaProject(root, send, additions) {
       })))].filter(file => !included.has(file) && !active.some(other =>
         other !== p && other.roots.some(source => file.startsWith(source + sep))))
       models.push({ module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
-        excluded,
+        excluded, consumers, bridges, reverse,
         generated: join(output, sub, "kotlin"), libraries: tools.classpath.filter(lib => !modules.some(dep => dep.klib === lib)),
-        options: tools.compilerOptions, typescript: { fallback: p.fallback }, modules: modules.map(dep => dep.name),
+        options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},
+        typescript: { fallback: p.fallback }, modules: modules.map(dep => dep.name),
         packages: p.tools.packages.map(pkg => pkg.manifest), hmr: tools.hmr,
-        watch: [...new Set([...p.watches, ...api.inputs])], dependsOn: p.dependsOn, friends: p.friends,
+        watch: [...new Set([...p.watches,...api.inputs,...(api.context.snapshotInputs ?? []),...p.imports.resources])],
+        dependsOn: p.dependsOn, friends: p.friends,
         processors: tools.processors, compilerPlugins: tools.plugins,
         bindings: api.files.map(f => basename(f)), components: components.length })
-      if (["library", "application"].includes(p.kind) && tools.compilerOptions.generateDts &&
-          scripts.some(f => /virtual:kotlin|\.kt["']/.test(readFileSync(f, "utf8")))) {
+      let available = false
+      if (reverse) {
         declarations.push(async () => {
           const out = join(scratch, "types")
           await compileWithInference(api, [...kotlin, ...components], p.module, scratch, out, { ...tools, tools, kind: p.kind })
           const path = join(output, types)
           if (readFileSync(join(output, marker), "utf8") === generation) {
+            const entries = p.perFile && messages ? liveEntries(p.root,kotlin,out,basename(p.types)) : {}
             if (p.perFile) {
               for (const child of globSync(["**/*.d.mts","kt/**/*.d.kt.ts"],{cwd:out})) {
                 if (child !== basename(p.types)) cpSync(join(out,child),join(output,sub,child))
               }
             }
             renameSync(join(out, basename(p.types)), path)
-            send({ event: "types", module: p.name, path })
+            let layout
+            if (messages) {
+              const provider = sourceProvider(p,consumers,path,entries)
+              providers.push(provider)
+              layout = provider.layout
+              available = true
+            }
+            send({ event: "types", module: p.name, path, layout })
           }
         })
       }
+      if (messages && (reverse || consumers.length)) declarations.push(async () => {
+        if (!available) providers.push(sourceProvider(p,consumers,null,{}, {missing:reverse}))
+      })
     }
     if (process.env.KJS_IDEA_NAVIGATION === "1") {
       services.push(await startNavigation(next,new Set(models.flatMap(m=>m.files)),send))
     }
     publish(next, output, work)
-    send({ event: "model", projection: "ts-view-1", ...models[0], models, selected: selected.name, environments: graph.map(p => p.name) })
+    send({ event: "model", projection: "ts-view-2", ...models[0], models, selected: selected.name, environments: graph.map(p => p.name) })
     for (const emit of declarations) {
       try { await emit() } catch (error) { send({ event: "diagnostic", message: error.message }) }
+    }
+    if (messages) {
+      services.push(referenceChannel(messages,send,providers))
+      send({event:"referencesReady"})
     }
     return { close }
   } catch (error) {
@@ -114,6 +190,7 @@ export async function openIdeaProject(root, send, additions) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const send = data => console.log("KJS_IDEA " + JSON.stringify(data))
+  const lines = createInterface({input:process.stdin})
   const closed = new Promise(resolve => {
     process.stdin.once("end", resolve)
     process.stdin.once("error", resolve)
@@ -122,16 +199,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     process.stdin.resume()
   })
   try {
-    let additions
-    if (process.env.KJS_IDEA_IMPORTS === "1") {
-      const lines = createInterface({input:process.stdin})
-      for await (const line of lines) {
-        additions = new Map(Object.entries(JSON.parse(line)))
-        break
-      }
-      process.stdin.resume()
-    }
-    const service = await openIdeaProject(process.cwd(), send, additions)
+    const additions = process.env.KJS_IDEA_IMPORTS==="1" ?
+      new Map(Object.entries(JSON.parse((await once(lines,"line"))[0]))) : undefined
+    const service = await openIdeaProject(process.cwd(), send, additions,process.env.KJS_IDEA_REFERENCES==="1"?lines:undefined)
     await closed
     await service.close()
   } catch (e) {

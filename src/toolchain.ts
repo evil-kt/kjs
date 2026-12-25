@@ -5,7 +5,8 @@ import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { extract } from "tar"
-import { inspectLibrary, libraryProjection, uniqueLibraries, type Artifact, type KotlinPackages } from "./packages.js"
+import { inspectLibrary, legacyCollectionHierarchies, libraryProjection, libraryRuntime, uniqueLibraries, type Artifact, type KotlinPackages } from "./packages.js"
+import { nativeAbi, nativeKey, nativeStdlib, nativeVersion } from "./native-stdlib.js"
 
 export interface CompilerSettings {
   version?: string
@@ -32,9 +33,12 @@ export interface ToolchainOptions {
   kspOptions?: Record<string, string>
   compilerPluginOptions?: Record<string, Record<string, string>>
   moduleLibraries?: string[]
-  sharedStdlib?: { name: string, version: string, klib: string, layout: string, js: string, manifest: string, digest: string }
+  sharedStdlib?: { name: string, version: string, klib: string, layout: string, js: string, manifest: string, digest: string,
+    unitCompletion?: boolean }
   friends?: string[]
   projection?: boolean
+  /** Only for compiler comparison fixtures. Normal builds select by target. */
+  upstreamStdlib?: boolean
   /** Additional JS libraries as "group:artifact:version": "<sha256>". */
   libraries?: Record<string, string>
 }
@@ -127,10 +131,10 @@ export function mavenArtifact(id: string, hash: string) {
 // These symbols must have exactly one owner in the entire link graph. Never
 // compile the marker source with a user's plugins, friends or dependencies.
 function markers(java: string, compiler: string[], stdlib: string, version: string) {
-  const source = fileURLToPath(new URL("../tool/JsSignature.kt", import.meta.url))
+  const sources = ["JsSignature.kt","Promise.kt","Interop.kt"].map(name=>fileURLToPath(new URL("../tool/"+name, import.meta.url)))
   const module = "dev.kjs.runtime"
   const cache = join(cacheRoot, "markers", version)
-  const dest = join(cache, sha(readFileSync(source)))
+  const dest = join(cache, sha(Buffer.concat([...sources.map(path=>readFileSync(path)),Buffer.from(inspectLibrary(stdlib).sha256)])))
   const path = join(dest, module + ".klib")
   if (!existsSync(path)) {
     mkdirSync(cache, { recursive: true })
@@ -138,7 +142,7 @@ function markers(java: string, compiler: string[], stdlib: string, version: stri
     try {
       const result = spawnSync(java, ["--enable-native-access=ALL-UNNAMED", "-cp", compiler.join(delimiter),
         "org.jetbrains.kotlin.cli.js.K2JSCompiler", "-libraries", stdlib, "-target", "es2015", "-module-kind", "es",
-        "-ir-output-dir", stage, "-ir-output-name", module, source], { encoding: "utf8" })
+        "-ir-output-dir", stage, "-ir-output-name", module, "-Xallow-kotlin-package", ...sources], { encoding: "utf8" })
       if (result.error) throw result.error
       if (result.status !== 0) throw new Error("Cannot build kjs markers\n" + result.stdout + result.stderr)
       const built = inspectLibrary(join(stage, module + ".klib"))
@@ -162,6 +166,9 @@ export async function provision(options: ToolchainOptions = {}) {
   validateVersions(options)
   const packages = options.packages ?? []
   const kotlinVersion = options.kotlin ?? versions.kotlin
+  const includeStdlib = options.platforms?.includes("kotlin") ?? true
+  const native = includeStdlib && kotlinVersion === nativeVersion && !options.upstreamStdlib && options.compilerOptions?.target !== "es5"
+  const stdlibAbi = native ? nativeAbi : "kotlin-js-" + kotlinVersion
   const profile = lock.compilers[kotlinVersion]
   const processors = packages.flatMap(pkg => pkg.processors.map(f => f.path))
   const plugins = packages.flatMap(pkg => pkg.compilerPlugins.map(f => f.path))
@@ -188,9 +195,11 @@ export async function provision(options: ToolchainOptions = {}) {
       const name = id.split(":")[1]
       if (name === "kotlin-stdlib-js" && options.sharedStdlib) {
         const lib = inspectLibrary(options.sharedStdlib.klib)
-        if (lib.sha256 !== hash) throw new Error("npm stdlib KLIB does not match Kotlin " + kotlinVersion)
+        const runtime = libraryRuntime(lib.path)
+        if (lib.module !== "kotlin" || (native ? runtime.abi !== nativeAbi || runtime.source !== nativeKey : lib.sha256 !== hash))
+          throw new Error("npm stdlib KLIB does not match Kotlin " + kotlinVersion + " / " + stdlibAbi + ". Rebuild the shared runtime.")
         files.set(name, lib.path)
-      } else files.set(name, await mavenArtifact(id, hash))
+      } else if (name !== "kotlin-stdlib-js" || !native) files.set(name, await mavenArtifact(id, hash))
     }
   }
   const [java] = await Promise.all([runtime(options.runtime ?? "system"), ...Array.from({ length: 4 }, download)])
@@ -202,15 +211,25 @@ export async function provision(options: ToolchainOptions = {}) {
   const compiler = ["kotlin-compiler-embeddable", "kotlin-build-tools-api", "kotlin-stdlib",
     "kotlin-daemon-embeddable", "kotlin-reflect", "kotlinx-coroutines-core-jvm", "annotations"].map(get)
   if (files.has("kotlin-script-runtime")) compiler.push(get("kotlin-script-runtime"))
-  const stdlib = get("kotlin-stdlib-js")
+  const stdlib = native && !options.sharedStdlib ? await nativeStdlib(cacheRoot,java,compiler,verified) : get("kotlin-stdlib-js")
   const libs = [...(options.platformLibraries ?? []), ...packages.flatMap(pkg => pkg.libraries),
     ...Object.keys(options.libraries ?? {}).map(key => inspectLibrary(get(key.split(":")[1])))]
   if (options.platforms?.includes("dom") && !libs.some(f => f.sha256 === profile.dom.sha256)) {
     libs.push(inspectLibrary(await mavenArtifact(profile.dom.id, profile.dom.sha256)))
   }
-  const includeStdlib = options.platforms?.includes("kotlin") ?? true
   libs.push(...(options.moduleLibraries ?? []).map(inspectLibrary))
-  if (includeStdlib && (options.projection !== false || libs.some(f => libraryProjection(f.path)))) {
+  if (includeStdlib) for (const lib of libs) {
+    const { abi } = libraryRuntime(lib.path)
+    if (abi && abi !== stdlibAbi)
+      throw Error(`Incompatible KLIB ${lib.module} from ${lib.path} requires stdlib ABI ${abi}, selected ${stdlibAbi}. Rebuild the dependency.`)
+    if (!abi && native) {
+      const assumptions = legacyCollectionHierarchies(lib)
+      if (assumptions.length)
+        console.warn(`[kjs] Legacy KLIB ${lib.module} from ${lib.path} may assume ${assumptions.join(", ")}. ` +
+          `With ${nativeAbi} the implementations extend JS Array, Map or Set. Rebuild using collection interfaces.`)
+    }
+  }
+  if (includeStdlib && (options.projection !== false || libs.some(f => libraryProjection(f.path) || libraryRuntime(f.path).usesRuntime))) {
     libs.push(markers(java, compiler, stdlib, kotlinVersion))
   }
   const classpath = uniqueLibraries([...(includeStdlib ? [inspectLibrary(stdlib)] : []), ...libs]).map(f => f.path)
@@ -220,7 +239,7 @@ export async function provision(options: ToolchainOptions = {}) {
     ksp.push(...["symbol-processing-aa-embeddable", "symbol-processing-api",
       "symbol-processing-common-deps", "kotlin-stdlib"].map(get))
   }
-  return { java, compiler, kotlinVersion, stdlib, sharedStdlib:options.sharedStdlib, libraries, classpath, includeStdlib, processors, plugins, ksp, hmr,
+  return { java, compiler, kotlinVersion, stdlib, stdlibAbi, sharedStdlib:options.sharedStdlib, libraries, classpath, includeStdlib, processors, plugins, ksp, hmr,
     compilerOptions: options.compilerOptions ?? {}, compilerPluginOptions: options.compilerPluginOptions ?? {},
     kspOptions: options.kspOptions ?? {}, friends: options.friends ?? [], projection: options.projection ?? true }
 }

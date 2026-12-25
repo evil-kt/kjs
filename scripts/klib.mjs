@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { create, extract } from "tar"
+import { nativeFile, nativeKey } from "../lib/native-stdlib.js"
 
 const root = resolve(import.meta.dirname, "..")
 const examples = join(root, "examples/klib")
@@ -36,6 +37,10 @@ function packLibrary(name, vendor, tool) {
     pkg.devDependencies[stdlib.name] = "file:" + join(vendor,runtimeFile)
     write(cwd, pkg)
     npm(cwd, ...install, "--package-lock=false")
+    // Both archives are installed together only on the producer side.
+    const embedded = join(cwd,"node_modules/kjs/compiler/stdlib/dist",nativeKey,nativeFile)
+    const shared = join(cwd,"node_modules",stdlib.name,stdlib.kjsStdlib.klib)
+    assert.ok(readFileSync(embedded).equals(readFileSync(shared)), "embedded and shared KLIBs must match")
     execFileSync(process.execPath, ["node_modules/kjs/bin/kjs.mjs", "compile"], { cwd, stdio: "inherit" })
     const path = "dist/" + name + ".klib"
     const hash = createHash("sha256").update(readFileSync(join(cwd, path))).digest("hex")
@@ -54,6 +59,9 @@ function packLibrary(name, vendor, tool) {
 export function stageConsumer(project, { reference = false } = {}) {
   const vendor = join(project, "vendor")
   mkdirSync(vendor, { recursive: true })
+  // This harness already built the CLI, so it skips npm's prepack script.
+  // Stage the same inline KLIB even on the first pack from a clean checkout.
+  execFileSync(process.execPath,[join(root,"scripts/prepare-stdlib.mjs")],{cwd:root,stdio:"inherit"})
   const tool = join(vendor, npm(root, "pack", "--silent", "--ignore-scripts", "--pack-destination", vendor).trim())
   execFileSync(process.execPath,[join(root,"packages/stdlib/pack.mjs"),vendor,...(reference?["--reference"]:[])],{cwd:root,stdio:"inherit"})
   for (const name of ["records", "lookup"]) packLibrary(name, vendor, tool)

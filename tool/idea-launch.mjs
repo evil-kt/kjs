@@ -23,6 +23,13 @@ const kotlinHome = join(home, "plugins/Kotlin/kotlinc")
 if (!["idea", "build", "run", "run-jso", "run-types", "run-klib", "test"].includes(mode)) throw new Error("Invalid IDEA mode " + mode)
 const test = mode === "test"
 const overlay = test && process.env.KJS_TEST_OVERLAY === "1"
+const bindings = test && process.env.KJS_TEST_BINDINGS === "1"
+const store = test && process.env.KJS_TEST_STORE === "1"
+const coroutines = test && process.env.KJS_TEST_COROUTINES === "1"
+const collections = test && process.env.KJS_TEST_COLLECTIONS === "1"
+const diagnostics = test && process.env.KJS_TEST_DIAGNOSTICS === "1"
+const live = test && process.env.KJS_TEST_LIVE === "1"
+const references = test && (live || process.env.KJS_TEST_REFERENCES === "1")
 const query = ["run","test"].includes(mode) && ["query","directory"].includes(process.env.KJS_QUERY_DEMO) ? process.env.KJS_QUERY_DEMO : null
 const environments = mode === "test" && process.env.KJS_TEST_ENVIRONMENTS === "1"
 const jso = mode === "test" && process.env.KJS_TEST_JSO === "1"
@@ -42,14 +49,22 @@ function invoke(exe, args, options = {}) {
   if (result.status !== 0) throw new Error(exe + " failed: " + (result.signal ?? result.status))
 }
 const paths = dir => readdirSync(join(root,dir), {recursive: true}).filter(n => n.endsWith(".kt")).map(n => join(dir, n))
-const sdk = ["lib", "plugins/java/lib", "plugins/java/lib/modules", "plugins/Kotlin/lib", "plugins/Kotlin/lib/modules"]
+const javascript = existsSync(join(home,"plugins/javascript-plugin/lib/modules/intellij.javascript.backend.jar"))
+if (live && !javascript) throw Error("Live TS tests require the bundled JavaScript plugin")
+const sdk = ["lib", "plugins/java/lib", "plugins/java/lib/modules", "plugins/Kotlin/lib", "plugins/Kotlin/lib/modules",
+    "plugins/javascript-plugin/lib","plugins/javascript-plugin/lib/modules"]
   .map(d => join(home, d)).filter(d => existsSync(d)).flatMap(d =>
     readdirSync(d).filter(n => n.endsWith(".jar")).map(n => join(d, n)))
 const sources = [...paths("compiler/fir").filter(path => !path.endsWith("/JsFileIndex.kt")),
-  "compiler/dev/Contract.kt", ...paths("idea/src"), ...(test ? paths("idea/test") : [])]
+  "compiler/dev/Contract.kt", ...paths("idea/src"),
+  ...(test ? [...paths("idea/test-support"), ...paths(live?"idea/live-test/src":"idea/test")] : [])]
+  .filter(path=>javascript || !path.endsWith("/IdeaTypeScript.kt"))
 const fingerprint = createHash("sha256").update(home + info.buildNumber + info.minRequiredJavaVersion)
 for (const src of sources) fingerprint.update(src).update(read(join(root,src)))
 let xml = read(join(root,"idea/resources/META-INF/plugin.xml"))
+const tsDescriptor = read(join(root,"idea/resources/META-INF/kjs-typescript.xml"))
+if (javascript) fingerprint.update(tsDescriptor)
+else xml = xml.replace(/<depends optional="true" config-file="kjs-typescript.xml">JavaScript<\/depends>/,"")
 if (test) xml = xml.replace('<extensions defaultExtensionNs="com.intellij">',
   '<extensions defaultExtensionNs="com.intellij"><appStarter id="kjsImportTest" implementation="dev.kjs.query.ShelfStarter"/>')
 const key = fingerprint.update(xml).digest("hex")
@@ -65,6 +80,7 @@ if (!existsSync(stamp) || !existsSync(jar) || read(stamp) !== key) {
     "-cp", join(kotlinHome, "lib/*"), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
     "-jvm-target", String(info.minRequiredJavaVersion), "-classpath", sdk.join(delimiter), "-d", classes, ...sources])
   writeFileSync(join(classes, "META-INF/plugin.xml"), xml)
+  if (javascript) writeFileSync(join(classes,"META-INF/kjs-typescript.xml"),tsDescriptor)
   rmSync(jar, { force: true })
   invoke("zip", ["-q", "-r", jar, "."], { cwd: classes })
   writeFileSync(stamp, key)
@@ -77,7 +93,7 @@ if (mode === "build") {
 } else {
   const launch = info.launch.find(l => l.arch === (process.arch === "arm64" ? "aarch64":"amd64")) ?? info.launch[0]
   const vmOptions = launch.additionalJvmArguments.map(a => a.replaceAll("$APP_PACKAGE",dirname(home)).replaceAll("$IDE_HOME",home))
-  const demo = join(root, klib ? "examples/klib/consumer" : typeSystem ? "examples/type-system" : jso || mode === "run-jso" ? "examples/kvue-jso" : environments ? "examples/environments" : "examples/kvue-vite")
+  const demo = join(root, coroutines ? "examples/async-books" : collections ? "examples/native-collections" : diagnostics ? "integration/diagnostics" : store ? "examples/native-store" : references ? "examples/idea-references" : bindings ? "examples/vue-bindings" : klib ? "examples/klib/consumer" : typeSystem ? "examples/type-system" : jso || mode === "run-jso" ? "examples/kvue-jso" : environments ? "examples/environments" : "examples/kvue-vite")
   let project = path ? resolve(path) : mode === "run-jso" || mode === "run-types" || klib ? join(demo, "kotlin.json") : demo
   if (mode === "idea") project = resolve(path || ".")
   if (query && !test) {
@@ -102,7 +118,11 @@ if (mode === "build") {
       "org.jetbrains.plugins.gradle", "intellij.ktor"]) plugins.add(id)
     writeFileSync(disabled, [...plugins].join("\n") + "\n")
     const temp = mkdtempSync(join(tmpdir(), "kjs-idea-"))
-    project = join(temp, klib ? "shelf-klib" : typeSystem ? "shelf-types" : jso ? "shelf-jso" : environments ? "shelf-environments" : "shelf-standalone")
+    project = join(temp, store ? "shelf-store" : references ? "shelf-references" : bindings ? "shelf-bindings" : klib ? "shelf-klib" : typeSystem ? "shelf-types" : jso ? "shelf-jso" : environments ? "shelf-environments" : "shelf-standalone")
+    if (live) project = join(temp,"shelf-live")
+    if (diagnostics) project = join(temp,"shelf-diagnostics")
+    if (coroutines) project = join(temp,"shelf-coroutines")
+    if (collections) project = join(temp,"shelf-collections")
     if (overlay) {
       project = join(temp,"shelf-overlay")
       const {stageShelf} = await import("../scripts/shelf-project.mjs")
@@ -123,11 +143,33 @@ if (mode === "build") {
       // module, even when the launcher is invoked in an unrelated directory.
       invoke(process.execPath, [join(project,"node_modules/kjs/bin/kjs.mjs"),"idea","--prepare"], { cwd:project })
     } else {
-      const files = jso || typeSystem ? ["src"] : environments ? ["base.json", "host.json", "host.d.ts", "cli", "shared", "web"] : ["src", "vendor"]
-      if (jso) cpSync(join(root, "examples/kvue-vite/vendor"), join(temp, "kvue-vite/vendor"), { recursive: true })
+      const files = diagnostics ? ["src","edits.txt"] : bindings ? ["src","adapter"] : jso || typeSystem || references || store || collections || coroutines ? ["src"] : environments ? ["base.json", "host.json", "host.d.ts", "cli", "shared", "web"] : ["src", "vendor"]
+      if (jso || bindings) cpSync(join(root, "examples/kvue-vite/vendor"), join(temp, "kvue-vite/vendor"), { recursive: true })
       for (const file of ["kotlin.json", ...files]) cpSync(join(demo, file), join(project, file), {recursive:true})
-      if (!jso && !typeSystem && !environments)
+      if (live) {
+        cpSync(join(demo,"tsconfig.json"),join(project,"tsconfig.json"))
+        const labels=join(project,"src/labels.ts"), book=join(project,"src/Book.kt")
+        writeFileSync(labels,read(labels)+'\nexport async function previewBook() {return {id: 1, title: "TS"} as const}\n'+
+          'export async function otherBook() {return {id: 1, isbn: "2"} as const}\n')
+        writeFileSync(book,read(book).replace("import local.labels.decorate","import local.labels.decorate\nimport local.labels.previewBook\nimport local.labels.otherBook"))
+        for (const file of ["probe.ts","Summary.kt"]) cpSync(join(root,"idea/live-test/fixtures",file),join(project,"src",file))
+        if (process.env.KJS_LIVE_MODULE==="1") {
+          const config=join(project,"kotlin.json")
+          const options=JSON.parse(read(config))
+          delete options.compilerOptions
+          writeFileSync(config,JSON.stringify(options,null,2))
+          for (const name of ["probe.ts","catalog.ts","BookCard.vue","reader.js"]) {
+            const file=join(project,"src",name)
+            writeFileSync(file,read(file).replace(/\.\/(?:Book|Summary|Reader)\.kt/g,"virtual:kotlin"))
+          }
+        }
+      }
+      if (!diagnostics && !store && !collections && !coroutines && !references && !bindings && !jso && !typeSystem && !environments)
         writeFileSync(join(project,"src/extra.js"),"export function additional() { return 1 }\n")
+      if (store) {
+        writeFileSync(join(project,"src/reexport.ts"),'export { default as Catalog } from "./store.js"; export type { Book as Reading } from "./store.js"\n')
+        writeFileSync(join(project,"src/extra.ts"),'export interface More { readonly isbn: string }\nexport interface Book { readonly edition: string }\n')
+      }
       if (typeSystem) {
         const manifest = join(project,"kotlin.json")
         const options = JSON.parse(read(manifest))
@@ -152,6 +194,11 @@ fun invalid() = choose(false)
       }
       invoke("npm", ["pack", "--silent", "--pack-destination", temp])
       const sample = JSON.parse(read(join(demo, "package.json")))
+      if (store) {
+        sample.devDependencies.vue = "3.5.44"
+        const {stageStoreLibrary}=await import("../scripts/idea-store.mjs")
+        await stageStoreLibrary(project,sample)
+      }
       sample.devDependencies.kjs = "file:../kjs-" + pkg.version + ".tgz"
       writeFileSync(join(project, "package.json"), JSON.stringify(sample, null, 2))
       invoke("npm", ["install", "--no-fund", "--no-audit", "--ignore-scripts", "--package-lock=false"], {cwd:project})
@@ -172,6 +219,7 @@ fun invalid() = choose(false)
     "-Dide.no.platform.update=true", "-Dsplash=false","-Dfile.encoding=UTF-8",
     "-Djava.nio.file.spi.DefaultFileSystemProvider=com.intellij.platform.core.nio.fs.MultiRoutingFileSystemProvider",
     ...(test ? ["-Djava.awt.headless=true"] : []),
+    ...(live && process.env.KJS_LIVE_CONTROL==="1" ? ["-Dtypescript.service.geterr.delayMs=0"] : []),
     "-cp", launch.bootClassPathJarNames.map(n=>join(home,"lib",n)).join(delimiter),launch.mainClass,
     ...(test ? ["kjsImportTest"] : []), project]
   const env = {...process.env, KJS_NODE: process.execPath}
@@ -200,6 +248,11 @@ fun invalid() = choose(false)
       console.log("[idea] Vue calls with JVM type checking",vue.length)
     }
     // Add the TypeScript editor config only after IDEA imported the bare manifest.
+    if (references && !live) {
+      cpSync(join(project,".kjs/renamed"),join(project,"src"),{recursive:true})
+      invoke(process.execPath,[join(project,"node_modules/kjs/bin/kjs.mjs"),"check","--force"],{cwd:project})
+      console.log("[references] renamed sources pass Kotlin and TypeScript checks")
+    }
     if (klib) {
       const log = read(env.KJS_INFERENCE_TRACE).trim().split("\n").map(l => l.split("\t"))
       for (const fn of ["record", "field", "describe"]) {
@@ -208,7 +261,7 @@ fun invalid() = choose(false)
       if (log.some(([,route]) => !["local", "cache"].includes(route))) throw Error("Unexpected KLIB route " + JSON.stringify(log))
       console.log("[idea] KLIB calls resolved locally, no TS queries")
     }
-    if (!overlay && !query && !environments && !jso && !typeSystem && !klib) {
+    if (!diagnostics && !store && !collections && !coroutines && !references && !bindings && !overlay && !query && !environments && !jso && !typeSystem && !klib) {
       cpSync(join(demo,"tsconfig.json"),join(project,"tsconfig.json"))
       invoke(process.execPath, [join(project,"node_modules/typescript/bin/tsc"), "--noEmit"], {cwd:project})
       console.log("[idea] standalone package and reverse TS imports passed")

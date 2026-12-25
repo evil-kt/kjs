@@ -1,6 +1,8 @@
 # kjs 技术路线与设计取舍
 
-当前原型 `0.26.0-transparent.1`。任务状态、优先级与依赖统一维护在 [TODO.md](TODO.md)。本文记录设计方向和仍需决定的语义，实验边界见[互操作排查记录](docs/interop-findings.md)。
+[evil-kt 公共核心的设计边界](docs/evil-kt-core.md)记录 kjs、kgo 与 KSharp 的长期分工。本轮先补齐[跨模块互操作、标准库与运行时](docs/interop-round.md)，继续以 IntelliJ IDEA 的原生跨语言体验为目标。先在 kjs 内用实际用例验证来源、引用、版本与重构边界，公共库提取另行决策。
+
+当前原型 `0.35.0-exports.1`。任务状态、优先级与依赖统一维护在 [TODO.md](TODO.md)。本文记录设计方向和仍需决定的语义，实验边界见[互操作排查记录](docs/interop-findings.md)。
 
 **让 Kotlin 能自然地调用 JavaScript，也让 JavaScript 能直接使用 Kotlin 生成的值。** 前端统一类型检查，运行时优先消除对象和集合的额外转换。两条线可以并行推进。KVUE 和 ElTable 只用于评估。
 
@@ -17,9 +19,13 @@
 | 方向 | 已有能力 | 尚未打通 |
 | --- | --- | --- |
 | 工程与工具链 | [kotlin.json](examples/environments/kotlin.json) 单环境或数组、平台组合、插件筛选、KLIB 依赖及 friends。已锁定 Kotlin 2.4.21、2.5.0 和 TS 6 | 跨模块同形接口的赋值兼容和热替换仍需细化 |
-| npm 与 KVUE | [KVUE 本地包](packages/kvue/package.json) 声明 KLIB、处理器、插件和 DOM 需求。[书架](examples/kvue-vite/kotlin.json) 通过 Kotlin import 引用本地 JS/TS 和 Vue | 默认导出、纯类型导入、跨语言自动导入仍待补齐 |
-| 类型投影 | [本地求值和回退](docs/type-system.md)已覆盖有限映射、重载与回调、异形记录公共字段、可选字段、访问器及按需成员。IDEA 会按期望类型提示嵌套键 | `jsinfer` 是标记接口。KVUE 原函数仍返回 `dynamic`，需由适配函数提供契约。跨模块和反向声明见下一节 |
-| Vite 和 IDEA | 具名虚拟模块、`vite.config.kt` 引导、[直接导入 `.kt`](docs/kt-imports.md)、[跨文件热更新](docs/abi-invalidation.md)、[源码增删移动与类成员失效](docs/source-tree.md)、常驻 FIR/IR、IDEA 分环境导入和分析 | 跨语言导航、跨进程复用、跨 KLIB 失效范围待做 |
+| npm 与 KVUE | [KVUE 本地包](packages/kvue/package.json) 声明 KLIB、处理器、插件和 DOM 需求。[书架](examples/kvue-vite/kotlin.json) 通过 Kotlin import 引用本地 JS/TS 和 Vue | 见[命名类型](docs/named-types.md)。编辑器全局符号搜索和自动插入导入仍待补齐 |
+| [插件提供的调用能力](docs/binding-plugins.md) | [混编示例](examples/vue-bindings) 通过 npm 插件识别 `BookCard.vue` 的默认导出。KotlinBinding 和 TsView 在变量、泛型和 KLIB 间传递调用签名，IR 转为 KVUE 节点 | 已覆盖插件重载、泛型 Props 和事件、Slots、模型、实例引用及别名。复杂宏和模板检查仍由 Vue 工具负责 |
+| 类型投影 | [本地求值和回退](docs/type-system.md)已覆盖有限映射、重载与回调、异形记录公共字段、可选字段、访问器及按需成员。IDEA 会按期望类型提示嵌套键，CLI 与 IDEA 的[结构诊断](docs/type-system.md#投影错误如何定位)显示字段和路径 | `jsinfer` 是标记接口。KVUE 原函数仍返回 `dynamic`，需由适配函数提供契约。跨模块和反向声明见下一节 |
+| IDEA | 分环境导入、TS 投影和补全。[未保存的 Kotlin 导出](docs/live-typescript.md)可直接更新 TS 补全和诊断。[跨语言引用示例](examples/idea-references)支持双向跳转、查找用法、重命名 Kotlin 属性和整体撤销 | 更多导出形式、复杂继承、跨环境及跨包来源、编辑冲突处理 |
+| Vite | 具名虚拟模块、`vite.config.kt` 引导、[直接导入 `.kt`](docs/kt-imports.md)、[跨文件热更新](docs/abi-invalidation.md)、[源码增删移动与类成员失效](docs/source-tree.md)、常驻 FIR/IR | 跨进程复用、跨 KLIB 失效范围待做 |
+| [协程与 Promise](docs/coroutines.md) | 挂起导出、显式等待、按调用点选择异步回调。可选 npm 包提供任务作用域、取消和异步迭代 | 独立链接图之间不保证共享调度器。传统 ES5 状态机的挂起 Lambda 导出仍受上游限制 |
+| TS 推断服务 | 常驻工作线程按内容复用[文件快照](benchmarks/ts-snapshots/README.md)，声明替换失败时保留上一版编译结果 | 多个独立调用的合并请求、跨工程共享依赖 |
 
 ## 语言和运行时
 
@@ -52,44 +58,53 @@
 | RT-02 [Tree Shaking](docs/shared-stdlib.md#tree-shaking) | 将类与自身初始化绑定，保留完整 ESM 导出 | 单个共享模块、三组 Vite 产物大小、元数据与伴生对象回归 |
 | RT-03a [KVUE 书架](benchmarks/kvue-stdlib.md) | 共享运行时复用常驻 FIR 与 IR，开发时提供稳定的模块入口 | 生产包体积、单文件修改、浏览器回执和未保存草稿 |
 
-后续仍要区分同形接口的结构兼容和 Kotlin 的名义类型身份，完善开发服务依赖替换时的失效与诊断。依赖外部声明的递归引用、重载、品牌与按需成员见 KL-05。更多声明位置与运行时参数适配见 KL-07。
+[后续验收](docs/interop-round.md)已覆盖 KLIB 同形记录复用、引用过期、命名类型的递归和品牌、ESM 与 CommonJS 属性及方法导出。增量服务仍按依赖类型表做保守失效，更细的符号级失效见 INC-01 和 INC-02。
 
 ### 优先消除对象和数组的 JS 互操作回退
 
-先用普通 JS 消费者验证，再用现有 ElTable 评估。目标是减少手写字段名注解、逐行 `jso` 转换、容器复制和 `asDynamic()`。以下是 kjs 侧希望直接交给 JS 的输入形式。
+[BookStore](examples/native-store) 已验证普通 JS 和 TS 消费者可以直接接收 Kotlin 行对象及原生列表。[实测](benchmarks/native-interop/README.md)也对照了实际 Element Plus 表格。
 
 ```kotlin
 data class Row(val name: String, var count: Int)
 val rows = arrayListOf(Row("Ada", 1), Row("Bob", 2))
 ```
 
-1. **对象字段。** 对 kjs 本地编译的简单类，建议默认让公开实例属性获得与源码一致的 JS 名称，显式 `@JsName` 优先。先评估等价的属性级命名策略，核对读取、写入、枚举、序列化、冲突和覆盖关系。不对输入的第三方 KLIB 改名。
-2. **模块导出。** 确实需要 JS 直接 import 的声明使用 `@JsExport`。可选的自动导出策略只覆盖符合条件的公共声明。遇到重载冲突、不可导出类型或已有显式策略时应说明原因，不把整个工程无条件改为 `@file:JsExport`。
-3. **集合。** 保留元素类型和行引用。比较 JS 原生数组表示与已有 `asJsArrayView()`，解决 `JsArray<T>`、`Array<T>` 和 Kotlin 集合在调用边界的适配。单靠导出类名无法解决外层数组问题。
+1. **对象字段。** 对 kjs 本地编译的普通类和 data class，公开实例属性默认获得与源码一致的 JS 名称，显式 `@JsName` 优先。已经验证读取、写入、枚举、序列化、冲突和覆盖关系。输入的第三方 KLIB 保留原名。
+2. **模块导出。** kjs [默认导出](docs/typescript-exports.md#默认导出与主动隐藏)本模块中的公开源码声明。`@JsIgnore` 隐藏声明，`@file:dev.kjs.JsIgnore` 为整份文件保留显式导出策略。依赖 KLIB 的自动导出限于原模块。
+3. **集合。** [kjs 标准库](docs/native-interop.md)在 Kotlin 2.5.0 和 ES2015+ 使用 Array 子类实现 `actual ArrayList`。`asJsArrayView()` 返回同一对象，原地清空保持已传出的引用有效。传给 TS API 时，[区分定长数组和可变长度数组](docs/native-interop.md#静态数组类型)，保留元素引用并检查外部写入能力。
 4. **同路径对照。** JS 和 Kotlin 同时绕开代理时，Vue 不通知是共同表现。只有等价 JS 操作触发而 Kotlin 未触发时，才追查属性改名、绕过访问器、隐式复制或代理丢失。详见[对照结果](docs/interop-findings.md#同路径响应式对照)。
 
 **ElTable 仅作为观察点。** 观察普通对象字段能否用 `row.name` 读到、数组能否按 JS 方式使用、编辑能否在同一路径写回。已有 `jsinfer` 和泛型作用域实验证明行类型可以传递。若某个现有绑定已擦除类型，应单独记录为静态契约限制，不据此要求 KVUE 改动或新增表格专用规则。
 
 ### JS 对象、集合和 Kotlin 语言语义
 
-优先解决表格暴露出来的对象与数组问题，再依次推进 Map、Set 和迭代器。以下是建议，尚未成为默认行为。
+优先维护 Kotlin 逻辑语义和真实 JS 对象身份。基础对象、ArrayList 和[原生 Map 与 Set](docs/native-interop.md#原生-map-与-set)已实现。[同步迭代与集合](docs/interop-round.md#同步迭代与-kmp-集合)已补齐 JS 拉取协议、惰性 Sequence 和显式关闭。
 
 | 需要定下来的规则 | 建议起点 |
 | --- | --- |
 | 普通 class | 尽可能生成标准 ES class，保留公开属性名称、getter/setter 和原型。分别规定属性访问、枚举和序列化行为 |
 | data class 与 `@JsObject` | 对纯数据记录探索原生对象表示。显式选择结构语义的类型才允许外部对象按形状赋值。先决定构造校验、`is`、`copy` 和相等性，再讨论默认开启范围 |
-| List 与 ArrayList | 先区分只读视图、可写视图和明确复制。需要定义越界、长度变化、元素写入和迭代行为，以及进入现有 KMP API 时如何适配 |
-| Map 与 Set | JS 原生模式允许对象键按引用身份区分。明确缺失键、保存 `undefined`、`null`、删除和返回旧值的语义。普通 JS 数据对象和 Map 独立建模 |
-| 后续运行时议题 | 在稳定对象和集合边界后，再评估 `Iterable` 与 `Symbol.iterator`、`KClass` 与 JS 构造器、`Promise` 与 `suspend`、`Long` 与 `BigInt` 的转换。保留取消、溢出及反射的差异说明 |
+| List 与 ArrayList | 普通工厂直接创建原生数组子类，保留越界和 Kotlin 结构相等语义。任意 List 接口实现没有原生数组保证，传统 KLIB 见[兼容范围](docs/native-interop.md#兼容范围) |
+| Map 与 Set | [书架索引](examples/native-collections)的 Kotlin 和 JS 操作共享存储。Kotlin 按结构补查对象键，JS 使用 SameValueZero。原生存储合并正负零。普通对象、字典和 Map 独立建模 |
+| 基础值 | [转换评估](docs/interop-round.md#基础值的转换决策)记录 Pair、Regex、Throwable、KClass、Long 的 JS 入口和语义差异，保留显式转换 |
 | 平台与兼容性 | browser、node、bun 决定宿主 API。集合与对象语义单独决策，避免换宿主就改变同一段代码的相等性或调用约定 |
+
+### 协程与 Promise
+
+[协程工作清单](TODO.md#11-协程与-javascript-异步互操作)已在[异步书架](examples/async-books)和[可选运行时](packages/coroutines)中验证。复用 Kotlin/JS 编译器的挂起导出，保留 Kotlin 源码和 KLIB 的调用语义。
+
+- **分别表示挂起和异步结果。** `suspend fun load(): Book` 和 `fun load(): Promise<Book>` 在 JS 侧都可以返回 `Promise<Book>`。前者在 Kotlin 侧需要挂起上下文，后者可以先保存 Promise，再显式 `await()`。`suspend` 属于可调用签名，Promise 属于 `TsType`。JS 导出按实际解包行为生成声明，保留泛型和集合的内部类型。
+- **明确无返回值的约定。** `suspend fun save(): Unit` 对 TS 暴露 `Promise<void>`。成功时由协程直接 `resolve(undefined)`，省掉一次 Promise 回调，Kotlin 内部保留 `Unit`。挂起回调通过[链接阶段的调用适配](docs/coroutines.md#js-传入挂起回调)区分 JS 和 Kotlin，`Continuation` 只进入 Kotlin 调用。
+- **按调用点选择回调。** TS 的 `() => void` 允许忽略返回值。JS 宿主是否等待 Promise、是否捕获拒绝是独立问题。同步代码保留原来的返回和抛错方式，挂起代码将 Promise 交给宿主。FIR 在参数类型确定后检查实际挂起点，覆盖直接引用、已定型的挂起函数和尾随 Lambda。
+- **运行时按需引入。** 普通挂起导出和基础等待使用标准库。结构化并发、生命周期与取消由可选运行时和宿主协作。Promise 自身不携带 Job，取消等待不保证底层请求已中止。本地插件通过 [KotlinBinding](docs/binding-plugins.md#回调作用域) 接管事件处理与释放，KVUE 只作对照。
 
 ### 双向类型推断与透明导入
 
 - **输入与输出双向推断。** 已能从外层函数的记录参数取得内联对象的期望键，检查缺少的必填项、拼错的键和错误值。重复键按类型联合处理。后续可扩展到更复杂的泛型上下文。
 - **类型精度。** Kotlin `Int` 和 JS `number` 已区分。`any`、`unknown`、`never`、`null`、`undefined` 各有投影视图。推断来源和访问器的独立写入类型仍须通过跨模块契约继续保留。
 - **按需展开成员。** 已验证 `ref → computed → watch`、递归对象与大对象。判别联合依赖 `Extract` 和判空才能收窄，后续按使用频率评估自动分支分析。
-- **[透明 import](docs/transparent-imports.md)。** 已支持本地 JS/TS、npm 具名导出、scope、子路径、别名及 `node:`，保留原有显式映射。后续扩展默认导出、纯类型引用、复杂重导出、类和构造器。
-- **反向导出。** 对公开函数的投影返回值生成可供 TS 消费的稳定结构声明。允许用户显式保留 `dynamic`。TS 直接 import Kotlin 源文件时，先找到所属环境，再映射到对应导出，避免重复编译和创建模块实例。
+- **[透明 import](docs/transparent-imports.md)。** 本地 JS/TS、npm、scope、子路径、别名及 `node:` 保留原有显式映射。透明导入支持纯类型、默认导出、重导出、命名空间、类和泛型构造器，Vite 别名会与 TS 路径核对。
+- **反向导出。** 对顶层属性、函数、类成员和结构重载生成 TS 声明。允许用户显式保留 `dynamic`。TS 直接 import Kotlin 源文件时，先找到所属环境，再映射到对应导出，避免重复编译和创建模块实例。
 
 ## 贯穿各阶段的开发体验
 
@@ -104,6 +119,6 @@ val rows = arrayListOf(Row("Ada", 1), Row("Bob", 2))
 ## 接下来要定的设计边界
 
 1. 真实项目中还有哪些高频 TS 回退值得本地实现？先收集按声明去重的数据和诊断差异，再决定是否增加规则。
-2. 跨包同形接口如何复用？在 IDEA 和常驻编译器中，依赖变动时如何只失效受影响的规则和符号？
-3. 哪些本地属性默认保留 JS 名称，哪些声明需要自动导出？优先覆盖普通 class 和 data class 的公开实例属性，单独处理模块导出。
-4. 当 JS 调用需要数组、Kotlin 手里是集合时，哪些情况可以无复制地使用已有视图，哪些需要真正的原生集合表示？以对象身份、读写、迭代和可观察效果为准。
+2. 跨包同形记录已可复用。在 IDEA 和常驻编译器中，依赖变动时如何只失效受影响的规则和符号？
+3. 公开范围已统一。如何继续缩小复杂继承、泛型和嵌套类型在 IDEA 实时声明与完整链接结果之间的差异？
+4. 在保持跨包 ABI 和动态访问的前提下，是否可以通过整张应用依赖图证明部分共享类成员可安全删除？

@@ -1,0 +1,6 @@
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <projectService serviceInterface="dev.kjs.query.TypeScriptHost"
+                        serviceImplementation="dev.kjs.query.IdeaTypeScript"/>
+    </extensions>
+</idea-plugin>

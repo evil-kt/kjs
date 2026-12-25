@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
-import { isAbsolute, join, relative, sep } from "node:path"
+import { isAbsolute, join, relative, sep, dirname } from "node:path"
 import ts from "typescript"
 import { locate, inspectLibrary } from "../lib/packages.js"
+import { nativeAbi, nativeKey, nativeVersion } from "../lib/native-stdlib.js"
 
 const read = file => readFileSync(file, "utf8")
 const digest = data => createHash("sha256").update(data).digest("hex")
@@ -34,6 +35,8 @@ export function resolveStdlib(root, pkg, name, compiler, kind, platforms) {
   const {name:installed, version, kjsStdlib:spec, exports:entries} = JSON.parse(text)
   if (installed !== name || !version || spec?.format !== 1 || spec.kotlin !== compiler.version || spec.target !== compiler.target)
     throw Error("Incompatible "+name+" for Kotlin "+compiler.version+" / "+compiler.target)
+  if (spec.kotlin === nativeVersion && (spec.abi !== nativeAbi || spec.source !== nativeKey))
+    throw Error("Incompatible "+name+" standard library. Expected "+nativeAbi+" for this kjs build. Rebuild or update the runtime.")
   if (pkg.peerDependencies?.[name] && pkg.peerDependencies[name] !== version)
     throw Error("Pin the "+name+" peer dependency to "+version)
   function artifact(path, suffix) {
@@ -53,7 +56,29 @@ export function resolveStdlib(root, pkg, name, compiler, kind, platforms) {
   const files = compiler.freeCompilerArgs?.includes("-Xir-per-file")
   if (files && !entries?.["./per-file"]) throw Error(name+" lacks the per-file runtime entry. Rebuild or update the standard library.")
   const perFile = files ? artifact(entries["./per-file"],".mjs") : undefined
-  return {name, version, klib, layout, js, perFile, manifest, digest:digest(text)}
+  return {name, version, klib, layout, js, perFile, manifest, digest:digest(text),
+    unitCompletion:spec.unitCompletion===1}
+}
+
+// npm may install an identical version at two physical URLs. Even byte
+// identical ESM modules then have distinct constructors and singleton state.
+export function verifyRuntimeGraph(runtime, packages) {
+  if (!runtime) return
+  for (const pkg of packages) {
+    const manifest=JSON.parse(read(pkg.manifest))
+    const pin=manifest.peerDependencies?.[runtime.name]
+    if (!pin && !manifest.dependencies?.[runtime.name]) continue
+    const dir=locate(dirname(pkg.manifest),runtime.name)
+    if (!dir && manifest.peerDependenciesMeta?.[runtime.name]?.optional) continue
+    const other=dir && join(dir,"package.json")
+    const version=other && JSON.parse(read(other)).version
+    if (!other || realpathSync(other)!==realpathSync(runtime.manifest) || (pin && pin!==runtime.version)) {
+      throw Error("Shared runtime conflict in "+pkg.name+"@"+pkg.version+": "+
+        runtime.name+"@"+runtime.version+" ("+runtime.manifest+") vs "+
+        (version ?? "missing")+" ("+(other ?? pkg.manifest)+")"+(pin?" peer "+pin:"")+
+        ". Install a single matching runtime and deduplicate the dependency tree.")
+    }
+  }
 }
 
 function declarations(file,content=read(file)) {
@@ -74,7 +99,13 @@ export function exportedNames(runtime) {
 }
 
 export function verifyImports(runtime, split, cache = {}) {
-  const names = cache.stdlibNames ??= exportedNames(runtime)
+  const identity=runtime.js+"#"+fileHash(runtime.js)
+  if (identity!==cache.identity) {
+    cache.stdlibNames=exportedNames(runtime)
+    cache.checkedModules=new Map()
+    cache.identity=identity
+  }
+  const names = cache.stdlibNames
   const verified = cache.checkedModules ??= new Map()
   for (const path of readdirSync(split)) {
     if (!path.endsWith(".mjs") || path === splitStdlib) continue

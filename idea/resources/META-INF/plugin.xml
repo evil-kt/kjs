@@ -2,15 +2,21 @@
     <id>dev.kjs.query</id>
     <name>kjs Kotlin/JS</name>
     <vendor>kjs</vendor>
-    <version>0.26.0-transparent.1</version>
+    <version>0.35.0-exports.1</version>
     <idea-version since-build="263" until-build="263.*"/>
-    <description>Import kotlin.json environments, Kotlin/JS libraries from npm, KSP-generated sources and TypeScript 6 call projections.</description>
+    <description>Import kotlin.json environments, Kotlin/JS libraries from npm, KSP-generated sources and TypeScript 6 call projections. Navigate, find and rename usages of exported Kotlin properties in JS, TS and Vue.</description>
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.java</depends>
     <depends>org.jetbrains.kotlin</depends>
+    <depends optional="true" config-file="kjs-typescript.xml">JavaScript</depends>
     <extensions defaultExtensionNs="com.intellij">
         <projectOpenProcessor implementation="dev.kjs.query.PackageOpen"/>
         <postStartupActivity implementation="dev.kjs.query.PackageActivity"/>
+        <editorNotificationProvider implementation="dev.kjs.query.LiveStatus"/>
+        <referencesSearch implementation="dev.kjs.query.KjsUsageSearch"/>
+        <gotoDeclarationHandler implementation="dev.kjs.query.KjsNavigation" order="first"/>
+        <renamerFactory implementation="dev.kjs.query.KjsPropertyRenamers" order="first"/>
+        <renamePsiElementProcessor implementation="dev.kjs.query.KjsRenameGuard" order="last"/>
         <notificationGroup id="kjs" displayType="BALLOON"/>
         <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
                                 implementationClass="dev.kjs.query.ProjectCompletion"/>

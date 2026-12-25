@@ -83,6 +83,7 @@ internal data class IdeaModel(
             compilerArguments = K2JSCompilerArguments().also {
                 it.moduleKind = options["moduleKind"] ?: "es"
                 it.target = options["target"] ?: "es2015"
+                it.allowExportingSuspendLambdas = options["suspendLambdas"]!="false"
                 it.languageVersion = options["languageVersion"]
                 it.apiVersion = options["apiVersion"]
                 it.sourceMap = options["sourceMap"] == "true"

@@ -1,0 +1,5 @@
+{
+  "name": "diagnostics",
+  "platform": ["kotlin","es"],
+  "output": { "type": "library", "dir": "dist" }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "@evil-kt/coroutines",
+  "version": "1.10.2-kjs.1",
+  "private": true,
+  "description": "Kotlin/JS structured concurrency, cancellation and async iterators for kjs",
+  "license": "Apache-2.0",
+  "files": ["klib", "NOTICE", "README.md", "LICENSE"],
+  "kjs": {
+    "format": 1,
+    "kotlin": "2.5.0",
+    "requires": ["kotlin"],
+    "libraries": ["./klib"]
+  }
+}

@@ -95,7 +95,16 @@ test("shelf source additions, moves, deletion, recreation and a shared class sta
     mkdirSync(join(src,"parts"))
     move("ShelfHeader","parts/ShelfHeader")
     const component=await step(session,"ShelfHeader")
-    assert.equal(component.changed,false)
+    // The public .kt entry and its mirror moved, but no implementation
+    // or JS barrel should be republished for a same-package relocation.
+    assert.equal(component.changed,true)
+    assert.deepEqual(component.changedModules,[])
+    assert.deepEqual(component.removedModules,[])
+    const manifest=JSON.parse(read(join(out,"kt-modules.json")))
+    assert.ok(!manifest["src/ShelfHeader.kt"])
+    assert.match(manifest["src/parts/ShelfHeader.kt"],/ShelfHeader\.export\.mjs$/)
+    assert.ok(!existsSync(join(out,"kt/src/ShelfHeader.d.kt.ts")))
+    assert.ok(existsSync(join(out,"kt/src/parts/ShelfHeader.d.kt.ts")))
     assert.deepEqual(component.relocated,{"shelf.ShelfHeader":"src/parts/ShelfHeader.kt"})
     const header=read(file("parts/ShelfHeader"))
     write("parts/ShelfHeader",header.replace("override val body","private fun captionText(): String = headerTitle()\n    override val body")

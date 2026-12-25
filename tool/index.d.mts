@@ -1,4 +1,65 @@
 import type { CompilerSettings, Toolchain, ToolchainOptions } from "../lib/toolchain.js"
+import type ts from "typescript"
+
+/** Data shared by Node and FIR. Never put a compiler object in the tree. */
+export type TsType = readonly [kind: string, text: string, ...children: TsType[]]
+export interface TsSymbol {
+  readonly id: string
+  readonly declarationId: string
+  readonly origin: string
+  readonly source: { readonly file: string, readonly offset: number }
+  readonly name: string
+  readonly module: string
+  readonly export: string
+  readonly alias: string
+  readonly runtime: string
+  readonly namespace: boolean
+  readonly type: { readonly kind: "class" | "interface" | "alias" | "enum", readonly view: string,
+    readonly params: ReadonlyArray<{ name: string, optional: boolean }>, readonly primitive?: string } | null
+  readonly value: { readonly kind: "constructor" | "function" | "object" | "simple" | "plugin",
+    readonly view?: string, readonly construct?: boolean, readonly call?: boolean,
+    readonly containers?: readonly ("array" | "readonlyArray" | "nullable")[], readonly primitive?: string,
+    readonly asyncKind?: "promise" | "promiseLike" | "asyncIterable",
+    readonly iterationKind?: "iterable" | "iterator" | "iterableIterator",
+    readonly collection?: "jsMap" | "readonlyMap" | "jsSet" | "readonlySet" } | null
+  readonly bindings: readonly TsType[]
+  readonly valueType?: TsType
+  readonly metadata?: Readonly<Record<string,unknown>>
+}
+export interface InvokeSignature {
+  operation: string
+  generics?: ReadonlyArray<{name:string, bound?:TsType}>
+  parameters: ReadonlyArray<{name: string, type: TsType, optional?: boolean, key?: string}>
+}
+export type KotlinBinding =
+  | { invoke: InvokeSignature, overloads?: never }
+  | { overloads: readonly InvokeSignature[], invoke?: never }
+/** Local host guarantees for a void callback. Missing facts are unknown.
+ * The adapter supplies the lifecycle and handles errors, never the KLIB. */
+export interface JsCallbackPolicy {
+  scope?: "context" | "caller"
+  waits?: boolean
+  handlesRejection?: boolean
+}
+export interface BindingContext {
+  readonly ts: typeof ts
+  readonly file: string
+  readonly source: string
+  readonly options: ts.CompilerOptions
+  project(checker: ts.TypeChecker, type: ts.Type): TsType
+  watchFile(path: string): void
+}
+/** Synchronous default export of a package's kjs.plugins entry. */
+export interface BindingPlugin {
+  name: string
+  resolveId?(request: {specifier:string,root:string,roots:readonly string[],environment:string,resolved?:string}):
+    string | {file:string, runtime?: `virtual:${string}`} | undefined
+  load?(ctx: BindingContext): {exports: Record<string, Pick<TsSymbol,"valueType"|"metadata">>}
+  transform?(symbol: TsSymbol, ctx: BindingContext): TsSymbol | undefined
+  generate?(symbol: TsSymbol, ctx: BindingContext): KotlinBinding | undefined
+  lowerings?: Record<string,{adapter:string, context?:string, result?:string, callbacks?:Record<string,JsCallbackPolicy>}>
+  kotlin?: string
+}
 
 export interface KotlinEnvironment {
   name?: string
@@ -13,6 +74,7 @@ export interface KotlinEnvironment {
   ksp?: string[]
   kspOptions?: Record<string, string>
   compilerPlugins?: string[]
+  plugins?: string[]
   compilerPluginOptions?: Record<string, Record<string,string>>
   trustedPlugins?: string[]
   compilerOptions?: CompilerSettings
@@ -25,7 +87,7 @@ export interface KotlinEnvironment {
     npm?: Record<string, string[] | { package: string, exports?: string[] }>
   }
   bindings?: { globals?: string[], modules?: string[] }
-  output?: { type?: "klib" | "library" | "application" | "check", name?: string, dir?: string }
+  output?: { type?: "klib" | "library" | "application" | "check", name?: string, dir?: string, includeKlib?: boolean, stdlib?: string }
 }
 export type KotlinConfig = KotlinEnvironment | (KotlinEnvironment & { name: string, include: string[] })[]
 export interface ResolvedEnvironment {
@@ -61,6 +123,11 @@ export function projectAt(root: string, options?: { env?: string, dev?: boolean 
 export function setup(root?: string, options?: { env?: string }): Promise<Toolchain>
 export function compile(root?: string, options?: { force?: boolean, env?: string, all?: boolean, dev?: boolean }): Promise<CompileResult & { results: CompileResult[] }>
 export function developmentSession(root: string, env?: string): {
-  build(options?: {force?: boolean, timestamp?:number}): Promise<{changed:boolean,js?:string,types?:string}>
+  build(options?: {force?: boolean, timestamp?:number}): Promise<{
+    changed:boolean,js?:string,types?:string,
+    /** Inputs to watch when the declaration graph was read this build. */
+    typeInputs?:string[],
+    stats?:{mode:string,snapshots?:{created:number,reused:number}}
+  }>
   close(): Promise<void>
 }

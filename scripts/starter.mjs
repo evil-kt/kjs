@@ -10,11 +10,17 @@ const root = resolve(import.meta.dirname, "..")
 const release = join(root, "release")
 const jso = process.argv.includes("--jso")
 const types = process.argv.includes("--types")
-const example = types ? "type-system" : jso ? "kvue-jso" : "kvue-vite"
-const tree = !types && !jso && process.argv.includes("--tree")
-const direct = tree || (!types && !jso && process.argv.includes("--imports"))
-const perFile = direct || (!types && !jso && process.argv.includes("--files"))
-const shared = perFile || (!types && !jso && process.argv.includes("--shared"))
+const store = process.argv.includes("--store")
+const collections = process.argv.includes("--collections")
+const coroutines = process.argv.includes("--coroutines")
+const bindings = process.argv.includes("--bindings")
+const references = process.argv.includes("--references")
+const example = coroutines ? "async-books" : collections ? "native-collections" : store ? "native-store" : references ? "idea-references" : bindings ? "vue-bindings" : types ? "type-system" : jso ? "kvue-jso" : "kvue-vite"
+const shelf = example==="kvue-vite"
+const tree = shelf && process.argv.includes("--tree")
+const direct = tree || (shelf && process.argv.includes("--imports"))
+const perFile = direct || (shelf && process.argv.includes("--files"))
+const shared = perFile || (shelf && process.argv.includes("--shared"))
 const folder = tree ? "kvue-vite-tree" : direct ? "kvue-vite-imports" : perFile ? "kvue-vite-files" : shared ? "kvue-vite-shared" : example
 const sample = join(root, "examples", example)
 const stage = mkdtempSync(join(tmpdir(), "kjs-starter-"))
@@ -30,12 +36,13 @@ try {
   npm(root, "pack", "--pack-destination", release)
   mkdirSync(join(project, "vendor"), { recursive: true })
   cpSync(join(release, name), join(project, "vendor", name))
-  const files = jso || types ? ["run.mjs"] : ["index.html", "tsconfig.json", "vite.config.ts"]
+  const files = references ? ["tsconfig.json"] : jso || types || store || collections || coroutines ? ["run.mjs"] : ["index.html", "tsconfig.json", "vite.config.ts"]
+  if (bindings) files.push("adapter/package.json","adapter/vue.mjs","adapter/kvue.mjs")
   for (const file of ["src", "kotlin.json", "README.md", ".gitignore", ...files]) {
     cpSync(join(sample, file), join(project, file), { recursive: true })
   }
   const pkg = manifest(sample)
-  if (!types) {
+  if (shelf || jso || bindings) {
     cpSync(join(root, "examples/kvue-vite/vendor"), join(project, "vendor"), { recursive: true })
     pkg.dependencies["@icecreamqaq/kvue"] = manifest(join(root, "examples/kvue-vite")).dependencies["@icecreamqaq/kvue"]
   }

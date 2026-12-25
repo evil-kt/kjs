@@ -1,9 +1,10 @@
 import { normalizePath } from "vite"
-import { readFileSync } from "node:fs"
+import { readFileSync, realpathSync, statSync } from "node:fs"
 import { basename, join, relative } from "node:path"
 import { compile, developmentSession } from "./index.mjs"
 import { environmentsAt, matches, selectProject, sources } from "./project.mjs"
 import { componentModule, factoryModule } from "./file-modules.mjs"
+import { kotlinImports, importError } from "./imports.mjs"
 import { diagnostics } from "./diagnostics.mjs"
 import { editorMiddleware } from "./idea-navigation.mjs"
 
@@ -80,10 +81,35 @@ function wrapper(name, graph) {
 }
 
 export function kotlinJs(options = {}) {
-  let graph, main, dev
+  let graph, main, dev, aliasRules, resolveAlias
+  async function resolveImports(p) {
+    if (!aliasRules?.length || !resolveAlias) return
+    const entries = new Map()
+    for (const module of [p,...p.dependencies]) for (const file of sources(module,{allowEmpty:true}).kotlin) {
+      const content=readFileSync(file,"utf8")
+      if (!content.includes("\`")) continue
+      for (const site of kotlinImports(content,file)) {
+        if (site.parts[0]!=="file") continue
+        const id=site.parts[1]
+        if (!aliasRules.some(({find})=>typeof find==="string" ? id===find || id.startsWith(find+"/") :
+          new RegExp(find.source,find.flags).test(id))) continue
+        const resolved=await resolveAlias(id,file)
+        const target=resolved?.id?.split("?")[0]
+        if (!target || resolved.external || !statSync(target,{throwIfNoEntry:false})?.isFile())
+          throw importError(site,"Vite alias '"+id+"' must resolve to a local source file")
+        const path=realpathSync(target)
+        if (entries.has(id) && entries.get(id)!==path)
+          throw importError(site,"Vite resolved '"+id+"' to both "+entries.get(id)+" and "+path)
+        entries.set(id,path)
+      }
+    }
+    return Object.fromEntries(entries)
+  }
   const issues = diagnostics()
   const ready = new Set(), lastStats = new Map()
   const sessions = new Map(), builds = new Map()
+  const typeInputs = new Map(), failedInputs = new Map()
+  let watcher
   const localModules = new Map()
   const files = new Map(), factories = new Map(), perFile = new Map()
   const adapters = new Map(), registrations = new Map()
@@ -92,10 +118,11 @@ export function kotlinJs(options = {}) {
     if (!["library", "application"].includes(p.kind)) throw new Error("No JS output in " + p.name)
     const next = tail.then(async () => {
       let result
-      if (!p.hmr || options.incremental === false) result = await compile(p.root, { force, dev: p.hmr, env: p.name })
+      const aliases = await resolveImports(p)
+      if (!p.hmr || options.incremental === false) result = await compile(p.root, { force, dev: p.hmr, env: p.name, aliases, watchInputs: dev })
       else {
         if (!sessions.has(p.name)) sessions.set(p.name, developmentSession(p.root, p.name))
-        result = await sessions.get(p.name).build({ force, timestamp })
+        result = await sessions.get(p.name).build({ force, timestamp, aliases })
       }
       if (p.perFile && (!adapters.has(p) || result.graph || result.layout || (result.changed && !result.update))) {
         const manifest = JSON.parse(readFileSync(join(p.output,"kt-modules.json"),"utf8"))
@@ -116,6 +143,12 @@ export function kotlinJs(options = {}) {
         }
       }
       if (result.localModules) localModules.set(p,result.localModules)
+      failedInputs.delete(p)
+      if (result.typeInputs) {
+        const inputs = result.typeInputs.map(normalizePath)
+        typeInputs.set(p,new Set(inputs))
+        watcher?.add(inputs)
+      }
       ready.add(p)
       if (result.stats) lastStats.set(p,result.stats)
       issues.recovered(p)
@@ -124,6 +157,11 @@ export function kotlinJs(options = {}) {
     const last = builds.get(p)
     builds.set(p, next)
     next.catch(error => {
+      if (dev && error.typeInputs?.length) {
+        const files = error.typeInputs.map(normalizePath)
+        failedInputs.set(p,new Set(files))
+        watcher?.add(files)
+      }
       if (dev) issues.report(p,error)
       if (builds.get(p) === next) {
         if (last) builds.set(p,last)
@@ -135,7 +173,9 @@ export function kotlinJs(options = {}) {
     return next
   }
   const relevant = (p, file) => [p, ...p.dependencies].some(item =>
-    file.endsWith(".kt") ? matches(item, file) : item.api === file || Object.values(localModules.get(item) ?? {}).includes(file) ||
+    file.endsWith(".kt") ? matches(item, file) : item.api === file ||
+      typeInputs.get(item)?.has(file) || failedInputs.get(item)?.has(file) ||
+      Object.values(localModules.get(item) ?? {}).includes(file) ||
       (issues.failed(p) && item.roots.some(root=>file.startsWith(normalizePath(root)+"/"))) ||
       sources(item, { allowEmpty: true }).scripts.includes(file))
   return {
@@ -155,10 +195,12 @@ export function kotlinJs(options = {}) {
     }),
     configResolved(config) {
       dev = config.command === "serve" && !config.isPreview
+      aliasRules = (config.resolve?.alias ?? []).filter(a=>a.find && !String(a.find).includes("@vite"))
       graph = environmentsAt(config.root, { dev })
       main = selectProject(graph, options.env)
     },
     async buildStart() {
+      resolveAlias = (id, importer) => this.resolve(id,importer,{skipSelf:true})
       for (const p of graph) for (const path of [...p.roots, ...p.watches]) this.addWatchFile(path)
       try { await rebuild(main, options.force) }
       catch (error) { if (!dev) throw error }
@@ -184,6 +226,8 @@ export function kotlinJs(options = {}) {
       perFile.clear()
       adapters.clear()
       localModules.clear()
+      typeInputs.clear()
+      failedInputs.clear()
       registrations.clear()
       ready.clear()
       lastStats.clear()
@@ -203,7 +247,7 @@ export function kotlinJs(options = {}) {
         if (issues.failed(p) && !ready.has(p)) return "\0virtual:kjs-pending"
         await (builds.get(p) ?? rebuild(p,options.force))
         const entry = adapters.get(p).get(normalizePath(relative(p.root,source)))
-        if (!entry) throw Error("No public Kotlin/JS module for "+id+". Check @JsExport and the kjs compiler plugin.")
+        if (!entry) throw Error("No public Kotlin/JS module for "+id+". Check public visibility, @JsIgnore and the kjs compiler plugin.")
         return entry
       }
       if (id.startsWith("virtual:kjs-register/")) return "\0"+id
@@ -254,6 +298,7 @@ export function kotlinJs(options = {}) {
       if (js) return {code:js,map:null}
     },
     configureServer(server) {
+      watcher=server.watcher
       issues.connect(server)
       server.middlewares.use(editorMiddleware(server,issues.locations))
       server.ws.on("kjs:applied", ({ timestamp, mode } = {}) => {
@@ -270,7 +315,14 @@ export function kotlinJs(options = {}) {
         await server.restart()
         return []
       }
-      if (!/\.(kt|m?[jt]sx?)$/.test(file)) return
+      if (!/\.(kt|m?[jt]sx?)$/.test(file)) {
+        // During the first failed compile there is no published module map.
+        // Let a corrected plugin source inside the environment retry it.
+        const known = [...typeInputs.values(),...failedInputs.values()].some(set=>set.has(file)) ||
+          [...localModules.values()].some(map=>Object.values(map).includes(file))
+        if (!known && ![...builds.keys()].some(p=>issues.failed(p) && p.tools.packages.some(pkg=>pkg.plugins?.length) &&
+            p.roots.some(root=>file.startsWith(normalizePath(root)+"/")))) return
+      }
       // An editor move reports a create and an unlink. Observe the final
       // source manifest once even if the two notifications arrive apart.
       if (file.endsWith(".kt") && type !== "update") await new Promise(resolve=>setTimeout(resolve,24))

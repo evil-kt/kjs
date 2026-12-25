@@ -1,0 +1,6 @@
+{
+  "$schema": "../../schemas/kotlin.schema.json",
+  "name": "cards",
+  "platform": "browser",
+  "compilerOptions": { "freeCompilerArgs": ["-Xir-per-file"] }
+}

@@ -4,8 +4,9 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, r
 import { delimiter, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import ts from "typescript"
-import { compilePlugin } from "../../lib/kotlin.js"
+import { compilePlugin, jsBackend } from "../../lib/kotlin.js"
 import { cacheRoot, provision } from "../../lib/toolchain.js"
+import { nativeAbi, nativeKey } from "../../lib/native-stdlib.js"
 import { treeShakeableStdlib } from "./tree-shaking.mjs"
 
 const here = import.meta.dirname
@@ -34,7 +35,7 @@ async function build(work) {
   // Include the stdlib as the root, so lazy deserialization doesn't drop
   // definitions based on a particular producer. Keep the stable Kotlin ABI
   // and let the application's JS bundler eliminate unused declarations.
-  run([patch, classes], kli, [...flags, "-ir-output-name","stdlib","-ir-output-dir",out,
+  run([patch, classes, await jsBackend(tools)], kli, [...flags, "-ir-output-name","stdlib","-ir-output-dir",out,
     "-Xir-produce-js","-Xir-per-module","-Xgenerate-dts","-main","noCall",
     "-libraries",layout,"-Xinclude="+tools.stdlib])
   const dir = join(work,"package")
@@ -71,7 +72,8 @@ async function build(work) {
     throw Error("Kotlin/JS runtime export generation failed")
   console.log("[stdlib]",spec.kotlin, symbols.length,"ESM exports",stats)
   const integrity = Object.fromEntries([spec.klib,spec.layout,entry.import,entry.types,fileEntry].map(f=>[f,sha(join(dir,f))]))
-  writeFileSync(join(dir,"package.json"),JSON.stringify({...manifest,kjsStdlib:{...spec,integrity}},null,2)+"\n")
+  writeFileSync(join(dir,"package.json"),JSON.stringify({...manifest,kjsStdlib:{...spec,
+    abi:nativeAbi,source:nativeKey,unitCompletion:1,integrity}},null,2)+"\n")
   for (const file of ["NOTICE","README.md"]) cpSync(join(here,file),join(dir,file))
   cpSync(join(root,"LICENSE"),join(dir,"LICENSE"))
   execFileSync("npm",["pack","--ignore-scripts","--pack-destination",work],{cwd:dir,stdio:["ignore","ignore","inherit"]})
@@ -79,9 +81,10 @@ async function build(work) {
 
 // The archive depends on the compiler and the runtime sources, never on an
 // application or a list of imports collected from other packages.
-const hash = createHash("sha256")
+const hash = createHash("sha256").update(nativeKey)
 for (const name of ["pack.mjs","tree-shaking.mjs","package.json","RuntimeExports.kt","Exports.kt","NOTICE","README.md",
-  "../../LICENSE","../../toolchain.lock.json","../../lib/kotlin.js","../../lib/toolchain.js"]) {
+  "../../LICENSE","../../toolchain.lock.json","../../lib/kotlin.js","../../lib/toolchain.js",
+  "../../compiler/overlay/CoroutineBoundary.kt"]) {
   hash.update(sha(join(here,name)))
 }
 const cache = join(cacheRoot,"stdlib")

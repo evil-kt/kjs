@@ -1,0 +1,9 @@
+{
+  "name": "@kjs-example/idea-references",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": { "check": "kjs check", "idea": "kjs idea" },
+  "dependencies": { "vue": "3.5.44" },
+  "devDependencies": { "kjs": "file:../..", "typescript": "6.0.3" }
+}

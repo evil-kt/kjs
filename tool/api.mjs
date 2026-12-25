@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs"
-import { join, basename, dirname, relative, sep } from "node:path"
+import { join, basename, dirname, relative, sep, resolve } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics, packageName } from "../lib/bindings.js"
-import { typeContext, valueBinding } from "./typescript.mjs"
+import { typeContext, valueBinding, runtimeTargets, kotlinResolution } from "./typescript.mjs"
 import { importSources } from "./project.mjs"
-import { importError, runtimeExport } from "./imports.mjs"
+import { importError, runtimeExport, kotlinClasses } from "./imports.mjs"
+import { importable, tsSymbol, symbolLines, symbolSpaces, symbolLabel } from "./symbols.mjs"
+import { bindModules } from "./bindings.mjs"
 
 const defaultOptions = {
   strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
@@ -18,14 +20,13 @@ const defaultOptions = {
 function signature(checker, fn, file) {
   const signatures = checker.getTypeOfSymbolAtLocation(fn, file).getCallSignatures()
   if (!signatures.length) throw new Error("Expected a callable export: " + fn.name)
-  if (fn.name === "default" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(fn.name)) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(fn.name)) {
     throw new Error("Expected a named function export, found " + fn.name)
   }
   const required = signatures.map(sig => {
-    const params = sig.getDeclaration().parameters
-    if (params.some(p => p.name.getText() === "this")) {
-      throw new Error("Unsupported this parameter on " + fn.name)
-    }
+    // The TypeScript receiver is never a JS argument. Keep other overloads
+    // usable even if the receiver itself needs the checker.
+    const params = sig.getDeclaration().parameters.filter(p=>p.name.getText()!=="this")
     return params.reduce((n, p, i) => p.questionToken || p.initializer || p.dotDotDotToken ? n : i + 1, 0)
   })
   const min = Math.min(...required)
@@ -47,8 +48,12 @@ function signature(checker, fn, file) {
     if (i < min && callbacks.every(s => s?.length === 1)) {
       const arities = callbacks.map(s => s[0].getParameters().length)
       if (new Set(arities).size === 1) {
-        const result = "R" + i
-        vars.push(result)
+        // A pure void callback discards any result. Any? preserves a
+        // synchronous return value without coercing it to Kotlin Unit, and
+        // has no unbound result variable when a draft contains a typo.
+        const ignored = callbacks.every(s => s[0].getReturnType().flags & ts.TypeFlags.Void)
+        const result = ignored ? "Any?" : "R" + i
+        if (!ignored) vars.push(result)
         type = "(" + Array(arities[0]).fill("dynamic").join(", ") + ") -> " + result
       }
     }
@@ -90,20 +95,28 @@ function namespace(alias, entry) {
 function render(module, pkg, label, functions) {
   return [
     "// Generated from " + label + " by kjs.",
+    ...(functions.some(f=>f.includes("typealias ")) ?
+      ['@file:Suppress("UNUSED_TYPEALIAS_PARAMETER")'] : []),
     `@file:JsModule(${JSON.stringify(module)})`, "package " + pkg, "", ...functions, "",
   ].join("\n")
 }
 
-export function projectApi(p, previous, { idea = false } = {}) {
+export function projectApi(p, previous, { idea = false, watch } = {}) {
   if (!p.imports) importSources(p,{allowEmpty:true})
-  const modules = p.imports.entries
+  const modules = p.imports.entries.filter(entry=>!entry.loader)
   const tsContext = typeContext(p)
-  if (!p.api && !Object.keys(p.npm).length && !p.globals.length && !modules.length) {
-    return { base: p.src, kotlin: "", header: "", npm: new Map(), inputs: [...tsContext.inputs, ...tsContext.roots],
-      context: tsContext, empty: true }
-  }
-  return generate(p.api ?? join(p.root, "__empty.ts"), p.npm, { vite: true, empty: !p.api,
-    context: tsContext, globals: p.globals, suffix: p.multi ? "/" + p.name : "", sidecar: p.sidecar, previous, modules, idea })
+  watch?.(tsContext.snapshotInputs)
+  watch?.(tsContext.roots)
+  const empty = !p.api && !Object.keys(p.npm).length && !p.globals.length && !modules.length
+  const api = empty ?
+    { base: p.src, kotlin: "", header: "", npm: new Map(), inputs: [...tsContext.inputs, ...tsContext.roots],
+      context: tsContext, empty: true } :
+    generate(p.api ?? join(p.root, "__empty.ts"), p.npm, { vite: true, empty: !p.api,
+      context: tsContext, globals: p.globals, suffix: p.multi ? "/" + p.name : "", sidecar: p.sidecar,
+      previous:p.imports.plugins.length ? undefined : previous, modules, idea, watch,
+      kotlin:p.imports.kotlin, usedGlobals:p.imports.globals, owner:(p.manifestData.name ?? "")+"/"+p.module, projection:p.tools.projection })
+  try { return bindModules(p,api,idea) }
+  finally { watch?.(api.inputs) } // includes plugin watchFile inputs, even on failure
 }
 
 function localSpecifier(base, path) {
@@ -119,7 +132,36 @@ function isolated(path, input, options) {
   return result.outputText
 }
 
-export function generate(source, packages = {}, { vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], idea = false } = {}) {
+// Preserve class identity for a named type import even before K2 links the
+// first .d.mts. Binding a synthetic declaration is local to this TS Program.
+// Only its Kotlin ClassId travels to FIR. The final check uses the original
+// TS source and actual, newly emitted Kotlin declaration.
+function cycleHeader(text,path,boundary,files,aliases,refs) {
+  const src=ts.createSourceFile(path,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS)
+  for (const stmt of [...src.statements].reverse()) {
+    if (!ts.isImportDeclaration(stmt)) continue
+    const id=stmt.moduleSpecifier.text
+    if (!/^virtual:kotlin(\/|$)|\.kt$/.test(id)) continue
+    const names=stmt.importClause?.namedBindings
+    if (!names || !ts.isNamedImports(names) || stmt.importClause.name)
+      throw Error("Use a named Kotlin class import for the public type in "+path)
+    const fields=[]
+    for (const item of names.elements) {
+      const key=(item.propertyName ?? item.name).text
+      const matches=files().filter(d=>d.name===key && (id.startsWith("virtual:") || d.file===resolve(dirname(path),id)))
+      if (matches.length!==1) throw Error(path+" cannot resolve a unique Kotlin class "+key+" from "+id)
+      const target=matches[0]
+      const scope=aliases[boundary] ??= Object.create(null)
+      scope[item.name.text]=target.fqn
+      refs.push({...target,source:path,id})
+      fields.push("interface "+item.name.text+" { readonly __kjs_class: unique symbol }")
+    }
+    text=text.slice(0,stmt.getStart(src))+fields.join("\n")+text.slice(stmt.end)
+  }
+  return text
+}
+
+export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals, vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], idea = false, owner = "", projection = true, watch } = {}) {
   if (!ts.version.startsWith("6.")) throw new Error("Expected TypeScript 6")
   const base = dirname(source)
   const options = { ...(context?.options ?? defaultOptions) }
@@ -140,9 +182,12 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
   const configured = Object.entries(packages).map(([alias, entry]) => namespace(alias, entry))
   const imports = [...configured], boundary = [...configured]
   const entries = new Map(modules.map(m=>[m.alias,m]))
-  const cycles = new Map(), declarations = {}, completions = {}
+  const cycles = new Map(), declarations = {}, completions = {}, importLabels = {}
   const localFiles = new Set()
-  const namespaces = {...packages}
+  let classes
+  const classNames=()=>classes ??= kotlinClasses(ktFiles)
+  const aliases={}, refs=[], staged=new Map()
+  const namespaces = Object.fromEntries(Object.entries(packages).map(([name,entry])=>[name,{...entry}]))
   for (const entry of modules) {
     const {source:path,alias,module} = entry
     namespaces[alias] = {package:module,exports:entry.exports}
@@ -152,7 +197,10 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
     if (path) {
       localFiles.add(path)
       const header = isolated(path,readFileSync(path,"utf8"),options)
-      if (header !== undefined) cycles.set(path,header)
+      if (header !== undefined) {
+        cycles.set(path,header)
+        staged.set(path,cycleHeader(header,path,join(dirname(path),alias+".d.ts"),classNames,aliases,refs))
+      }
       imports.push(expose(localSpecifier(base,path)))
       // Use a sibling declaration per source so relative type references,
       // private names and equal export names in two modules stay independent.
@@ -164,22 +212,34 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
   }
   const index = join(base, "__kjs_imports.ts")
   const host = ts.createCompilerHost(options)
+  Object.assign(host,kotlinResolution(context,index,options,host))
+  // Package exports, type conditions and the nearest package "type" can
+  // redirect resolution without touching a single .ts file.
+  const manifests = new Set()
+  const read = host.readFile
+  host.readFile = file=>{
+    const text=read(file)
+    if (text!==undefined && basename(file)==="package.json") manifests.add(file)
+    return text
+  }
   const load = host.getSourceFile
   const input = empty ? "export {}" : readFileSync(source, "utf8")
   // If this entry imports Kotlin, only use its isolated declaration for the
   // first pass. A normal, fully checked TS program follows Kotlin linking.
   let header = vite ? isolated(source,input,options) : undefined, js
   const cycle = header !== undefined
+  const originalHeader=header
   if (cycle) {
     // Reuse only the isolated first pass. The worker still fingerprints its
     // dependencies and checks the updated implementation against Kotlin.
-    if (!modules.length && previous?.cycle && previous.declaration === header) return previous
+    header=cycleHeader(header,source,join(base,"__kjs_boundary__.d.ts"),classNames,aliases,refs)
+    if (!refs.length && !modules.length && previous?.cycle && previous.declaration === header) return previous
     source = join(base, "__kjs_exports.d.ts")
   }
   host.getSourceFile = (path, ...args) => {
     if (path === index) return ts.createSourceFile(index, imports.join("\n"), ts.ScriptTarget.ES2022, true)
     if (cycles.has(path)) {
-      const file = ts.createSourceFile(path,cycles.get(path),ts.ScriptTarget.ES2022,true,ts.ScriptKind.TS)
+      const file = ts.createSourceFile(path,staged.get(path),ts.ScriptTarget.ES2022,true,ts.ScriptKind.TS)
       file.isDeclarationFile = true
       return file
     }
@@ -188,6 +248,12 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
   }
   const program = ts.createProgram([source, index, ...(context?.roots ?? [])], options, host)
   const diagnostics = ts.getPreEmitDiagnostics(program)
+  // A dependency can change a result without changing the entry's text.
+  // Make it possible to fix that dependency even if this first build fails.
+  const inputs = program.getSourceFiles().filter(f => !program.isSourceFileDefaultLibrary(f) &&
+    f.fileName !== source && f.fileName !== index && !localFiles.has(f.fileName)).map(f => f.fileName)
+  watch?.(inputs)
+  watch?.(manifests)
   for (const d of diagnostics) if (d.file?.fileName === index && d.start !== undefined) {
     const statement = d.file.statements.find(s=>d.start>=s.getStart() && d.start<s.end)
     const entry = entries.get(statement?.importClause?.namedBindings?.name.text)
@@ -198,19 +264,44 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
   const file = program.getSourceFile(source)
   const exports = checker.getExportsOfModule(checker.getSymbolAtLocation(file))
   function line(s, prefix, auto = false) {
-    if (!/^[A-Za-z_]\w*$/.test(s.name) || s.name === "default" || !(s.flags & (ts.SymbolFlags.Value | ts.SymbolFlags.Alias))) return
+    if (!/^[A-Za-z_]\w*$/.test(s.name) || (prefix === "local" && s.name === "default") || !(s.flags & (ts.SymbolFlags.Value | ts.SymbolFlags.Alias))) return
     if (checker.getTypeOfSymbolAtLocation(s, file).getCallSignatures().length) {
       try { return signature(checker, s, file) }
       catch (error) { if (!auto) throw error }
     }
     return valueBinding(checker, s, s.name, prefix)
   }
-  const kotlin = render(moduleId, "dev.kjs.tables", basename(source),
-    exports.map(fn => line(fn, "local")).filter(Boolean))
+  // Explicitly configured classes use the same frontend as import-driven
+  // modules. Keep existing function contracts and ambient bindings stable.
+  const apiSymbols=[], symbols=[]
+  function useNamedBinding(s,selected=false) {
+    if (!projection || !owner || !importable(checker,s)) return false
+    const {symbol,type,value}=symbolSpaces(checker,s)
+    return !!(symbol.flags & ts.SymbolFlags.Class) || (selected && type && !value) ||
+      (value && checker.getTypeOfSymbolAtLocation(symbol,file).getConstructSignatures().length>0)
+  }
+  const kotlin = render(moduleId, "dev.kjs.tables", basename(source),exports.map(s=>{
+    if (!useNamedBinding(s)) return line(s, "local")
+    const route={pkg:"dev.kjs.tables",alias:"",module:moduleId,source}
+    const record=tsSymbol(checker,route,s,context.root,owner)
+    apiSymbols.push(record)
+    symbols.push(record)
+    return symbolLines(record,()=>line(s,"local"))
+  }).filter(Boolean))
+  const globalHeader=[]
   const ambient = globals.length ? ["package dev.kjs.globals", ...globals.map(name => {
     if (!/^[A-Za-z_]\w*$/.test(name)) throw new Error("Invalid global name " + name)
     const symbol = checker.resolveName(name, file, ts.SymbolFlags.Value, false)
     if (!symbol) throw new Error("Unknown platform global " + name)
+    if (owner && projection && (usedGlobals?.has(name) || usedGlobals?.has("*"))) {
+      const record=tsSymbol(checker,{pkg:"dev.kjs.globals",module:"",alias:""},symbol,context.root,owner)
+      const exported="__kjs_global_"+name
+      globalHeader.push("export declare const "+exported+": typeof "+name+";")
+      symbols.push(record)
+      if (record.value?.kind==="function") return signature(checker,symbol,file)
+      apiSymbols.push({...record,global:name,export:exported})
+      return symbolLines({...record,type:null},()=>valueBinding(checker,symbol,name,"global"))
+    }
     return valueBinding(checker, symbol, name, "global")
   })].join("\n\n") : ""
   const npm = new Map()
@@ -221,24 +312,47 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
     const entry = namespaces[alias]
     const mod = checker.getSymbolAtLocation(statement.moduleSpecifier)
     const members = checker.getExportsOfModule(mod)
+    if (!imported?.source && members.some(m=>(!entry.exports || entry.exports.includes(m.name)) && symbolSpaces(checker,m).value)) {
+      try { entry.runtimeTargets=runtimeTargets(context,entry.package,index) }
+      catch (e) {
+        if (imported) throw importError(imported.sites.values().next().value,e.message)
+        throw e
+      }
+    }
     const runtime = symbol => runtimeExport(checker,symbol)
-    if (imported && idea) completions[imported.pkg] = members.filter(runtime).map(s=>s.name).sort()
+    const visible = imported && projection ? symbol=>importable(checker,symbol) : runtime
+    if (imported && idea) {
+      completions[imported.pkg] = members.filter(visible).map(s=>s.name).sort()
+      importLabels[imported.pkg] = Object.fromEntries(members.filter(visible).map(s=>[s.name,symbolLabel(checker,s)]))
+    }
+    const records = []
     const lines = (entry.exports ?? members.map(m => m.name)).map(name => {
       const symbol = members.find(s => s.name === name)
-      if (imported && (!symbol || !runtime(symbol))) {
+      if (imported && (!symbol || !visible(symbol))) {
         // Preserve the rest of the IDE model. K2 reports the unresolved
         // import on its original identifier, including in an unsaved edit.
         if (idea || !entry.exports) return
         throw importError(imported.sites.get(name), "No named value export '"+name+"' in "+imported.pkg)
       }
       if (!symbol) throw new Error(`No named export ${entry.package}.${name}`)
-      return line(symbol, alias, !entry.exports)
+      if (!projection || !imported && !useNamedBinding(symbol,!!entry.exports)) return line(symbol, alias, !entry.exports)
+      const route = imported ?? {pkg:"dev.kjs.npm."+alias,alias,module:entry.package}
+      let record
+      try { record = tsSymbol(checker,route,symbol,context.root,owner) }
+      catch (error) {
+        if (!imported) throw error
+        throw importError(imported.sites.get(name) ?? imported.sites.get("*"),error.message)
+      }
+      records.push(record)
+      symbols.push(record)
+      return symbolLines(record,()=>line(symbol, alias, !entry.exports))
     }).filter(Boolean)
+    if (records.length) entry.symbols = records
     npm.set(alias, render(entry.package, imported?.kotlin ?? "dev.kjs.npm." + packageName(alias), imported?.pkg ?? entry.package, lines))
     if (imported?.source) {
       const path = imported.source
       const declaration = join(dirname(path),alias+".d.ts")
-      if (cycles.has(path)) declarations[declaration] = cycles.get(path)
+      if (cycles.has(path)) declarations[declaration] = staged.get(path)
       else {
         const file = program.getSourceFile(path)
         if (!file) throw importError(imported.sites.values().next().value,"TypeScript did not resolve "+path)
@@ -256,11 +370,8 @@ export function generate(source, packages = {}, { vite = false, empty = false, c
     checkDiagnostics("TS emit failed", emitted.diagnostics)
   }
   if (!header) throw new Error("Missing declaration file for " + source)
-  // A dependency can change a result type without changing the entry's text.
-  const inputs = program.getSourceFiles().filter(f => !program.isSourceFileDefaultLibrary(f) &&
-    f.fileName !== source && f.fileName !== index && !localFiles.has(f.fileName)).map(f => f.fileName)
-  return { kotlin, ambient, js: vite ? undefined : js, declaration: header, header: header + "\n" + boundary.join("\n"),
-    npm, base, cycle, cycles, completions, context: { ...(context ?? {options:defaultOptions}), npm:namespaces, declarations,
+  return { kotlin, ambient, js: vite ? undefined : js, declaration: originalHeader ?? header, refs, header: [header,...globalHeader,...boundary].join("\n")+"\n",
+    npm, base, cycle, cycles, completions, symbols, context: { ...(context ?? {options:defaultOptions}), npm:namespaces, owner, aliases, apiSymbols, declarations, importLabels,
       imports:Object.fromEntries(modules.map(m=>[m.pkg,m.alias])) },
-    inputs: [...inputs, ...(context?.inputs ?? [])] }
+    inputs: [...new Set([...inputs,...manifests,...(context?.inputs ?? [])])] }
 }

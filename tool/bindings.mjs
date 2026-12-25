@@ -1,0 +1,158 @@
+import { createHash } from "node:crypto"
+import { readFileSync, realpathSync } from "node:fs"
+import { createRequire } from "node:module"
+import { relative, sep } from "node:path"
+import ts from "typescript"
+import { packageName } from "../lib/bindings.js"
+import { bindingType } from "./infer.mjs"
+import { node } from "./type-ir.mjs"
+import { pluginSymbol } from "./symbols.mjs"
+import { verifyInvocation } from "./klib.mjs"
+
+const require = createRequire(import.meta.url)
+const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0,24)
+const identifier = /^[a-zA-Z_]\w*$/
+const qualified = /^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+$/
+function sync(value, phase) {
+  if (value?.then) throw Error("Asynchronous kjs hook is not supported: "+phase)
+  return value
+}
+
+// Read manifests during discovery. Load code only in the project analysis /
+// compilation process, never while installing, inspecting or prefetching.
+export function bindingPlugins(p) {
+  const plugins = []
+  const names = new Set()
+  for (const pkg of p.tools.packages) for (const path of pkg.plugins ?? []) {
+    const plugin = require(path).default
+    if (!plugin || typeof plugin.name!=="string" || !/^[\w.-]+$/.test(plugin.name) || names.has(plugin.name))
+      throw Error("Missing or duplicate kjs plugin name in "+path)
+    names.add(plugin.name)
+    plugins.push(plugin)
+  }
+  return plugins
+}
+
+export function resolveBindingSource(p,plugins,specifier,resolved) {
+  const matches = []
+  for (const plugin of plugins) {
+    const id = sync(plugin.resolveId?.({specifier,root:p.root,roots:p.roots,environment:p.name,resolved}),"resolveId")
+    if (!id) continue
+    const file = realpathSync(typeof id==="string"?id:id.file)
+    const runtime=typeof id==="object" ? id.runtime : undefined
+    if (runtime!==undefined && (!/^virtual:[\w./@-]+$/.test(runtime) || /^virtual:(kjs-|kotlin)/.test(runtime)))
+      throw Error("Invalid plugin virtual module "+runtime)
+    if (!p.roots.some(root=>file.startsWith(realpathSync(root)+sep))) throw Error("Binding outside source roots: "+file)
+    matches.push({file,plugin,runtime})
+  }
+  if (matches.length > 1) throw Error("Multiple kjs plugins for "+specifier)
+  return matches[0]
+}
+
+function invocation(plugin, request) {
+  const rule = Object.hasOwn(plugin.lowerings ?? {},request.operation) && plugin.lowerings[request.operation]
+  if (!rule) throw Error("Unknown lowering "+plugin.name+"."+request.operation)
+  const generics=(request.generics ?? []).map(({name,bound})=>node("generic",name,...(bound?[bound]:[])))
+  const keys=[]
+  const params = request.parameters.map(({name,type,optional,key})=>{
+    if (key!==undefined && key!==name) keys.push(node("key",name,node("property",key)))
+    if (typeof name!=="string" || !identifier.test(name) || !Array.isArray(type)) throw Error("Invalid invoke parameter "+name)
+    return node(optional?"optional":"required",name,type)
+  })
+  return verifyInvocation(node("invoke",plugin.name+":"+request.operation,
+    node("context",rule.context ?? ""),node("result",rule.result ?? "kotlin.Unit"),
+    ...(generics.length ? [node("generics","",...generics)] : []),
+    ...(keys.length ? [node("keys","",...keys)] : []),...params))
+}
+
+// Only the selected local adapter can own a task or claim to handle errors.
+// Do not serialize executable hooks or these guarantees in a producer KLIB.
+function callbacks(rule) {
+  if (rule.callbacks===undefined) return []
+  if (!rule.callbacks || typeof rule.callbacks!=="object" || Array.isArray(rule.callbacks))
+    throw Error("Invalid callback policies for "+rule.adapter)
+  const flag = value => value===undefined ? "unknown" : String(value)
+  return Object.entries(rule.callbacks).map(([name,policy])=>{
+    if (!(identifier.test(name) || name==="*") || !policy || typeof policy!=="object" ||
+        Object.keys(policy).some(key=>!["scope","waits","handlesRejection"].includes(key)) ||
+        ![undefined,"context","caller"].includes(policy.scope) ||
+        policy.scope==="context" && !rule.context ||
+        [policy.waits,policy.handlesRejection].some(v=>v!==undefined && typeof v!=="boolean"))
+      throw Error("Invalid callback policy for "+rule.adapter+"."+name)
+    return node("callback",name,node("scope",policy.scope??"unknown"),
+      node("waits",flag(policy.waits)),node("handlesRejection",flag(policy.handlesRejection)))
+  })
+}
+
+export function bindModules(p,api,idea) {
+  const {plugins,entries} = p.imports
+  if (!plugins.length) return api
+  if (!p.tools.projection || !p.tools.platforms.includes("kotlin"))
+    throw Error("kjs binding plugins require the Kotlin standard library and the kjs compiler plugin")
+  const views = new Map(), symbols = [], descriptors = [], files = []
+  api.completions ??= {}
+  for (const plugin of plugins) {
+    for (const [op,rule] of Object.entries(plugin.lowerings ?? {})) {
+      if (!identifier.test(op) || !qualified.test(rule.adapter) || (rule.context && !qualified.test(rule.context)) ||
+          (rule.result && !qualified.test(rule.result))) throw Error("Invalid lowering for "+plugin.name+"."+op)
+      descriptors.push(node("lowering",plugin.name+":"+op,node("adapter",rule.adapter),...callbacks(rule)))
+    }
+    if (plugin.kotlin) files.push(plugin.kotlin)
+  }
+  if (descriptors.length) files.push('package dev.kjs.bindings\ninternal fun newProps(): dynamic = js("Object.create(null)")\n')
+  for (const entry of entries) {
+    if (!entry.loader) continue
+    const file = entry.source
+    const ctx = {file,ts,source:readFileSync(file,"utf8"),options:api.context.options,project:bindingType,
+      watchFile(path) { api.inputs.push(realpathSync(path)) }}
+    const loaded = sync(entry.loader.load(ctx),"load")
+    if (!loaded?.exports || typeof loaded.exports!=="object") throw Error("Missing binding exports for "+file)
+    const exports = Object.keys(loaded.exports)
+    if (idea) api.completions[entry.pkg] = exports
+    const lines = ["@file:JsModule("+JSON.stringify(entry.module)+")","package "+entry.kotlin,""]
+    for (const name of entry.exports ?? exports) {
+      if (!identifier.test(name) || !Object.hasOwn(loaded.exports,name)) {
+        if (idea) continue
+        const site = entry.sites.get(name)
+        const message = "No value export '"+name+"' in "+entry.pkg
+        throw Object.assign(Error(site.file+":"+site.line+":"+site.column+": error: "+message),{location:{...site,message}})
+      }
+      const origin = relative(p.root,file).split(sep).join("/")+"#"+name
+      const descriptor = pluginSymbol(entry,name,origin,p.manifestData.name ?? p.module)
+      let symbol = {...loaded.exports[name],...descriptor}
+      for (const plugin of plugins) symbol = sync(plugin.transform?.(symbol,ctx),"transform") ?? symbol
+      const invocations = []
+      let exclusive=false
+      for (const plugin of plugins) {
+        const binding = sync(plugin.generate?.(symbol,ctx),"generate")
+        if (binding?.invoke) {
+          // Legacy providers claim exclusive ownership. Cooperating providers
+          // offer candidates for normal K2 overload resolution.
+          exclusive=true
+          invocations.push(invocation(plugin,binding.invoke))
+        }
+        for (const request of binding?.overloads ?? []) invocations.push(invocation(plugin,request))
+      }
+      if (invocations.length>1 && exclusive) throw Error("Ambiguous invoke for "+origin+": "+invocations.map(i=>i[1]).join(", "))
+      const signatures = invocations.map(t=>JSON.stringify(t.slice(4).filter(p=>p[0]!=="keys")))
+      if (new Set(signatures).size!==signatures.length) throw Error("Ambiguous invoke signatures for "+origin)
+      const row = symbol.valueType ?? node("record")
+      if (row[0] !== "record" || row[1] !== "") throw Error("Expected a value record for "+origin)
+      if (invocations.length && row.slice(2).some(prop=>prop[1]==="invoke"))
+        throw Error("Existing invoke conflicts with a plugin for "+origin)
+      // Intern by the *contract*, not the original component. The actual
+      // receiver is always supplied by the Kotlin call expression.
+      const view = "row_"+digest([p.module,row,invocations])
+      views.set(view,node("projection",view,row,...invocations))
+      symbols.push({...symbol,...descriptor,view,value:{kind:"plugin",view},bindings:invocations})
+      lines.push("external val "+packageName(name)+': @dev.kjs.JsView("'+view+'") dev.kjs.jsinfer')
+    }
+    api.npm.set(entry.alias,lines.join("\n")+"\n")
+  }
+  api.context = {...api.context,bindings:[...descriptors,...views.values()]}
+  api.bindingSources = files
+  api.symbols = [...(api.symbols ?? []),...symbols]
+  api.bindings = symbols
+  api.empty = false
+  return api
+}

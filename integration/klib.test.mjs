@@ -253,7 +253,7 @@ fun main() {
   assert.equal(execFileSync(process.execPath,[plain.js],{encoding:"utf8"}).trim(),"three")
 })
 
-test("an aliased signature needs no ES library and an unresolved TS method stays isolated", async t => {
+test("an aliased signature needs no ES library and a recursive TS receiver keeps its method", async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "kjs-klib-mixed-")))
   t.after(() => rmSync(root, { recursive:true, force:true }))
   write(join(root,"package.json"), { name:"mixed", private:true })
@@ -300,5 +300,7 @@ fun run() {
   const js = result.results.find(r => r.name === "mixed").js
   assert.equal((await import(js)).name(), "demo")
   write(file, valid.replace('field(s.child, "name")', 's.greet("hi")'))
-  await assert.rejects(compile, /KLIB has no portable TS method signature.*greet/)
+  await compile()
+  write(file, valid.replace('field(s.child, "name")', 's.greet(4)'))
+  await assert.rejects(compile, /TS2345|TS2769/)
 })

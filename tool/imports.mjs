@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto"
 import { readFileSync, realpathSync, statSync } from "node:fs"
 import { builtinModules, isBuiltin } from "node:module"
-import { join, relative, sep } from "node:path"
+import { join, relative, sep, dirname, resolve } from "node:path"
 import ts from "typescript"
 import { packageName } from "../lib/bindings.js"
+import { typeContext } from "./typescript.mjs"
+import { importable, symbolLabel } from "./symbols.mjs"
+import { bindingPlugins, resolveBindingSource } from "./bindings.mjs"
 
 const roots = new Set(["local","npm","node"])
 const identifier = /^[A-Za-z_]\w*$/
@@ -13,7 +16,7 @@ export const kotlinName = name => identifier.test(name) ? packageName(name) : "`
 // Read only the Kotlin header. Do not treat text in file annotations, raw
 // strings, nested comments or declarations as requests for an npm module.
 // K2 still owns import resolution (aliases, ambiguity, stars and visibility).
-function header(text) {
+function header(text, declarations=false) {
   const token = /\s+|\/\/[^\n\r]*|\/\*|"""[\s\S]*?(?:"""|$)|"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|`[^`\r\n]*`|[\p{L}\p{N}_]+|./uy
   const parts = []
   let offset = 0, depth = 0
@@ -33,22 +36,53 @@ function header(text) {
       offset = comment.lastIndex
       continue
     }
-    if (word === "(" || word === "[") depth++
+    if (word === "(" || word === "[" || declarations && word==="{") depth++
     if (!depth) {
-      if (/^(?:fun|class|object|interface|val|var|typealias|\{)$/.test(word)) break
+      if (!declarations && /^(?:fun|class|object|interface|val|var|typealias|\{)$/.test(word)) break
       parts.push({ word, offset:match.index })
     }
-    if (word === ")" || word === "]") depth--
+    if (word === ")" || word === "]" || declarations && word==="}") depth--
   }
   return parts
 }
 
-export function kotlinImports(text, file) {
+// Candidate classifier names only. The real FIR symbol and the linked TS
+// declaration are both required before a cycle can be published.
+export function kotlinClasses(files) {
+  const classes=[]
+  for (const file of files) {
+    const source=readFileSync(file,"utf8")
+    const tokens=header(source,true)
+    const name=i=>tokens[i]?.word.replace(/^`|`$/g,"")
+    const pkg=[]
+    for(let i=0;i<tokens.length;i++) {
+      if (name(i)==="package") {
+        pkg.push(name(++i))
+        while (name(i+1)===".") { i+=2; pkg.push(name(i)) }
+      }
+      if (name(i)!=="class" || name(i-1)===":" || !/^[A-Za-z_]\w*$/.test(name(i+1))) continue
+      const pos=tokens[i+1].offset
+      const lines=source.slice(0,pos).split(/\r?\n/)
+      classes.push({name:name(i+1),fqn:[...pkg,name(i+1)].join("."),file,line:lines.length,column:lines.at(-1).length+1})
+    }
+  }
+  return classes
+}
+
+export function kotlinImports(text, file, globals) {
   const tokens = header(text)
   const result = []
   for (let i=0; i<tokens.length; i++) {
-    if (tokens[i].word !== "import" || !roots.has(tokens[i+1]?.word)) continue
-    const parts = [tokens[++i].word]
+    if (tokens[i].word !== "import") continue
+    const first = tokens[i+1]?.word
+    const path = first?.startsWith("`") && (first.includes(".") || first.includes("/"))
+    if (globals && first==="dev" && tokens[i+3]?.word==="kjs" && tokens[i+5]?.word==="globals") {
+      const key=tokens[i+7]?.word
+      if (key) globals.add(key.replace(/^`|`$/g,""))
+    }
+    if (!path && !roots.has(first)) continue
+    i++
+    const parts = path ? ["file",first.slice(1,-1)] : [first]
     while (tokens[i+1]?.word === "." && tokens[i+2]) {
       i+=2
       const word = tokens[i].word
@@ -98,20 +132,85 @@ export function runtimeExport(checker,symbol) {
   return !checker.getTypeOnlyAliasDeclaration(symbol) && !!(checker.getAliasedSymbol(symbol).flags & ts.SymbolFlags.Value)
 }
 
-function resolveImport(p, parts, site, declared) {
+// Each host resolves its own aliases. A typechecked module and the module
+// sent to Vite must refer to the same real source, including symlinks.
+function mappedFile(p, name, site) {
+  const {options}=typeContext(p)
+  const matches=Object.keys(options.paths ?? {}).some(key=>{
+    const star=key.indexOf("*")
+    return star<0 ? name===key : name.startsWith(key.slice(0,star)) && name.endsWith(key.slice(star+1))
+  })
+  const mapped=matches && ts.resolveModuleName(name,site.file,options,ts.sys).resolvedModule
+  let fromTs=mapped && !mapped.isExternalLibraryImport ? realpathSync(mapped.resolvedFileName) : undefined
+  // TypeScript can return a declaration shim for an SFC, or skip the
+  // unknown extension completely. Plugins need the physical source.
+  if (matches && !/\.m?[jt]s$/.test(name)) {
+    const keys=Object.keys(options.paths).filter(key=>{
+      const [prefix,suffix]=key.split("*")
+      return suffix===undefined ? name===key : name.startsWith(prefix) && name.endsWith(suffix)
+    }).sort((a,b)=>(b===name?Infinity:b.indexOf("*"))-(a===name?Infinity:a.indexOf("*")))
+    const key=keys[0]
+    if (key) {
+      const suffix=key.indexOf("*")<0 ? "" : name.slice(key.indexOf("*"),name.length-key.split("*")[1].length)
+      const dir=options.baseUrl ?? options.pathsBasePath ?? (p.tsconfig?dirname(p.tsconfig):p.root)
+      const target=options.paths[key].map(path=>resolve(dir,path.replace("*",()=>suffix)))
+        .find(path=>statSync(path,{throwIfNoEntry:false})?.isFile())
+      if (target) fromTs=realpathSync(target)
+    }
+  }
+  const fromVite=p.aliases?.[name]
+  if (fromVite && matches && fromVite!==fromTs) throw importError(site,
+    "Conflicting module '"+name+"': Vite resolved "+fromVite+" but "+p.tsconfig+" resolved "+(fromTs ?? "no source"))
+  const file=fromVite ?? fromTs
+  if (file && !p.roots.some(root=>file.startsWith(realpathSync(root)+sep)))
+    throw importError(site,"JS alias '"+name+"' resolves outside Kotlin source roots: "+file)
+  return file
+}
+
+function resolveImport(p, parts, site, declared, plugins) {
   const [kind,...path] = parts
-  const pkg = parts.join(".")
-  if (!path.every((s,i)=>segment.test(s) && (!s.startsWith("@") || kind==="npm" && !i && path.length>1))) {
+  const pkg = kind==="file" ? path[0] : parts.join(".")
+  if (kind==="file" ? path.length!==1 || !pkg.split("/").every(s=>/^[\p{L}\p{N}_@-][\p{L}\p{N}_.@-]*$/u.test(s)) :
+    !path.every((s,i)=>segment.test(s) && (!s.startsWith("@") || kind==="npm" && !i && path.length>1))) {
     throw importError(site,"Invalid JS module path: "+pkg)
   }
   // The TS boundary needs a unique, valid namespace even for an escaped
   // Kotlin package, two equal basenames or an existing configured alias.
   const alias = "kjs_"+kind+"_"+createHash("sha256").update(pkg).digest("hex").slice(0,16)
   if (Object.hasOwn(p.npm,alias)) throw importError(site,"Conflicting TypeScript namespace "+alias)
-  const entry = {pkg, alias, kotlin:parts.map(kotlinName).join("."), sites:new Map()}
-  if (kind === "local") {
-    entry.source = localSource(p,path,site)
-    if (p.standalone) {
+  const entry = {pkg, alias, kotlin:kind==="file"?kotlinName(pkg):parts.map(kotlinName).join("."), sites:new Map()}
+  if (kind === "local" || kind === "file") {
+    if (kind === "local") entry.source = localSource(p,path,site)
+    else {
+      const mapped = mappedFile(p,pkg,site)
+      let resolved
+      try { resolved = resolveBindingSource(p,plugins,pkg,mapped) }
+      catch (e) { throw importError(site,e.message) }
+      const script = /\.m?[jt]s$/.test(mapped ?? pkg)
+      if (resolved) {
+        if (mapped && mapped!==resolved.file) throw importError(site,"Conflicting binding plugin source "+resolved.file+" and alias "+mapped)
+        entry.source = resolved.file
+        entry.loader = resolved.plugin
+        entry.runtime = resolved.runtime
+      } else if (script && mapped) {
+        entry.source = mapped
+      } else if (script) {
+        const files = p.roots.map(root=>join(root,pkg)).filter(f=>statSync(f,{throwIfNoEntry:false})?.isFile())
+        if (files.length!==1 || !p.roots.some(root=>realpathSync(files[0]).startsWith(realpathSync(root)+sep)))
+          throw importError(site,"Missing or ambiguous JS/TS module "+pkg)
+        entry.source = files[0]
+      } else throw importError(site,"No kjs plugin for "+pkg)
+      if (!script && p.standalone && p.kind !== "klib" && p.kind !== "check")
+        throw importError(site,"Plugin module "+pkg+" requires a Vite build")
+    }
+    if (entry.loader && p.kind==="klib") {
+      const id = p.manifestData.name
+      if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(id ?? "")) throw importError(site,"A KLIB module needs an npm package name")
+      // The publisher exposes this subpath as an ESM runtime export.
+      // Do not serialize an environment-specific Vite ID in a library.
+      entry.module = id+"/"+pkg
+    } else if (entry.runtime && !p.standalone) entry.module=entry.runtime
+    else if (p.standalone) {
       entry.sidecar = p.module+"."+alias+".api."+(p.tools.compilerOptions.moduleKind==="es"?"mjs":"cjs")
       entry.module = "./"+entry.sidecar
     } else entry.module = "virtual:kjs-api/"+p.name+"/"+alias
@@ -129,23 +228,24 @@ function resolveImport(p, parts, site, declared) {
 }
 
 export function discoverImports(p, kotlin, scripts, { additions, idea } = {}) {
+  const plugins = bindingPlugins(p)
   const declared = dependencies(p.manifestData)
-  const modules = new Map()
+  const modules = new Map(), globals=new Set()
   for (const file of kotlin) {
     // The editor may request additional declarations before saving. Never
     // feed its working copy into KSP or the CLI's on-disk source graph.
-    const sites = kotlinImports(readFileSync(file,"utf8"),file)
-    if (additions?.has(file)) sites.push(...kotlinImports(additions.get(file),file))
+    const sites = kotlinImports(readFileSync(file,"utf8"),file,globals)
+    if (additions?.has(file)) sites.push(...kotlinImports(additions.get(file),file,globals))
     for (const site of sites) {
       const {parts,name} = site
       const pkg = parts.join(".")
       let entry
-      try { entry = modules.get(pkg) ?? resolveImport(p,parts,site,declared) }
+      try { entry = modules.get(pkg) ?? resolveImport(p,parts,site,declared,plugins) }
       catch (error) {
         if (idea && error.location) continue
         throw error
       }
-      if (name !== "*" && (!identifier.test(name) || name==="default")) {
+      if (name !== "*" && !identifier.test(name)) {
         if (idea) continue
         throw importError(site,"Expected a named JS export from "+pkg+", got "+name)
       }
@@ -159,13 +259,14 @@ export function discoverImports(p, kotlin, scripts, { additions, idea } = {}) {
   for (const entry of entries) {
     if (!entry.sites.has("*")) entry.exports = [...entry.sites.keys()].sort()
     if (entry.source) {
-      if (!scripts.includes(entry.source)) scripts.push(entry.source)
-      if (!entry.sidecar) locals[entry.module] = entry.source
-      else sidecars[entry.sidecar] = entry.source
+      if (!entry.loader && !scripts.includes(entry.source)) scripts.push(entry.source)
+      if (entry.sidecar) sidecars[entry.sidecar] = entry.source
+      else if (!entry.runtime && entry.module.startsWith("virtual:")) locals[entry.module] = entry.source
     }
   }
-  const key = JSON.stringify(entries.map(e=>[e.pkg,e.source,e.module,e.exports]))
-  return p.imports = { entries, locals, sidecars, key }
+  const key = JSON.stringify([entries.map(e=>[e.pkg,e.source,e.module,e.exports]),[...globals].sort()])
+  const resources = entries.filter(e=>e.loader).map(e=>e.source)
+  return p.imports = { entries, locals, sidecars, key, plugins, resources, kotlin, globals }
 }
 
 // Index paths, not every export in node_modules. Only an explicit request
@@ -201,7 +302,7 @@ export function importCatalog(p, scripts, loaded) {
 
 export function completeImport(context, pkg) {
   const catalog = context.catalog
-  if (!catalog || !/^(local|npm|node)(\.|$)/.test(pkg)) return []
+  if (!catalog || (!/^(local|npm|node)(\.|$)/.test(pkg) && !Object.hasOwn(catalog.loaded ?? {},pkg))) return []
   const names = new Set(catalog.names[pkg] ?? [])
   const id = catalog.paths[pkg]
   let exports = catalog.loaded?.[pkg]
@@ -215,7 +316,12 @@ export function completeImport(context, pkg) {
     const program = ts.createProgram([path,...context.roots],options,host)
     const checker = program.getTypeChecker()
     const mod = checker.getSymbolAtLocation(index.statements[0].moduleSpecifier)
-    if (mod) exports = checker.getExportsOfModule(mod).filter(s=>runtimeExport(checker,s)).map(s=>s.name)
+    if (mod) {
+      const members = checker.getExportsOfModule(mod).filter(s=>importable(checker,s))
+      exports = members.map(s=>s.name)
+      const labels = context.importLabels ??= Object.create(null)
+      labels[pkg] = Object.fromEntries(members.map(s=>[s.name,symbolLabel(checker,s)]))
+    }
   }
   for (const name of exports ?? []) names.add(kotlinName(name))
   return [...names].sort()

@@ -3,6 +3,41 @@ import { isAbsolute, join } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics } from "../lib/bindings.js"
 
+export const lockInputs = root => ["package-lock.json","npm-shrinkwrap.json","node_modules/.package-lock.json",
+  "pnpm-lock.yaml","yarn.lock","bun.lock"].map(name=>join(root,name))
+
+// Resolve npm exports twice. Declaration branches may intentionally point
+// elsewhere, but all hosts sharing one Kotlin environment need one JS entry.
+const hostConditions = {node:["node"],bun:["bun","node"],browser:["browser","module"]}
+export function runtimeTargets(context, specifier, from) {
+  if (!context?.hosts?.length || specifier.startsWith("node:")) return []
+  const targets=new Map()
+  for (const host of context.hosts) {
+    const options={...context.options, noDtsResolution:true, allowJs:true,
+      moduleResolution:ts.ModuleResolutionKind.Bundler,
+      customConditions:[...hostConditions[host],...context.conditions]}
+    const mode=context.require ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext
+    const file=ts.resolveModuleName(specifier,from,options,ts.sys,undefined,undefined,mode).resolvedModule?.resolvedFileName
+    targets.set(host,file)
+  }
+  if (new Set(targets.values()).size>1) throw Error("Conflicting runtime entries for "+specifier+": "+
+    [...targets].map(([host,file])=>host+" → "+(file ?? "unresolved")).join(", ")+". Use separate kotlin.json environments.")
+  return [...new Set(targets.values())].filter(Boolean)
+}
+
+// Synthetic imports originate in Kotlin. Their mode follows the JS linker,
+// not the nearest package.json type of the generated TS file.
+export function kotlinResolution(context, base, options, sys) {
+  if (!context?.require) return {}
+  return {resolveModuleNameLiterals(literals,containingFile,redirected,compilerOptions,source) {
+    return literals.map(literal=>{
+      const mode=containingFile===base ? ts.ModuleKind.CommonJS :
+        source && ts.getModeForUsageLocation(source,literal,compilerOptions)
+      return ts.resolveModuleName(literal.text,containingFile,options,sys,undefined,redirected,mode)
+    })
+  }}
+}
+
 export function typeContext(p) {
   if (p.ts) return p.ts
   const defaults = { strict: true, allowJs: true, checkJs: true, target: ts.ScriptTarget.ES2022,
@@ -22,7 +57,14 @@ export function typeContext(p) {
     checkDiagnostics(p.tsconfig, parsed.errors.filter(e => e.code !== 18003))
     scripts = parsed.fileNames
     options = { ...defaults, ...parsed.options }
+    // An explicit Node module target owns its resolution default. Injecting
+    // Bundler here makes a valid NodeNext consumer fail before FIR runs.
+    if (parsed.options.module !== undefined && parsed.options.moduleResolution === undefined)
+      delete options.moduleResolution
   }
+  const hosts=p.platform.names.filter(name=>Object.hasOwn(hostConditions,name))
+  const conditions=options.customConditions ?? []
+  if (hosts.length) options.customConditions=[...new Set([...hosts.flatMap(h=>hostConditions[h]),...conditions])]
   // Resolve ambient types relative to the app first, then use the tool's bundled
   // Node / Bun declarations. Never rely on all visible @types being auto-included.
   const roots = new Set(scripts.filter(f => /\.d\.[cm]?ts$/.test(f)))
@@ -40,8 +82,11 @@ export function typeContext(p) {
   options = { ...options, types: [], declaration: true, noEmit: false, noEmitOnError: true,
     composite: false, incremental: false, emitDeclarationOnly: false }
   for (const key of ["configFile", "tsBuildInfoFile", "outDir", "declarationDir", "rootDir", "outFile"]) delete options[key]
-  return p.ts = { options, roots: [...roots], scripts, inputs: [...inputs],
-    environment: p.name, root: p.root, npm: p.npm, fallback: p.fallback }
+  const snapshotInputs = [...new Set([...inputs, ...(p.watches ?? []).filter(f=>f.endsWith(".json")),
+    ...lockInputs(p.root)])]
+  return p.ts = { options, roots: [...roots], scripts, inputs: [...inputs],snapshotInputs,
+    environment: p.name, root: p.root, npm: p.npm, fallback: p.fallback, hosts, conditions,
+    require:p.tools.compilerOptions.moduleKind==="commonjs" }
 }
 
 // Ambient values and exported objects need an actual Kotlin declaration in

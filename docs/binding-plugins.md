@@ -1,0 +1,115 @@
+# KotlinBinding 与 TsView 的组件调用
+
+从 `0.27.0-bindings.1` 起，kjs 可以从 npm 包发现 Node 绑定插件。第一版验证了一个具体问题。Kotlin 导入一个 JavaScript 对象后，插件能否让它在指定作用域里按 Kotlin 的 `operator fun invoke` 规则调用，并在赋值、泛型替换和 KLIB 传递后保留这项能力？
+
+## 运行示例
+
+在仓库根目录执行 `npm ci` 和 `npm run demo:bindings`。打开终端显示的地址，再点击三本书。页面下方的书名由 Kotlin 回调更新。可在 `examples/vue-bindings` 里执行 `npx kjs idea` 打开配套的 IDEA 2026.3 实例。
+
+[App.kt](../examples/vue-bindings/src/App.kt) 通过源码根路径导入 [BookCard.vue](../examples/vue-bindings/src/components/BookCard.vue)。示例使用 KVUE 0.0.2 的原始 npm 产物。
+
+```kt
+import `components/BookCard.vue`.default as BookCard
+import local.catalog.findBook
+
+private fun <T> identity(value: T): T = value
+private class Holder<T>(val value: T)
+fun getCard() = BookCard
+
+// 在 KVUE 的 RenderFun 中
+val card = BookCard
+val holder = Holder(identity(card))
+holder.value(
+    book = findBook(2.0),
+    onSelect = { book -> println(book.title) }
+)
+```
+
+Vue 的 Props 要求 `book: Book`，可选 `disabled: boolean`。事件 `select: [book: Book]` 投影成可选的 `onSelect: (Book) -> Unit`。`Book` 来自 [catalog.ts](../examples/vue-bindings/src/catalog.ts)，其 `number` 类型的 `id` 在 Kotlin 中为 `Double`。
+
+## 插件注册
+
+[示例适配包](../examples/vue-bindings/adapter/package.json) 通过 `package.json` 中的 `kjs` 元数据注册两个入口。
+
+```json
+{
+  "kjs": {
+    "format": 1,
+    "requires": ["browser"],
+    "plugins": ["./vue.mjs", "./kvue.mjs"]
+  }
+}
+```
+
+`kotlin.json` 中的 `plugins` 使用 npm 包名选择，省略时发现当前平台适用的全部插件，`[]` 全部禁用。`ksp` 和 `compilerPlugins` 分别选择 KSP 和 JVM 编译器插件。绑定插件要求 Kotlin 标准库与内置 kjs FIR 投影。显式配置 `compilerPlugins` 时需要包含 `"kjs"`。
+
+安装和 `kjs deps` 只检查插件清单与入口。工程构建与 IDEA 导入会在当前用户的 Node 进程中执行插件代码，插件也可以提供 Kotlin 源码。仅使用可信包。若配置了 `trustedPlugins`，Node 与 JVM 插件都必须通过该列表。入口必须位于所属 npm 包内。插件包如声明 `kjs.integrity`，也要包含入口的 SHA-256。
+
+## 从模块到调用
+
+接口类型见 [tool/index.d.mts](../tool/index.d.mts)，加载与生成见 [tool/bindings.mjs](../tool/bindings.mjs)。使用同步的 ESM 默认导出，当前不支持顶层 await 和异步钩子。
+
+| 阶段 | 输入和职责 |
+| --- | --- |
+| `resolveId` | 接收反引号路径、源码根与环境，返回当前环境内的真实文件。多个插件同时命中会报错。原有 `local.*`、`npm.*` 与 `node.*` 入口继续使用原解析器 |
+| `load` | 由命中路径的插件读取模块，返回按导出名索引的值类型和元数据。`project` 可将当前 TS Checker 中的具体类型转成可传递的 TsType 树。`watchFile` 登记额外类型输入 |
+| `transform` | 各插件按发现顺序处理原始导出描述。普通声明和插件共享 [TsSymbol](../tool/symbols.mjs)，保留原始声明 ID、类型、值、命名空间和运行时入口。Kotlin `as` 别名不参与身份计算 |
+| `generate` | 按符号给出 `KotlinBinding`，包含操作名和具名参数表。`invoke` 独占一个调用规则，`overloads` 允许多个提供者共同贡献候选。重复签名会报错 |
+| `lowerings` | 将插件名与操作名映射到本环境的 Kotlin 适配函数、可选上下文和返回类型。`kotlin` 可提供适配函数源码 |
+
+[Vue 插件](../examples/vue-bindings/adapter/vue.mjs) 通过 `@vue/compiler-sfc` 提取 setup 脚本，使用 TS 6 解析类型别名、接口、导入与宏的参数类型。[KVUE 插件](../examples/vue-bindings/adapter/kvue.mjs) 消费这些 Props 和事件，指定 `RenderGroup` 上下文及 `ElementNode` 返回类型。Vite 仍通过 `@vitejs/plugin-vue` 编译和加载真实组件。
+
+### FIR
+
+一份契约由原始记录、插件操作、上下文、结果和参数列表共同确定。相同模块内的同形组件可以共用视图，导出和运行时对象保持独立。生成的外部值是带 `@JsView` 的 `jsinfer`，不会创建每个组件专属的 Kotlin 包装类。
+
+[TsView](../compiler/fir/TsView.kt) 随 Kotlin 类型传递。K2 查询具体接收者作用域时才生成 `invoke`，包含参数名、可省略标记、回调参数类型和需要的上下文。IDEA 在编辑尚未完成的调用时也会查询 K2 候选。显式扩大至 `Any`、无约束的 `T` 以及调用契约不兼容的分支都不能直接调用。可空接收者可通过 `?.invoke` 调用。
+
+### IR
+
+[FIR 生成的声明标识](../compiler/fir/KotlinBinding.kt) 将选中的操作传给 [IR 转换器](../compiler/fir/LowerJsMembers.kt)。普通 JS 函数仍按原来的动态调用处理。插件操作会计算一次实际接收者，只把已提供的实参写入无原型对象，再调用适配函数。Kotlin 已排好的副作用顺序得以保留。省略的属性与显式的 `false` 分别处理。
+
+适配函数须为可唯一定位的顶层函数，签名为 `(jsinfer, [上下文], dynamic) -> 结果`，默认结果为 `Unit`。KVUE 示例用组件原值创建 `ElementNode`，写入属性和监听器，最后将节点加入实际调用位置的 `RenderGroup`。赋值和泛型传递不创建 JS 组件包装对象。
+
+### 回调作用域
+
+对于返回 `void` 的事件，可以在消费端插件的 `lowerings` 中按参数名声明[异步回调策略](coroutines.md#事件回调)。`"*"` 可设置默认值。未声明的事实保留为未知。
+
+```js
+lowerings: {
+  listen: {
+    adapter: "events.attach",
+    context: "dev.kjs.coroutines.JsTaskScope",
+    callbacks: {
+      onSave: { scope: "context", waits: false, handlesRejection: true }
+    }
+  }
+}
+```
+
+- `waits` 记录宿主是否等待，`handlesRejection` 单独记录谁负责错误处理。只有明确声明处理拒绝才免除 `KJS_IGNORED_PROMISE` 提示。实现这些保证是适配器的责任。
+- `scope: "context"` 需要 `context`。操作的适配函数增加第四个参数 `suspended: dynamic`，参数顺序为接收者、上下文、`props`、`suspended`。IR 按调用处的 Kotlin 类型填写 `suspended.onSave`。作用域内通过挂起函数类型调用处理器，才能让它继承当前 Job。同步处理器直接调用。省略的回调不生成键。
+- `scope: "caller"` 或未指定作用域时，宿主不接管调用方的任务。若某个操作完全没有 `context` 作用域的回调，沿用原先的适配函数参数表。
+
+[测试适配器](../integration/async/host/adapter.mjs)展示了如何注册错误处理并在释放时移除监听器。[生命周期用例](../integration/async/host/lifecycle.mjs)通过 Vue 的 `onUnmounted` 和 Vite 的 `import.meta.hot.dispose` 释放各自的任务。策略与适配函数均由本地插件提供，KLIB 只传递操作与类型契约。
+
+### KLIB、增量和边界
+
+- KLIB 保存公开视图中的调用契约和操作名。下游从当前插件找到适配函数，缺少相应实现时调用会报错。Kotlin 专有的 `invoke` 不写成 TS 可调用签名。没有原生值类型信息时，直接导出的组件值保守写为 `unknown`。
+- KLIB 制作者必须为运行时组件提供 npm 子路径，对应 `<包名>/<组件路径>`。集成测试先将 SFC 打成 ESM，再删除上游源码。下游使用 KLIB 完成推断，运行时加载该 ESM。
+- 修改模板但保留契约时，开发编译器复用 Kotlin 输出。修改 Props 或事件签名会重新建立受影响环境的编译上下文。失败时保留上一次成功输出。
+- 入口仍须有源码根内的物理文件。`resolveId` 可接收由 TS paths 或 Vite 解析的 `resolved`，返回路径或 `{file, runtime: "virtual:labels/source"}`。后一种形式由物理文件提供 IDE 和 CLI 的类型与更新来源，运行时模块由相应的 Vite 插件加载。TS 和 Vite 别名冲突会报错。
+
+### 重载和组件契约
+
+`overloads` 的每个签名带有 `operation`、可选 `generics` 和参数表。类型变量用 `["param", "T"]` 引用，K2 从实际参数推断类型。`key` 可将 Kotlin 的合法参数名映射到含冒号的 JS 属性，例如 `onUpdateModelValue` 对应 `onUpdate:modelValue`。KLIB 仅保存这些数据。下游自己决定加载哪些适配器。
+
+[泛型组件测试](../integration/bindings.test.mjs)使用 `<script setup lang="ts" generic="T">`，从 `book: T` 推断 `onSelect` 的载荷。`defineModel<string>` 提供模型值与更新事件，`defineSlots` 的单个作用域参数映射到返回 `RenderFun` 的插槽回调。`defineExpose` 的公开对象通过可空的 `onExpose` 实例回调访问，卸载时接收 null。Kotlin 示例继续调用现有 KVUE 运行时，未修改 KVUE 项目。
+
+目前适合类型式 Props、固定元组事件、直接泛型变量及数组、简单约束、可独立分析的暴露对象和单个具体插槽作用域。组合宏、嵌套条件泛型和完整模板检查仍需要 Vue 工具。
+
+## 验证
+
+- `npm run test:bindings` 运行[集成测试](../integration/bindings.test.mjs)，涵盖普通 JS 插件、两个同形组件、实际 Vue 渲染、可选参数、乱序求值、K2 反例、增量恢复和独立 KLIB 消费。
+- `npm run test:idea:bindings` 在仓库外安装打包后的 kjs，用真实无界面 IDEA 检查参数、回调补全和无效调用。
+- `npm run pack:bindings` 生成 `release/vue-bindings-starter.tar.gz`。解压后进入 `vue-bindings` 目录，执行 `npm ci` 和 `npm run dev`。

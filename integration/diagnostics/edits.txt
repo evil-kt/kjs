@@ -1,0 +1,7 @@
+user.address.postal.email
+user.address.postal.code = 4
+user.address.postal = peer.address.postal
+val invalid: Boolean = user.address.postal.rank
+val simple: Int = normal
+append(held)
+destination = incoming

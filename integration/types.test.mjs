@@ -500,6 +500,8 @@ test("unrelated generic wrappers retain type arguments, symbols and unresolved s
         val result: String = unwrap(text)
         val box = envelope(wrapped.current)
         val n: Int = box.value
+        val task: kotlin.js.Promise<String> = text.task
+        val extra: kotlin.js.Promise<Int> = box.more
         val simple: Int = mixed(n).item
         val display = panel(n)
         val shown: Int = display.current
@@ -519,7 +521,7 @@ test("unrelated generic wrappers retain type arguments, symbols and unresolved s
         cell(2).current = "wrong"
         memo { "x" }.current = "wrong"
         val bad: Boolean = unwrap(cell("x"))
-        val pending = envelope("ok").more
+        val wrong: kotlin.js.Promise<Int> = envelope("ok").more
         val variant = mixed(42).mode
         val extra = panel(42).byKey
         mixed(1).item = 2
@@ -529,21 +531,20 @@ test("unrelated generic wrappers retain type arguments, symbols and unresolved s
     assert.match(error.message,/assignment type mismatch.*String.*Int/)
     assert.match(error.message,/'val' cannot be reassigned/)
     assert.match(error.message,/expected 'Boolean', actual 'String'/)
-    assert.match(error.message,/Member more needs TypeScript/)
+    assert.match(error.message,/Promise<Int>.*Promise<String>/)
+    assert.doesNotMatch(error.message,/Member (more|task) needs TypeScript/)
     assert.match(error.message,/Member mode needs TypeScript/)
     assert.match(error.message,/Member byKey needs TypeScript/)
     return true
   })
   config()
-  const late = source.replace("var log", `val task = text.task
-        val extra = box.more
-        val label: String = display.format(n)
+  const late = source.replace("var log", `val label: String = display.format(n)
         check(label == "3")
         var log`)
   put("src/Main.kt",late)
   await compile()
   assert.equal((await import(path("dist/app.mjs")+"?late")).run(),"n=3/n=3/N=3n=3/3")
-  assert.equal(routes().filter(r=>r.route==="member").length,3,JSON.stringify(routes()))
+  assert.equal(routes().filter(r=>r.route==="member").length,1,JSON.stringify(routes()))
   assert.deepEqual(routes().filter(r=>r.route==="typescript").map(r=>r.name.split(".").at(-1)),["format"])
   assert.ok(!routes().some(r=>r.route==="dynamic"))
   put("src/Main.kt",late.replace("display.format(n)",'display.format("bad")'))
@@ -562,8 +563,8 @@ test("per-environment fallback distinguishes invalid calls from unsupported comp
     export function choose(x:string): string | number { return x === "a" ? "ok" : 1 }
     export function strict<T, K extends keyof T>(record: T, key: K): T[K] {return record[key]}
     export function hasName() { return {name:"Ada"} }
-    export function maybe<T extends string>(v:T): {known:string; complex: Promise<T>} {
-      return {known:v,complex:Promise.resolve(v)}
+    export function maybe<T extends string>(v:T): {known:string; task:Promise<T>; complex:string|number} {
+      return {known:v,task:Promise.resolve(v),complex:v}
     }
   `)
   const source = `
@@ -587,6 +588,7 @@ test("per-environment fallback distinguishes invalid calls from unsupported comp
         strict(hasName(), "notAKey")
         choose(false)
         maybe(input).complex.someUnmappedMember()
+        maybe(input).task.notAPromiseMethod()
         maybe(input).known = 23
     }
   `)
@@ -595,6 +597,7 @@ test("per-environment fallback distinguishes invalid calls from unsupported comp
     assert.match(error.message, /TS2769/)
     assert.match(error.message, /assignment type mismatch.*String/i)
     assert.doesNotMatch(error.message, /unresolved reference 'someUnmappedMember'/i)
+    assert.match(error.message, /unresolved reference 'notAPromiseMethod'/i)
     return true
   })
   assert.ok(!routes().some(r => r.route === "typescript"))
@@ -666,6 +669,9 @@ test("on the local-only path: optional vs nullable, explicit type arguments, res
         val string: Box<String> = last(item, Box("text"))
         original.count += 1
         check(item === original && item.count == 4)
+        val named: String = get(item, "name")
+        val count: Int = get(original, "count")
+        check(named == "Ada" && count == 4)
         check(number.item == 42 && string.item.uppercase() == "TEXT")
         val one = numeric()
         val two = either()
@@ -710,7 +716,7 @@ test("on the local-only path: optional vs nullable, explicit type arguments, res
         either().value = false
         val read: Double = either().value
         val wrongBox: Box<Int> = last(Item("A", 1), Box("x"))
-        get(Item("A", 1), "name")
+        get(Item("A", 1), "missingKey")
     }
   `)
   await assert.rejects(compile, error => {
@@ -719,11 +725,11 @@ test("on the local-only path: optional vs nullable, explicit type arguments, res
     assert.match(error.message, /TS2322 Cannot assign boolean/)
     assert.match(error.message, /assignment type mismatch.*String.*Double/)
     assert.match(error.message, /initializer type mismatch.*Double.*String/)
-    assert.equal(error.message.match(/TS2345 Argument/g)?.length, 3, error.message)
+    assert.equal(error.message.match(/TS2345 Argument/g)?.length, 4, error.message)
     assert.match(error.message, /Array<Int>.*Array<String>/)
     assert.match(error.message, /notAllowed.*Any\?/)
     assert.match(error.message, /Box<Int>.*Box<String>/)
-    assert.match(error.message, /Kotlin argument needs a structural TS declaration/)
+    assert.match(error.message, /TS2345.*missingKey.*name.*count/)
     return true
   })
 })

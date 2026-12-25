@@ -11,6 +11,19 @@ import org.jetbrains.kotlin.name.*
 internal const val LEGACY_PROJECTIONS = "dev.kjs.projections"
 internal val arrayId = ClassId.topLevel(FqName("kotlin.Array"))
 
+// Preserve the origin of an inferred JS T[] without changing its Kotlin
+// surface. A merge with a fixed-length array loses the resize capability.
+internal object JsResizable : ConeAttribute<JsResizable>() {
+    override val key get() = JsResizable::class
+    override val keepInInferredDeclarationType get() = true
+    override val implementsEquality get() = true
+    override fun union(other: JsResizable?) = other
+    override fun intersect(other: JsResizable?) = this
+    override fun add(other: JsResizable?) = this
+    override fun isSubtypeOf(other: JsResizable?) = true
+    override fun toString() = "JS mutable array"
+}
+
 // Kotlin's T? is the readable view of both null and undefined. Preserve which
 // values actually crossed the JS boundary on inferred val types and callbacks.
 internal data class JsUndefined(val alsoNull: Boolean) : ConeAttribute<JsUndefined>() {
@@ -43,6 +56,7 @@ internal data class JsEvidence(val metadata: TsType) : ConeAttribute<JsEvidence>
     override fun toString() = if (metadata.kind == "record") "JS initializer" else "JS array"
 }
 
+internal fun FirSession.tsTypesOrNull() = extensionService.declarationGenerators.filterIsInstance<FirTsTypes>().singleOrNull()
 internal fun FirSession.tsTypes() = extensionService.declarationGenerators.filterIsInstance<FirTsTypes>().single()
 
 // One classifier, with the immutable identity of a row from this environment.
@@ -71,10 +85,18 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
         "undefined" -> session.builtinTypes.nullableNothingType.coneType.undefined(false)
         "null" -> session.builtinTypes.nullableNothingType.coneType
         "dynamic" -> ConeDynamicType.create(session)
+        "promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator" -> t.containerClass().constructClassLikeType(arrayOf(type(t.only,registry)),false)
+        "jsMap","readonlyMap","jsSet","readonlySet" -> t.collectionType { type(it,registry) }
         "array", "readonlyArray" -> {
             val item = type(t[0],registry)
-            val arg = if (t.kind == "readonlyArray") ConeKotlinTypeProjectionOut(item) else item
-            val array = arrayId.constructClassLikeType(arrayOf(arg),false)
+            val arg = if (t.kind == "readonlyArray" && !t.fixedArray) ConeKotlinTypeProjectionOut(item) else item
+            val container = when (t.text) {
+                "ArrayList" -> ClassId.topLevel(FqName("kotlin.collections.ArrayList"))
+                "JsArray","JsReadonlyArray" -> ClassId.topLevel(FqName("kotlin.js.collections."+t.text))
+                else -> arrayId
+            }
+            var array: ConeKotlinType = container.constructClassLikeType(arrayOf(arg),false)
+            if (container==arrayId && t.kind=="array") array = array.withAttributes(array.attributes.add(JsResizable))
             t.evidence?.let { array.withAttributes(array.attributes.add(JsEvidence(it))) } ?: array
         }
         "nullable" -> type(t.only, registry).nullableView(t.text, session)

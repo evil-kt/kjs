@@ -1,5 +1,7 @@
 # TypeScript 类型系统、JVM 本地求值与回退
 
+命名类型、JS 类、构造器和 KLIB 泛型应用见[导入类型与绑定](named-types.md)。[BookStore 示例](../examples/native-store)可运行验证 Kotlin 数组列表与 TS 结构的读写。
+
 kjs `0.18.0-dts.1` 的实现记录。对应 [TODO 第一节](../TODO.md#1-typescript-类型系统)。使用 TypeScript 6.0.3、Kotlin 2.5.0 与 2.4.21。IDEA 测试使用 2026.3。可直接运行[独立示例](../examples/type-system/README.md)。
 
 ## 当前选择
@@ -19,6 +21,14 @@ kjs `0.18.0-dts.1` 的实现记录。对应 [TODO 第一节](../TODO.md#1-typesc
 5. [候选选择](../compiler/fir/TypeCalls.kt)结合[泛型和声明引用](../compiler/fir/GenericTypes.kt)与[类型运算](../compiler/fir/TypeOperations.kt)检查参数。优先验证明确的包装、函数和数组模式，按声明顺序排除可以证明被覆盖的宽泛对象重载。仍有歧义、无法排除候选或超出预算时返回 `Unsupported`。明确失败返回 `Invalid`。泛型回调先推输入，只改当前候选。K2 解出 Lambda 返回类型后再计算调用结果。
 6. 本地结果和 [TS Checker 结果](../tool/type-wire.mjs)进入[同一投影表](../compiler/fir/TypeProjection.kt)。[FIR 映射](../compiler/fir/FirTsTypes.kt)把结构映射到单个 `dev.kjs.jsinfer`。其 [TsView](../compiler/fir/TsView.kt) 属性保存当前表与行标识。普通泛型传播该属性，按接收者创建属性和方法符号。求值器保留延迟字段、读写类型和泛型证据，调用类型无需先展开所有成员。
 7. [IR 转换](../compiler/fir/LowerJsMembers.kt)将合成成员读写、调用、展开参数和下标操作改写成 JS 操作。K2JS 只需一轮前端。可达结构通过类型注解及 [KLIB 索引](klib-projections.md)传递。显式 `dynamic` 继续使用动态语义。
+
+### TypeScript 文件版本
+
+[ScriptSnapshots](../tool/snapshots.mjs) 为 TS 6 保存文件文本和版本。虚拟调用文件属于当前检查器，只为变动的部分提供 UTF-16 范围。用户源码、声明、依赖、生成的入口、配置和锁文件按文件种类、路径和内容区分。新一轮读取会比较实际文本。同一字节数和修改时间的内容替换也能被识别。
+
+同一个 [Vite 开发会话](../tool/incremental.mjs)替换编译器时保留推断工作线程。新旧检查器各自持有独立的 TS Program、推断缓存、连接和 JVM 声明快照。相同文本可以复用同一个 `ScriptSnapshot`。新一轮失败时保留旧版本和最后成功的 JS，成功后释放过期文件。声明、编译选项和锁文件变化仍会重新建立对应的语义上下文。实现体改动且导出不变时可以跳过 Kotlin 编译。
+
+文件快照只在所属服务的生命周期内复用。重启、IDEA 重新导入或单独运行下一次 CLI 都会建立新服务。IDEA 引用索引另行维护未保存的文档版本。[测量记录](../benchmarks/ts-snapshots/README.md)分别统计了文本复用和逐调用时间。请求合并仍在后续计划中。
 
 ### 快照如何减少逐调用查询
 
@@ -92,6 +102,29 @@ JS 调用和方括号访问直接由 IR 生成。FIR 负责可选参数和字面
 | 大对象与递归 | 同一类型递归使用自身引用，嵌套对象可延迟展开。默认模式下超过 128 个成员先提供概要，再单独求具体字段。501 个候选的 IDEA 补全无需逐项请求。首次访问 `child469.id` 只取该成员和子对象。大型概要仍有 4096 项上限 |
 | 库和运行时 | 真实 Vue 监听器验证了代理字段编辑与整行替换，`toRaw` 确认行的原引用。原有 [KVUE 示例](../examples/kvue-jso/src/Jso.kt)只作为消费方验证，KVUE 本身未改动 |
 
+### Map 与 Set
+
+TS 6 预处理时按符号来源识别标准库的 `Map`、`Set` 和对应的只读接口。用户声明的同名接口保留自己的成员。JVM 可以从集合中提取泛型实参、求值 `T extends ReadonlyMap<infer K, infer V>`，并在可变和只读重载之间选择。求值器可以证明同一类型构造器的 `keyof` 集合相同，因此能消去 `Omit<T, keyof Map<any, any>>` 中已知的全部键。不同原型之间的键关系仍可交给 TS。
+
+当实参是 Kotlin 的普通 Map 或 Set 接口时，只有保留了存储来源的值才能直接传给原生参数。写入通道同时检查读类型和逆向写类型。类型过于复杂、无法安全放入 Kotlin 泛型位置时，支持延迟展开的字段仍保留 TS 接收者。详见[原生集合的传参规则](native-interop.md#可变性与类型检查)与[Vue 验证](../integration/native/VueCollections.kt)。
+
+### 投影错误如何定位
+
+CLI、IDEA 和 Vite 使用同一份 [K2 诊断渲染逻辑](../compiler/fir/ProjectionDiagnostics.kt)。在[示例](../integration/diagnostics/src/Use.kt)里加入下列语句即可复现。
+
+```kotlin
+user.address.postal.email
+user.address.postal = peer.address.postal
+```
+
+第一行只标记 `email`，接收者显示为 `{ code: String, rank: Double }`，保留完整的 `user.address.postal.email` 路径。第二行会显示两端的实际字段。
+
+```text
+Assignment type mismatch: actual type is '{ active: Boolean, code: Double }', but '{ code: String, rank: Double }' was expected. [user.address.postal ← peer.address.postal]
+```
+
+命名类型优先显示声明名和类型实参。匿名结构每层最多预览六个字段，深层和递归成员用省略号收起。如果两端的摘要无法区分，会尝试从已解析字段找出一处差异，例如 `zip: expected String, actual Double`。延迟字段的语法摘要只用于说明，渲染错误不会为了补全摘要调用 TS。复杂表达式无法安全提取路径时保留原生诊断。普通 Kotlin 错误的文本与标记范围保持不变。
+
 ### 刻意保留的限制
 
 - 求值器只决定可以证明的子集。递归条件、索引签名、复杂推断、类继承、声明合并和平台原型键常需 TS。JVM 运算限制为每条候选 8192 步、深度 64、映射键 256 个、模板组合 128 项。TS 仍无法生成安全 Kotlin 视图时会给出诊断。
@@ -99,13 +132,19 @@ JS 调用和方括号访问直接由 IR 生成。FIR 负责可选参数和字面
 - `watch` 多来源已验证同型数组，句柄可直接调用，也有 `pause`、`resume` 和 `stop`。`ModelRef` 只投影具名部分，尚不支持元组解构。无初值的 `ref()` 采用 TS 默认的 `any`。SFC 编译宏只做类型分析。
 - 仅包含构造签名的返回值仍不支持。具有可用静态属性的组件类型可以读取字段并作为参数继续传递，不提供 Kotlin `new` 语义。字符串索引和业务属性 get 或 set 重名时会保守回退。
 - `jsinfer` 继续使用标记接口。当前不增加语言关键字、另一套 TS 类型语法或按包回退设置。现有注解已覆盖需要描述的适配函数。先让真实依赖暴露出环境级策略无法解决的冲突，再增加配置。
-- 跨边界通过 [KLIB v2](klib-projections.md) 恢复类型。[公开 TS 声明](typescript-exports.md)已覆盖 ESM 顶层导出函数。相同 IR 签名的结构重载、类成员和更准确的结构诊断仍需补齐。详见 [FIR 对照](../experiments/fir-types/README.md)。
+- 跨边界通过 [KLIB v2](klib-projections.md) 恢复类型。[公开 TS 声明](typescript-exports.md)已覆盖 ESM 顶层导出函数。相同 IR 签名的结构重载、类成员和未展开成员的深层差异仍有限制。详见 [FIR 对照](../experiments/fir-types/README.md)。
 
 ## 可复跑的验证
 
 ```sh
 npm test
 npm run test:types
+npm run test:array
+npm run test:collections
+npm run test:idea:collections
+npm run test:diagnostics
+npm run test:idea:diagnostics
+npm run test:snapshots
 npm run test:fir-types
 npm run test:fir
 npm run test:klib
