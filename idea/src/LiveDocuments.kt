@@ -13,6 +13,7 @@ import com.intellij.psi.PsiDocumentManager
 // The JavaScript plugin is optional. A service implementing this interface
 // owns only the protocol documents it opened, never a user's editor window.
 internal interface TypeScriptHost {
+    fun localNode(): String?
     fun exportSignature(name: String, signature: String, count: Int, rest: Int, suspending: Boolean): String
     suspend fun update(views: List<LiveView>, consumers: Set<String>)
     suspend fun release(views: List<LiveView>)

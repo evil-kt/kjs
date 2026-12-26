@@ -1,5 +1,7 @@
 package dev.kjs.query
 
+import com.intellij.javascript.nodejs.interpreter.NodeJsInterpreterManager
+import com.intellij.javascript.nodejs.interpreter.local.NodeJsLocalInterpreter
 import com.intellij.lang.typescript.compiler.TypeScriptCompilerService
 import com.intellij.lang.javascript.TypeScriptFileType
 import com.intellij.lang.javascript.psi.JSFunction
@@ -20,6 +22,10 @@ import kotlinx.coroutines.withContext
 // service reading disk. Register each dependent declaration once, then
 // include the changed documents in the normal versioned update request.
 internal class IdeaTypeScript(private val project: Project) : TypeScriptHost {
+    override fun localNode(): String? =
+        (NodeJsInterpreterManager.getInstance(project).interpreter as? NodeJsLocalInterpreter)
+            ?.takeIf { it.isValid }?.interpreterSystemDependentPath
+
     private data class Registration(val service:TypeScriptCompilerService,val session:Long?)
     private val opened = mutableMapOf<VirtualFile,Registration>()
 
