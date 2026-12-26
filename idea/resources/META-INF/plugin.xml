@@ -14,6 +14,7 @@
         <postStartupActivity implementation="dev.kjs.query.PackageActivity"/>
         <editorNotificationProvider implementation="dev.kjs.query.LiveStatus"/>
         <annotator language="kotlin" implementationClass="dev.kjs.query.EditorRuleAnnotator"/>
+        <annotator language="kotlin" implementationClass="dev.kjs.query.ProjectionHints"/>
         <statusBarWidgetFactory id="kjs.Environment" implementation="dev.kjs.query.EnvironmentWidgetFactory"/>
         <referencesSearch implementation="dev.kjs.query.KjsUsageSearch"/>
         <gotoDeclarationHandler implementation="dev.kjs.query.KjsNavigation" order="first"/>

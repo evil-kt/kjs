@@ -83,7 +83,7 @@ internal fun TsView.summary() = TsSummary(registry).record(id)?.let {
 // A bounded preview can show the same prefix on both sides. Search the
 // already materialized rows for a concrete difference, without expanding
 // unknown siblings or treating a diagnostic hint as a type proof.
-private fun fieldMismatch(expected:TsView, actual:TsView):String? {
+internal fun fieldMismatch(expected:TsView, actual:TsView):String? {
     if (expected.registry!==actual.registry || expected.id==actual.id) return null
     val registry = expected.registry
     val ops = TypeOperations(registry.plan,registry.rows)
@@ -126,7 +126,8 @@ private val receiverType by lazy {
     catch (_:ReflectiveOperationException) { null }
 }
 
-private fun ConeKotlinType.diagnosticName(depth:Int=0):String {
+internal fun ConeKotlinType.isProjected()=attributes[TsView::class]!=null || attributes[ProjectedMember::class]!=null
+internal fun ConeKotlinType.diagnosticName(depth:Int=0):String {
     if (depth>3) return "…"
     val view = attributes[TsView::class]
     val label = view?.registry?.named?.label(view.id) ?: view?.summary() ?: classId?.shortClassName?.asString() ?: "*"

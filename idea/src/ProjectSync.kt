@@ -147,6 +147,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         schedule(root,0)
     }
     @Volatile private var models: List<IdeaModel> = emptyList()
+    fun hasProjections(path:String)=clients.values.any { it!=null } && models.any { model->model.kotlinFiles.any { it.path==path } }
     @Volatile private var clients: Map<String, Inference?> = emptyMap()
     @Volatile private var hints = emptyMap<String,Map<String,List<CallHint>>>()
     fun hintsFor(module:String?):Map<String,List<CallHint>> {
