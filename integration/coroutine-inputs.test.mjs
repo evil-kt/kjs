@@ -94,12 +94,16 @@ for (const version of ["2.5.0","2.4.21"]) test("native Promise, PromiseLike, nul
     // type". The diagnostic must still identify the same position and type.
     const issues=err.message.split("\n").filter(line=>line.includes("Bad.kt:") && line.includes("error:"))
     assert.deepEqual(issues.map(line=>Number(line.match(/Bad\.kt:(\d+):/)[1])),[3,5,6,7,8,9,10,11,12,13],err.message)
+    // The stock scope can name the candidate extension and its rejected receiver.
+    const titleError=receiver=>new RegExp(process.env.KJS_STOCK_COMPILER==="1"
+      ? "candidate 'var Book\\.title: String'.*receiver type mismatch.*'"+receiver+"'"
+      : "unresolved reference 'title'.*'"+receiver+"'","i")
     const expected=[
-      /suspend function.*await/i, /unresolved reference 'title'.*Promise<Book>/i, /reassigned/,
+      /suspend function.*await/i, titleError("Promise<Book>"), /reassigned/,
       /unresolved reference 'email'/i, /unresolved reference 'catch'.*JsPromiseLike<Book>/i,
       /receiver type mismatch|unresolved reference 'await'/i,
       /nullable (?:receiver of )?type 'Book\?'/, /nullable (?:receiver of )?type 'Promise<Book>\?'/,
-      /nullable (?:receiver of )?type 'Book\?'/, /unresolved reference 'title'.*'Any'/i
+      /nullable (?:receiver of )?type 'Book\?'/, titleError("Any")
     ]
     expected.forEach((pattern,i)=>assert.match(issues[i],pattern))
     return true
