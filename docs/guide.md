@@ -269,6 +269,15 @@ node bin/kjs.mjs check examples/environments --env web
 
 默认 ESM 配置中，TypeScript 可以写 `import { bookshelf } from "./App.kt"`。kjs 保存嵌套的 ESM 与类型声明，普通 Kotlin 函数体改动也可以只编译一个文件，Vite 沿实际导入关系定位接收更新的组件或 TS 模块。参见[直接导入、类型配置和实测](kt-imports.md)以及[首轮分文件对照](per-file.md)。
 
+| 命令 | 检查和输出 |
+| --- | --- |
+| `kjs check` | 检查 Kotlin 和 TS，仅更新内部缓存及声明。保留 `output.dir` 中的文件和时间戳。 |
+| `kjs types` | 为[独立 TypeScript 检查](kt-imports.md#独立-typescript-检查)准备声明。 |
+| `kjs compile` | 检查完成后复制所选环境的分文件 ESM、声明、映射与配置要求的 KLIB 到 `output.dir`。未指定目录时保留在内部缓存。 |
+| `kjs build` | 有 HTML 或 Vite 配置时运行 Vite 生产构建，其他工程执行 `compile`。 |
+
+`check` 和 `compile` 默认处理所有环境。`--env NAME` 选择该环境及其依赖。任一所选环境的 Kotlin 或 TS 检查失败都会返回非零退出码，独立构建保留上一轮正式输出。构建期间的磁盘写入故障不提供跨目录事务保证。
+
 `kjs dev` 和 `kjs build` 自动注册 Vite 插件。没有 HTML 或 Vite 配置文件的项目可直接使用 `kjs compile`。指定 `--env NAME` 可以选择默认环境，`virtual:kotlin/<环境名>` 可以显式引用另一个有 JS 产物的环境。已有 Vite 工程也可以直接使用 Vite 命令，在配置中手动注册一次插件。
 
 ```ts
