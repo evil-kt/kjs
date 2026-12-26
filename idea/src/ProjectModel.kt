@@ -20,6 +20,7 @@ import org.jetbrains.kotlin.platform.js.JsPlatforms
 import java.io.File
 
 internal const val PREFIX = "kjs / "
+internal const val OWNED_MODULE = "kjs.createdEnvironment"
 
 internal data class IdeaModel(
     val root: VirtualFile,
@@ -71,7 +72,9 @@ internal data class IdeaModel(
         val label = if (primary) name else "kjs.$name"
         val module = manager.modules.firstOrNull { m ->
             if (primary) root in ModuleRootManager.getInstance(m).contentRoots else m.name == label
-        } ?: manager.newModule(root.toNioPath().resolve(".idea/$label.iml"), "JAVA_MODULE")
+        } ?: manager.newModule(root.toNioPath().resolve(".idea/$label.iml"), "JAVA_MODULE").also {
+            if (!primary) it.setOption(OWNED_MODULE,name)
+        }
         val facets = FacetManager.getInstance(module)
         val current = KotlinFacet.get(module)
         require(current == null || current.configuration.settings.targetPlatform == JsPlatforms.defaultJsPlatform) {

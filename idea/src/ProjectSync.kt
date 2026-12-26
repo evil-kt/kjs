@@ -50,7 +50,7 @@ import org.jetbrains.kotlin.analysis.low.level.api.fir.sessions.LLFirSession
 import org.jetbrains.kotlin.fir.FirSession
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import java.io.File
-import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.module.ModuleManager
 import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import com.intellij.ide.util.PropertiesComponent
 import java.security.MessageDigest
@@ -93,18 +93,14 @@ private val ignored = setOf(".idea", ".git", ".kjs", ".kjs-idea", "dist", "node_
 private const val ENV_KEY = "kjs.selectedEnvironment"
 
 class EnvironmentAction : AnAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun update(e:AnActionEvent) {
+        val sync=e.project?.getServiceIfCreated(ProjectSync::class.java)
+        e.presentation.isEnabledAndVisible = (sync?.variants?.size ?: 0)>1
+        sync?.selectedEnvironment?.let { e.presentation.text = "Select kjs Environment ($it)" }
+    }
     override fun actionPerformed(e: AnActionEvent) {
-        val project = e.project ?: return
-        if (!TrustedProjects.isProjectTrusted(project)) return
-        val sync = project.service<ProjectSync>()
-        val choices = sync.environments.toTypedArray()
-        if (choices.isEmpty()) return
-        val index = Messages.showChooseDialog(project, "Select the analysis environment for overlapping sources",
-            "kjs Environment", null, choices, PropertiesComponent.getInstance(project).getValue(ENV_KEY) ?: sync.imported?.name ?: choices.first())
-        if (index in choices.indices) {
-            PropertiesComponent.getInstance(project).setValue(ENV_KEY, choices[index])
-            project.appRoot()?.let { sync.start(it) }
-        }
+        e.project?.let(::chooseEnvironment)
     }
 }
 
@@ -129,6 +125,23 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         private set
     @Volatile var environments: List<String> = emptyList()
         private set
+    @Volatile var variants: List<String> = emptyList()
+        private set
+    @Volatile var selectedEnvironment: String? = null
+        private set
+    @Volatile private var requestedEnvironment: String? = null
+    @Volatile private var selectionRevision = 0L
+
+    @Synchronized
+    fun selectEnvironment(name:String) {
+        val root=project.appRoot() ?: return
+        if (!TrustedProjects.isProjectTrusted(project) || name !in variants) return
+        if (name==(requestedEnvironment ?: selectedEnvironment) && failure==null) return
+        requestedEnvironment=name
+        selectionRevision++
+        editorRefresh?.cancel()
+        schedule(root,0)
+    }
     @Volatile private var models: List<IdeaModel> = emptyList()
     @Volatile private var clients: Map<String, Inference?> = emptyMap()
     @Volatile private var hints = emptyMap<String,Map<String,List<CallHint>>>()
@@ -255,28 +268,31 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     @Synchronized
     private fun schedule(root: File, delayMs: Long, editorOnly: Boolean = false) {
         if (editorOnly) editorRefresh?.cancel() else delayed?.cancel()
+        val revision=selectionRevision
         val refresh = scope.launch(Dispatchers.IO) {
             delay(delayMs)
             lock.withLock {
                 try {
-                    if (!TrustedProjects.isProjectTrusted(project)) return@withLock
+                    if (revision!=selectionRevision || !TrustedProjects.isProjectTrusted(project)) return@withLock
                     if (!File(root, "package.json").isFile || !isProject(root)) {
                         disconnect()
                         return@withLock
                     }
                     val extra = additions()
                     if (editorOnly && extra == editorImports) return@withLock
-                    if (!editorOnly && delayMs > 0 && extra == editorImports && process?.isAlive == true && failure == null && inputs(root).contentEquals(lastInputs)) {
+                    if (requestedEnvironment==null && !editorOnly && delayMs > 0 && extra == editorImports && process?.isAlive == true && failure == null && inputs(root).contentEquals(lastInputs)) {
                         skippedSyncs++
                         return@withLock
                     }
                     failure = null
-                    sync(root, extra)
+                    sync(root, extra, revision)
                     editorImports = extra
                     if (!editorOnly) lastInputs = inputs(root)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (revision!=selectionRevision) return@withLock
+                    requestedEnvironment=null
                     failure = e.message ?: e.toString()
                     log.warn("kjs import failed", e)
                     showNotice(root,failure,(e as? ImportFailure)?.command)
@@ -318,7 +334,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         return hash.digest()
     }
 
-    private suspend fun sync(root: File, extra: Map<String,String>) {
+    private suspend fun sync(root: File, extra: Map<String,String>, revision:Long) {
         check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
         val pkg = manifest(root)
         if (!isProject(root)) return
@@ -347,7 +363,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             environment()["KJS_IDEA_REFERENCES"] = "1"
             environment().remove("KJS_IDEA_IMPORTS")
             if (extra.isNotEmpty()) environment()["KJS_IDEA_IMPORTS"] = "1"
-            PropertiesComponent.getInstance(project).getValue(ENV_KEY)?.let { environment()["KJS_IDEA_ENV"] = it }
+            (requestedEnvironment ?: PropertiesComponent.getInstance(project).getValue(ENV_KEY))
+                ?.let { environment()["KJS_IDEA_ENV"] = it }
             environment().remove("KJS_SOCKET")
         }
         val child = try { builder.start() } catch (error: java.io.IOException) {
@@ -377,6 +394,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             }
             val fs = LocalFileSystem.getInstance()
             val base = checkNotNull(fs.refreshAndFindFileByIoFile(root))
+            // The Node bridge replaces the entire model tree. Refresh removed
+            // variants too, or switching back can reuse an unindexed VFS entry.
+            val generated=checkNotNull(fs.refreshAndFindFileByIoFile(root.resolve(".kjs-idea")))
+            VfsUtil.markDirtyAndRefresh(false,true,true,generated)
             val records = data.getAsJsonArray("models")?.map { it.asJsonObject } ?: listOf(data)
             val advice=records.flatMap { it.getAsJsonArray("advice")?.toList().orEmpty() }.map { it.asJsonObject }
             showNotice(root,advice.takeIf { it.isNotEmpty() }?.joinToString("\n") { it["message"].asString },
@@ -387,7 +408,6 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 val folders = (src.filter { it.isDirectory } + File(item["generated"].asString)).distinct().map {
                     checkNotNull(fs.refreshAndFindFileByIoFile(it)) { "Missing source root $it" }
                 }
-                VfsUtil.markDirtyAndRefresh(false, true, true, folders.last())
                 val libraries = files("libraries").onEach { file ->
                     check(file.extension == "klib" && fs.refreshAndFindFileByIoFile(file) != null) { "Missing Kotlin/JS library $file" }
                 }
@@ -412,9 +432,16 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             val old = process
             withContext(Dispatchers.EDT) {
                 writeAction {
+                    if (revision!=selectionRevision) throw CancellationException("Superseded kjs environment")
                     check(!project.isDisposed && TrustedProjects.isProjectTrusted(project))
                     val mappings = mutableMapOf<String, Inference?>()
                     val installed = mutableMapOf<String, com.intellij.openapi.module.Module>()
+                    val manager=ModuleManager.getInstance(project)
+                    val secondary=nextModels.drop(1).map { it.name }.toSet()
+                    for (module in manager.modules) {
+                        val owner=module.getOptionValue(OWNED_MODULE) ?: continue
+                        if (module.name=="kjs.$owner" && owner !in secondary) manager.disposeModule(module)
+                    }
                     for ((index, current) in nextModels.withIndex()) {
                         val previous = if (index == 0) imported else models.find { it.name == current.name }
                         val module = current.install(project, index == 0, previous)
@@ -423,8 +450,9 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                             Inference(it.asString, checkCancelled = { com.intellij.openapi.progress.ProgressManager.checkCanceled() })
                         }
                     }
-                    for (current in nextModels) {
-                        current.link(installed.getValue(current.name), installed, models.find { it.name == current.name })
+                    for ((index,current) in nextModels.withIndex()) {
+                        current.link(installed.getValue(current.name), installed,
+                            if (index==0) imported else models.find { it.name == current.name })
                     }
                     environments = data.getAsJsonArray("environments")?.map { it.asString } ?: listOf(model.name)
                     hints = mappings.keys.zip(tips).toMap()
@@ -441,8 +469,13 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         .onModification(KotlinGlobalSourceOutOfBlockModificationEvent)
                     declarations = null
                     imported = model
+                    variants = data.getAsJsonArray("variants")?.map { it.asString } ?: emptyList()
+                    selectedEnvironment = data["selected"]?.asString?.takeIf { it in variants }
+                    PropertiesComponent.getInstance(project).setValue(ENV_KEY,selectedEnvironment)
+                    requestedEnvironment=null
                 }
                 DaemonCodeAnalyzer.getInstance(project).restart(this@ProjectSync)
+                updateEnvironmentWidget(project)
             }
             old?.let { stop(it) }
             log.info("kjs imported ${nextModels.map { it.name }}, ${nextModels.sumOf { it.libraries.size }} Kotlin/JS libraries")
@@ -537,6 +570,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         clients = emptyMap()
         models = emptyList()
         environments = emptyList()
+        variants = emptyList()
+        requestedEnvironment = null
+        selectedEnvironment = null
+        if (!project.isDisposed) scope.launch(Dispatchers.EDT) { updateEnvironmentWidget(project) }
         client = null
         imported = null
         declarations = null
