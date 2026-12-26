@@ -13,3 +13,13 @@
 ## PRE-01 空工程
 
 运行 `node --test integration/preview/empty.test.mjs`。两个空工程分别启用安装钩子和手动执行 `kjs init`、`kjs setup`，结果一致，重复初始化保留原值。仅声明 CLI，直接从包内 README 提取 `Book.kt`，`kjs check` 与 `kjs compile` 通过，Node 输出“海风来信”。加入 TS 与 JS 调用方后无需 tsconfig。错误属性在 `main.ts` 第 2 行报告 TS2339，恢复后再次通过，检查未创建或改写正式输出。
+
+## PRE-02 Vite、Vue 与 TypeScript
+
+```sh
+KJS_TEST_CLI_ARCHIVE="$PWD/release/npm/evil-kt-kjs-0.0.1.tgz" node --test integration/preview/vite.test.mjs integration/vite-config.test.mjs
+```
+
+独立安装 Vue 3.5.44 与 Vite Vue 插件，保留 `@/*` 别名和 `vite/client`，合并声明映射。单配置和带项目引用的工程均从空 Kotlin 缓存开始，分别执行 `kjs types`、`tsc --noEmit` 或 `tsc -b`，然后用 `vite build` 和 `kjs vite build` 各构建一次。每次仅注册一个插件。Node 加载生产包得到 `[true,true,"Vue1",2,3]`，验证重导出的 Vue 响应式状态、双向调用、直接与虚拟入口的类身份。
+
+开发服务还检查了本地 TS 更新、间接 TS 配置依赖、Kotlin 配置辅助函数、配置编译错误与修复，以及普通应用修改对编译会话的复用。
