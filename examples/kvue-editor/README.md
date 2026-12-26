@@ -12,7 +12,7 @@ npm run setup
 npm run idea
 ```
 
-首次运行需要获取编译器和运行时。`npm run idea` 执行 `kjs idea --stock`，使用原版 IDEA 和自带 Kotlin 插件，单独存放配置和索引。支持用 `IDEA_HOME` 指定安装路径，macOS 上指向应用的 `Contents`。该方式不会安装插件到你平常使用的配置中。
+首次运行需要获取编译器和运行时。`npm run idea` 执行 `kjs idea`，使用原版 IDEA 和自带 Kotlin 插件，单独存放配置和索引。支持用 `IDEA_HOME` 指定安装路径，macOS 上指向应用的 `Contents`。该方式不会安装插件到你平常使用的配置中。
 
 也可以先运行 `npm run setup`，在原版 IDEA 中选择 **Settings → Plugins → Install Plugin from Disk** 安装配套的 kjs 插件 ZIP，重启后打开项目的 `kotlin.json`。需要内置 Kotlin 插件，TS 编辑体验还需要 JavaScript 插件。只信任认可的项目，导入时会执行项目选择的 Node 插件和 KSP 处理器。不要同时启用提供相同虚拟声明的 KVUE IDEA 插件。
 
@@ -29,4 +29,4 @@ npm run idea
 
 ## 实验边界
 
-IDEA 首次导入仍会运行 KSP。编辑中的组件声明保存在内存中，仅遮蔽对应 KSP 文件。适配器演示顶层组件的直接属性、事件、常见绑定和 Slot 位置检查。尚未覆盖完整的继承、条件泛型、所有具名 TS 类型及外部类的 `is` 判断。命令行构建仍使用 kjs 原有的独立编译器。升级公开 npm 版会替换这份实验 CLI。
+IDEA 首次导入仍会运行 KSP。编辑中的组件声明保存在内存中，仅遮蔽对应 KSP 文件。适配器演示顶层组件的直接属性、事件、常见绑定和 Slot 位置检查。具名 TS 类型、结构赋值和有运行时构造器的 `is` 判断另见 native-store 示例。复杂继承和条件泛型仍有边界。命令行构建仍使用 kjs 原有的独立编译器。升级公开 npm 版会替换这份实验 CLI。

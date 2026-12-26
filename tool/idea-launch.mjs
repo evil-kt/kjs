@@ -46,7 +46,7 @@ const work = mode === "idea" ? join(cacheRoot,"idea","workspace-"+info.buildNumb
 const sandbox = join(work, "sandbox")
 const classes = join(work, "classes")
 const plugin = join(sandbox, "plugins/kjs")
-const release = join(root, "release", stock ? "stock-idea" : "", "kjs-idea-" + pkg.version + ".zip")
+const release = join(root, "release", stock ? (process.argv.includes("--store") ? "native-idea" : "stock-idea") : "", "kjs-idea-" + pkg.version + ".zip")
 const read = f => readFileSync(f, "utf8")
 function invoke(exe, args, options = {}) {
   const result = spawnSync(exe, args, { cwd: root, stdio: "inherit", ...options })

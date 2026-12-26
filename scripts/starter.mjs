@@ -8,7 +8,7 @@ import { treeShelf } from "./shelf-tree.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const stock = process.argv.includes("--stock")
-const release = join(root, "release",stock ? "stock-idea" : "")
+const release = join(root, "release",stock ? (process.argv.includes("--store") ? "native-idea" : "stock-idea") : "")
 const jso = process.argv.includes("--jso")
 const types = process.argv.includes("--types")
 const store = process.argv.includes("--store")
@@ -22,7 +22,7 @@ const tree = shelf && process.argv.includes("--tree")
 const direct = tree || (shelf && process.argv.includes("--imports"))
 const perFile = direct || (shelf && process.argv.includes("--files"))
 const shared = perFile || (shelf && process.argv.includes("--shared"))
-const folder = stock ? "kvue-stock-idea" : tree ? "kvue-vite-tree" : direct ? "kvue-vite-imports" : perFile ? "kvue-vite-files" : shared ? "kvue-vite-shared" : example
+const folder = stock && shelf ? "kvue-stock-idea" : tree ? "kvue-vite-tree" : direct ? "kvue-vite-imports" : perFile ? "kvue-vite-files" : shared ? "kvue-vite-shared" : example
 const sample = join(root, "examples", example)
 const stage = mkdtempSync(join(tmpdir(), "kjs-starter-"))
 const project = join(stage, folder)
@@ -43,12 +43,12 @@ try {
     cpSync(join(sample, file), join(project, file), { recursive: true })
   }
   const pkg = manifest(sample)
-  if (stock) {
+  if (stock) pkg.scripts.idea="kjs idea"
+  if (stock && shelf) {
     const adapter=join(root,"examples/kvue-editor")
     for (const file of ["package.json","editor.mjs"]) cpSync(join(adapter,file),join(project,"editor",file))
     cpSync(join(adapter,"README.md"),join(project,"README.md"))
     pkg.devDependencies[manifest(adapter).name]="file:./editor"
-    pkg.scripts.idea="kjs idea --stock"
   }
   if (shelf || jso || bindings) {
     cpSync(join(root, "examples/kvue-vite/vendor"), join(project, "vendor"), { recursive: true })
