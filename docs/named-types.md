@@ -51,20 +51,14 @@ fun selected(book: JsBook): String = Store.create(book).get("title")
 
 ### 独立编译器
 
-`kjs compile --stock` 在独立 JVM 内复用上述符号和作用域。`npm run test:store:stock` 对照两条路径的业务 JS、声明文件和 KLIB 投影索引，并检查编译器类的实际加载来源。范围与限制见[原版编译器实验](stock-compiler.md)。
+独立 JVM 和常驻进程复用以上符号和作用域。执行 `npm run test:store:stock` 会对照迁移前的 JS、声明、源码映射与 KLIB 投影基线，并检查 JVM 实际载入的编译器类。旧脚本可以移除 `--stock`。详见[版本与验收](stock-compiler.md)。
 
-默认路径的[覆盖层](../compiler/overlay/Overlay.kt)只在独立 Kotlin 编译器的工作目录生成匹配现有 K2 方法签名的类。它不读取或重写 IDE 内置 Kotlin JAR。下表描述 CLI 编译路径。
-
-| 适配位置 | 目的 |
+| 适配位置 | 作用 |
 | --- | --- |
-| 类型检查状态、成员作用域、可空合并 | 保留结构赋值规则、接收者视图和条件表达式的共同类型 |
-| FIR 冲突收集和类型解析 | 允许同一 TS 声明的成对类型和值，填入默认实参，在 K2 缓存类型之前区分泛型应用 |
-| JS 外部接口与擦除类型检查 | 只允许已确认构造器的 `is`、`!is`，IR 从干净文件或改动文件解析实际构造器 |
-| 可读类型渲染 | 保留声明名和实参，匿名对象显示有长度限制的字段摘要 |
-| K2 参数化诊断渲染 | 对投影相关错误附上源码路径和已知的结构差异，保留 K2 原有的诊断类别和标记范围。见[示例](type-system.md#投影错误如何定位) |
-| CLI KLIB 分片写入 | 避免把无扩展名别名中的斜杠写入分片文件名，保留完整包名 |
-
-主验证目标为 Kotlin 2.5.0。2.4.21 借助旧版的类型展开入口复用同一套别名映射。该版本已验证 Promise 别名、常量、泛型回调和多环境产物。原生集合仍依赖 2.5.0，数组、函数与可空 TS 别名的完整验证也以 2.5.0 为准。
+| [FIR 输入](../compiler/cli/ImportPhase.kt) | 解析前为带斜杠的包名分配内部别名，处理类型别名和可表达的默认实参。源码位置保持不变 |
+| [K2 诊断](../compiler/cli/CompilerMessages.kt) | 保留诊断类别和范围，补充类型名、字段路径与已知的结构差异。见[示例](type-system.md#投影错误如何定位) |
+| [IR 操作](../compiler/fir/LowerJsMembers.kt) | 使用实际导入的 JS 构造器处理实例化和类型判断 |
+| [视图擦除](../compiler/fir/EraseViews.kt) | 从公开签名清理临时分类器，保留 KLIB 中的 `@JsView` 与可达结构 |
 
 [Vue 的 Ref](../integration/native/Classes.kt)覆盖 `Ref<JsBook> = ref(book)` 和 Kotlin 本地行类型。符号键参与身份判断，即使在补全里不可见也要保留。省略 `Ref<T, S = T>` 中的 S 时，直接沿用 Kotlin 的 T。可选属性在普通模式比较可读集合，开启 `exactOptionalPropertyTypes` 时保留对显式 undefined 的限制。
 

@@ -311,7 +311,7 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 
 1. [工具链](../src/toolchain.ts) 按 [toolchain.lock.json](../toolchain.lock.json) 校验 JRE、编译器和按需启用的 KSP 引擎，缺失项从 Maven Central 或 Azul 下载。Kotlin 2.5.0 原生标准库及可选协程包通过项目选定的包管理器获取。应用 KLIB 和插件由 npm 安装。显式添加的 Maven KLIB 仍需提供固定版本和摘要。
 2. [TS 前端](../tool/api.mjs) 提取声明、解析 npm 类型，生成 Kotlin 外部入口。遇到双向依赖，先提取独立声明，链接后再用真实类型执行完整检查。
-3. [KSP](../tool/ksp.mjs) 调用 `KSPJsMain` 处理组件。K2 通过[编译器覆盖层](../compiler/overlay/Overlay.kt)使用共享类型属性，调用 JVM 求值器，复杂调用按配置向 TS 6 工作线程请求帮助。单轮 FIR 完成后，[IR 插件](../compiler/fir/LowerJsMembers.kt)将临时属性和方法调用改写为 JS 操作。
+3. [KSP](../tool/ksp.mjs) 调用 `KSPJsMain` 处理组件。[独立编译器](stock-compiler.md)在原版 K2 会话内注册 FIR 符号和作用域，调用 JVM 求值器，复杂调用按配置向 TS 6 工作线程请求帮助。单轮 FIR 完成后，[IR 插件](../compiler/fir/LowerJsMembers.kt)将临时属性和方法调用改写为 JS 操作。
 4. Kotlin 后端链接出 ESM 和 `.d.mts`，kjs 根据 [TsType 和泛型签名](../tool/declarations.mjs)补全显式导出的结构类型。TS 检查通过后才替换产物。KVUE 开发构建写入 `.kjs/dev/`，检查和生产构建写入 `.kjs/current/`。组件注册与版本数据只进入开发构建。Vite 解析 Kotlin 导入的 TS 入口，负责浏览器模块、样式、开发服务器和生产产物。
 5. `check` 和 `build` 使用整模块缓存。KVUE 开发时使用上述增量编译路径。TS 接口不变时可复用 Kotlin 输出。样式和图片走 Vite 自己的更新机制。
 
@@ -332,7 +332,7 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 | --- | --- |
 | `npm test` | 类型推断、混编、跨语言调用、Vue 组件热更新与状态保留、失败后保留旧产物 |
 | `npm run test:integration` | 串行运行 integration 目录里的所有测试，包括打包、脱离仓库安装及 Vite 开发服务器。IDEA 验证单独运行 |
-| `npm run test:fir-types` | 比较正式的共享类型路径、分别关闭补丁的对照和新增 Cone 类型的边界 |
+| `npm run test:fir-types` | 验证 FIR 结构赋值、泛型、可空合并、KLIB 恢复、签名冲突和公开声明 |
 | `npm run test:klib` | 独立 npm 包、跨进程类型恢复、断开 TS 服务后的编译、再导出和两版 Kotlin |
 | `npm run test:idea:klib` | 用全新消费端检查二进制声明的字段、期望键、泛型实例、可空类型和错误提示 |
 | `npm run pack:klib` | 生成 Kotlin 和 TypeScript 两个独立消费端并刷新本地业务包 |

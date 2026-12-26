@@ -57,21 +57,14 @@ export async function compilePlugin(source: string | string[], dest: string, too
   if (result.status !== 0) throw new Error("FIR plugin compilation failed\n" + result.stdout + result.stderr)
 }
 
-// Opt in for an entire build. Never retry a failed stock compilation with
-// compiler overrides, or share its plugin cache with the compatibility path.
-export const stockCompiler = process.env.KJS_STOCK_COMPILER === "1"
-
+// Put Kotlin's own JARs first. kjs contributes only its driver and plugin.
 export function compilerClasspath(tools: Toolchain, plugin?: string) {
-  if (stockCompiler) return plugin ? [...tools.compiler,plugin] : tools.compiler
-  const overlay = plugin && join(plugin,"overlay")
-  return plugin && overlay && existsSync(overlay) ? [overlay,plugin,...tools.compiler] : tools.compiler
+  return plugin ? [...tools.compiler,plugin] : tools.compiler
 }
 
 // The JS backend is independent of the optional FIR plugin. Cache it by
 // compiler version and source, and publish only a complete class directory.
 export async function jsBackend(tools: Toolchain) {
-  if (stockCompiler && tools.kotlinVersion!=="2.5.0")
-    throw Error("The stock JS backend requires Kotlin 2.5.0, found "+tools.kotlinVersion)
   const files = ["backend/JsPipeline.kt","backend/JsEntry.kt","backend/CoroutineInterop.kt","backend/RuntimeCalls.kt",
     ...(tools.kotlinVersion==="2.4.21" ? ["backend/JsDriver24.kt"] : ["backend/Backend.kt","backend/JsDriver.kt"])]
   const sources = files.map(file =>
@@ -109,7 +102,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
 
   function compile(phase: string, args: string[], cp = classpath) {
     const inputs = phase === "link" && tools.sharedStdlib ? libraries + delimiter + tools.sharedStdlib.layout : libraries
-    const env = inference ? { ...process.env, KJS_SOCKET: inference.socket, KJS_FIR_BINDINGS:stockCompiler ? join(work,"fir-bindings") : undefined,
+    const env = inference ? { ...process.env, KJS_SOCKET: inference.socket, KJS_FIR_BINDINGS:join(work,"fir-bindings"),
       KJS_EXPORT_SOURCES: phase === "frontend" ? join(work,"export-sources") : undefined,
       KJS_KLIB_INDEX: phase === "frontend" ? inference.index : undefined } : process.env
     const result = spawnSync(java, [
@@ -119,7 +112,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
       ...(extra.componentIndex && phase !== "link" ? ["-Dkjs.componentIndex=" + extra.componentIndex,
         ...hmrProperties(extra.tools?.hmr)] : []),
       "-cp", cp, phase==="link" ? "dev.kjs.backend.JsEntryKt" :
-        stockCompiler && phase==="frontend" && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
+        phase==="frontend" && inference && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
       ...(inputs ? ["-libraries", inputs] : []), ...flags.common,
       "-ir-output-name", name, ...args,
     ], { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 })

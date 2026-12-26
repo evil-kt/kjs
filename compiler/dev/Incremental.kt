@@ -3,7 +3,6 @@
 
 package dev.kjs.dev
 
-import dev.kjs.backend.Backend
 import org.jetbrains.kotlin.js.config.JsGenerationGranularity
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -151,12 +150,8 @@ fun main(args: Array<String>) {
                     "-Xcache-directory=$base/${prefix}js-cache", "-Xinclude=$library", "-ir-output-dir", "$base/${prefix}out",
                     classpath = linkLibraries)
                 fun linkOnce(compiler: K2JSCompiler, args: K2JSCompilerArguments, mode: String) {
-                    if (Backend.active==null) {
-                        check(compiler.exec(messages, Services.EMPTY, args)==ExitCode.OK) { "Kotlin/JS link failed" }
-                    } else {
-                        val granularity = if (perFile) JsGenerationGranularity.PER_FILE else JsGenerationGranularity.PER_MODULE
-                        Resident(granularity=granularity,mode=mode).prime(compiler,args,messages)
-                    }
+                    val granularity = if (perFile) JsGenerationGranularity.PER_FILE else JsGenerationGranularity.PER_MODULE
+                    Resident(granularity=granularity,mode=mode).prime(compiler,args,messages)
                 }
                 val edited = changed.singleOrNull()
                 val component = edited != null && index?.takeIf { it.isFile }?.useLines { rows ->

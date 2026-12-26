@@ -95,7 +95,7 @@ fun fromJs(xs: JsArray<String>) = append(xs)
     ["previous = fixed",/TS2322.*fixed length/],
     ["append(heldNullable!!)",/TS2345.*fixed length/],
     ["val alias: Strings = held",/TS2322.*fixed length.*resizable JS/],
-    ["acceptResizable(held)",process.env.KJS_STOCK_COMPILER==="1" ? /TS2322.*fixed length.*resizable JS/ : /argument type mismatch/],
+    ["acceptResizable(held)",/TS2322.*fixed length.*resizable JS/],
     ["fun badReturn(): Strings = held",/TS2322.*fixed length.*resizable JS/],
     ["generic(held)",/TS2345.*fixed length/],
     ["constrained(held)",/TS2344.*fixed length/],

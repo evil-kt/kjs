@@ -3,6 +3,7 @@
 
 package dev.kjs.query
 
+import dev.kjs.cli.Frontend
 import org.jetbrains.kotlin.cli.*
 import org.jetbrains.kotlin.cli.common.*
 import org.jetbrains.kotlin.library.loader.KlibPlatformChecker
@@ -27,7 +28,7 @@ import org.jetbrains.kotlin.js.config.*
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.util.PhaseType
 
-internal class ImportPhase(private val messages:CompilerMessages?):PipelinePhase<ConfigurationPipelineArtifact,WebFrontendPipelineArtifact>(
+internal class ImportPhase(private val messages:Frontend.Messages):PipelinePhase<ConfigurationPipelineArtifact,WebFrontendPipelineArtifact>(
     "KjsImports",postActions=setOf(PerformanceNotifications.AnalysisFinished,CheckCompilationErrors.CheckDiagnosticCollector)) {
     override fun executePhase(input:ConfigurationPipelineArtifact):WebFrontendPipelineArtifact {
         val config=input.configuration
@@ -49,12 +50,12 @@ internal class ImportPhase(private val messages:CompilerMessages?):PipelinePhase
             plugins,sources.isCommonSourceForLt,sources.fileBelongsToModuleForLt,null)
         val collector=config.diagnosticsCollector
         val outputs=sessions.map { (session,files)->
-            val fir=session.buildFirViaLightTree(files,collector,false,null)
+            val fir=session.readSourceFiles(files,collector)
             prepareAliases(fir,emptyList())
             resolveAndCheckFir(session,fir,collector)
         }
         outputs.runPlatformCheckers(collector)
-        if (collector.hasErrors) messages?.collect(collector)
+        if (collector.hasErrors) messages.collect(collector,outputs.flatMap { it.fir })
         return WebFrontendPipelineArtifact(AllModulesFrontendOutput(outputs),config,libraries,
             config.hasMessageCollectorErrors() || collector.hasErrors)
     }

@@ -64,19 +64,15 @@ internal fun FirSession.tsTypes() = extensionService.declarationGenerators.filte
 // Fields and methods are created only when the receiver scope is queried.
 internal class FirTsTypes(session: FirSession, private val registrar: QueryRegistrar) : FirDeclarationGenerationExtension(session) {
     val projection get() = registrar.client(session)?.projection
-    val usesViews get() = registrar.viewFactoryEnabled
-    private val views by lazy { registrar.viewFactory(session) }
+    private val views by lazy { EditorViews(session) }
 
     fun restore(ref: FirTypeRef): ConeKotlinType? {
         val t = (ref as? FirResolvedTypeRef)?.coneType as? ConeClassLikeType ?: return null
-        if (t.classId != inferId || (views==null && t.attributes[TsView::class] != null)) return null
+        if (t.classId != inferId) return null
         val key = t.viewKey() ?: return null
         val registry = projection ?: return null
-        if (views!=null) {
-            val restored=type(TsType("shape",key),registry)
-            return if (t.isMarkedNullable) restored.withNullability(true,session.typeContext) else restored
-        }
-        return t.withAttributes(t.attributes.add(TsView(key,registry)))
+        val restored=type(TsType("shape",key),registry)
+        return if (t.isMarkedNullable) restored.withNullability(true,session.typeContext) else restored
     }
 
     fun type(t: TsType, registry: TypeProjection, owner:FirRegularClassSymbol?=null): ConeKotlinType = when (t.kind) {
@@ -114,7 +110,7 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
             else ClassId.topLevel(FqName(t.text)).constructClassLikeType(emptyArray(),false)
         "shape" -> {
             val view=TsView(t.text,registry)
-            val base = views?.invoke(view,owner) ?: inferId.constructClassLikeType(emptyArray(),false)
+            val base = views(view,owner)
             val attrs = base.attributes.add(view)
             base.withAttributes(t.initializer?.let { attrs.add(JsEvidence(it)) } ?: attrs)
         }

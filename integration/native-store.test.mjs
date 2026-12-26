@@ -91,9 +91,7 @@ test("TS symbols, two-way assignment, generics, alias identity and native JS ope
     ['reader.value = a',/type mismatch/i],
     // Stock K2 also lists the rejected extension on Book when explaining
     // why the narrower Pick<Book, "id" | "title"> cannot read author.
-    ['summary.author',process.env.KJS_STOCK_COMPILER==="1"
-      ? /candidate 'var Book\.author: String\?' is inapplicable.*'BookSummary'/i
-      : /unresolved reference.*author/i],
+    ['summary.author',/candidate 'var Book\.author: String\?' is inapplicable.*'BookSummary'/i],
     ['accessor.current = "wrong"',/type mismatch.*String.*Double/i],
     ['Service.title = "wrong"',/type mismatch.*String.*Double/i],
     ['Mapper(b).map { it.email }',/unresolved reference.*email/i]

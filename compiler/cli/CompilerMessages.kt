@@ -1,5 +1,8 @@
 package dev.kjs.query
 
+import dev.kjs.cli.Frontend
+import org.jetbrains.kotlin.KtSourceElement
+import org.jetbrains.kotlin.fir.declarations.FirFile
 import org.jetbrains.kotlin.cli.common.fir.FirDiagnosticsCompilerResultsReporter
 import org.jetbrains.kotlin.cli.common.messages.*
 import org.jetbrains.kotlin.diagnostics.*
@@ -8,18 +11,23 @@ import org.jetbrains.kotlin.fir.types.*
 
 // Match the compiler's own rendered message and position. Forward every
 // diagnostic once with its original severity, source range and exit status.
-internal class CompilerMessages(private val output:MessageCollector):MessageCollector by output {
+internal class CompilerMessages(private val output:MessageCollector):Frontend.Messages(output) {
     private data class Key(val file:String,val line:Int,val column:Int,val message:String)
     private val replacements=mutableMapOf<Key,String>()
     private fun key(loc:CompilerMessageSourceLocation,text:String)=Key(loc.path,loc.line,loc.column,text)
 
-    fun collect(diagnostics:BaseDiagnosticsCollector) {
+    override fun collect(diagnostics:BaseDiagnosticsCollector,files:List<FirFile>) {
+        val receivers=missingReceivers(files)
         val reporter=FirDiagnosticsCompilerResultsReporter
         reporter.reportByFile(diagnostics) { diagnostic,position ->
             if (position!=null && diagnostic.severity==Severity.ERROR) {
                 val capture=object:MessageCollector by MessageCollector.NONE {
                     override fun report(severity:CompilerMessageSeverity,message:String,location:CompilerMessageSourceLocation?) {
-                        val next=render(message,diagnostic)
+                        val element=(diagnostic as? KtDiagnosticWithSource)?.element as? KtSourceElement
+                        val receiver=receivers[element]
+                        val text=if (receiver!=null && "receiver type mismatch" in message)
+                            "$message Actual receiver type is '$receiver'." else message
+                        val next=render(text,diagnostic)
                         if(next!=message) replacements[key(position,message)]=next
                     }
                 }
@@ -39,11 +47,7 @@ internal class CompilerMessages(private val output:MessageCollector):MessageColl
             is KtDiagnosticWithParameters4<*,*,*,*> -> listOf(d.a,d.b,d.c,d.d)
             else -> emptyList()
         }
-        val types=args.mapNotNull { arg->when (arg) {
-            is ConeReceiverInfo -> arg.type
-            is ConeKotlinType -> arg
-            else -> null
-        } }
+        val types=args.mapNotNull { it as? ConeKotlinType ?: diagnosticReceiver(it) }
         val ordered=if ("actual type" in message && types.size==2) types.reversed() else types
         var text=message
         for (type in ordered) {

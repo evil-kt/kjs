@@ -4,16 +4,9 @@
 package dev.kjs.query
 
 import org.jetbrains.kotlin.text
-import org.jetbrains.kotlin.types.TypeCheckerState
 import org.jetbrains.kotlin.GeneratedDeclarationKey
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.fir.FirSession
-import org.jetbrains.kotlin.fir.diagnostics.ConeDiagnostic
-import org.jetbrains.kotlin.fir.resolve.diagnostics.ConeWrongNumberOfTypeArgumentsError
-import org.jetbrains.kotlin.fir.symbols.FirBasedSymbol
-import org.jetbrains.kotlin.fir.analysis.checkers.context.CheckerContext
-import org.jetbrains.kotlin.fir.expressions.FirOperation
-import org.jetbrains.kotlin.fir.expressions.FirTypeOperatorCall
 import org.jetbrains.kotlin.fir.declarations.getStringArgument
 import org.jetbrains.kotlin.fir.declarations.FirDeclarationOrigin
 import org.jetbrains.kotlin.fir.plugin.createMemberFunction
@@ -37,7 +30,6 @@ import org.jetbrains.kotlin.fir.types.*
 import org.jetbrains.kotlin.fir.types.builder.buildResolvedTypeRef
 import org.jetbrains.kotlin.name.*
 import org.jetbrains.kotlin.types.ConstantValueKind
-import org.jetbrains.kotlin.types.model.KotlinTypeMarker
 
 private val annotationId = ClassId.topLevel(FqName("dev.kjs.JsView"))
 private val valueName = Name.identifier("value")
@@ -46,14 +38,6 @@ private val valueName = Name.identifier("value")
 // literal unions, JS setter types and witnesses for further generic calls.
 // Neither the table nor the attribute keeps FIR symbols or PSI objects.
 internal data class TsView(val id: String, val registry: TypeProjection) : ConeAttribute<TsView>() {
-    fun acceptsKotlin(type: ConeKotlinType, session: FirSession): Boolean? {
-        if (!registry.named.knows(id)) return null
-        val data = plainData(type,session) ?: return null
-        if (registry.row(id).parts.isEmpty()) return null
-        return try { TypeOperations(registry.plan,registry.rows).assignable(data,registry.argumentType(reference)) }
-            catch (_: NoRule) { false }
-    }
-
     override val key get() = TsView::class
     override val implementsEquality get() = true
     override val keepInInferredDeclarationType get() = true
@@ -169,7 +153,7 @@ private fun ConeKotlinType.rawViewKey(): String? {
 }
 
 internal class JsTypeAttributes(session: FirSession, private val registrar: QueryRegistrar) : FirTypeAttributeExtension(session) {
-    init { if (registrar.viewFactoryEnabled) session.installPropertyViews() }
+    init { session.installPropertyViews() }
     @OptIn(UnresolvedExpressionTypeAccess::class)
     override fun extractAttributeFromAnnotation(annotation: FirAnnotation): ConeAttribute<*>? {
         val id = (annotation.annotationTypeRef as? FirResolvedTypeRef)?.coneType?.classId ?: return null
@@ -199,56 +183,6 @@ internal class JsTypeAttributes(session: FirSession, private val registrar: Quer
             }
         }
     }
-}
-
-fun subtyping(original: Boolean?, state: TypeCheckerState, sub: KotlinTypeMarker, sup: KotlinTypeMarker): Boolean? {
-    if (original != null || sub !is ConeClassLikeType || sup !is ConeClassLikeType) return original
-    // An explicit TS alias, projected property or function parameter must
-    // not turn an existing Kotlin Array into a resizable JS array.
-    if (sup.classId==arrayId && sup.attributes[JsResizable::class]!=null &&
-        sub.classId==arrayId && sub.attributes[JsResizable::class]==null) return false
-    if (sup.attributes[NativeStorage::class]!=null && sup.nativeCollectionName(null)!=null &&
-        sub.classId != StandardClassIds.Nothing &&
-        sub.nativeCollectionName((state.typeSystemContext as? ConeTypeContext)?.session)==null) return false
-    if (sup.classId != inferId) return null
-    val session = (state.typeSystemContext as? ConeTypeContext)?.session
-    val target = sup.effectiveView(session?.tsTypesOrNull()?.projection,session) ?: return null
-    if (sub.classId != inferId) {
-        if (sub.isMarkedNullable && !sup.isMarkedNullable) return null
-        return target.acceptsKotlin(sub,session ?: return null)
-    }
-    val actual = sub.effectiveView(target.registry,session) ?: return false
-    // A veto preserves K2's own nullability checks and constraint solver.
-    return if (actual.isSubtypeOf(target)) null else false
-}
-
-fun nullableUnion(original: List<ConeAttribute<*>>, types: List<KotlinTypeMarker>): List<ConeAttribute<*>> {
-    if (original.any { it is TsView }) return original
-    // A pending generic ("key" to mutableSetOf(...)) contributes a stub
-    // when K2 solves the enclosing Map's value. Neither a stub nor a null
-    // result can supply non-native storage. A real unmarked branch still wins.
-    fun inactive(t: KotlinTypeMarker) = t is ConeStubTypeForTypeVariableInSubtyping ||
-        (t as? ConeClassLikeType)?.classId==StandardClassIds.Nothing
-    if (original.none { it === NativeStorage } && types.any(::inactive)) {
-        val real = types.filterNot(::inactive)
-        val first = real.firstOrNull() as? ConeClassLikeType
-        if (first?.attributes?.get(NativeStorage::class) != null &&
-            real.all { it is ConeClassLikeType && it.classId==first.classId && it.attributes[NativeStorage::class]!=null })
-            return original + NativeStorage
-    }
-    var bottom = false
-    var result: TsView? = null
-    for (marker in types) {
-        val type = marker as? ConeClassLikeType ?: return original
-        if (type.classId == StandardClassIds.Nothing) {
-            bottom = true
-            continue
-        }
-        if (type.classId != inferId) return original
-        val v = type.attributes[TsView::class] ?: return original
-        result = if (result == null) v else result.union(v) ?: return original
-    }
-    return if (bottom && result != null) original + result else original
 }
 
 internal data class MemberKey(val id: String, val action: String = "") : GeneratedDeclarationKey()
@@ -399,121 +333,8 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
     override fun withReplacedSessionOrNull(newSession: FirSession, newScopeSession: ScopeSession): FirDelegatingTypeScope? = null
 }
 
-fun members(base: FirTypeScope?, type: ConeClassLikeType, session: FirSession, scopes: ScopeSession): FirTypeScope? {
+internal fun members(base: FirTypeScope?, type: ConeClassLikeType, session: FirSession, scopes: ScopeSession): FirTypeScope? {
     if (base == null || type.classId != inferId) return base
     val view = type.effectiveView(session.tsTypesOrNull()?.projection,session) ?: return base
     return scopes.getOrBuild(base to view,ScopeKey) { RowScope(base,session,view) }
-}
-
-// This hook only accepts an is/!is check with a proven runtime export.
-// Pure interfaces and all other Kotlin diagnostics remain with K2.
-fun classTest(context: CheckerContext, expression: FirTypeOperatorCall): Boolean {
-    if (expression.operation != FirOperation.IS && expression.operation != FirOperation.NOT_IS) return false
-    val type = (expression.conversionTypeRef as? FirResolvedTypeRef)?.coneType ?: return false
-    if (type.classId != inferId) return false
-    val view = type.effectiveView(context.session.tsTypesOrNull()?.projection,context.session) ?: return false
-    val alias = type.abbreviatedType?.classId?.asSingleFqName()?.asString()
-    val constructor = view.registry.named.constructor(view.id,alias) ?: return false
-    if (type.abbreviatedType?.typeArguments?.any { it !is ConeStarProjection } == true) return false
-    val path = context.containingFile?.path ?: return false
-    val source = expression.source ?: return false
-    if (view.registry === Inference.cli.projection) {
-        Inference.cli.classTests[CallSite(path,source.startOffset,source.endOffset)] = constructor
-    }
-    return true
-}
-
-// K2 ordinarily rejects a classifier and a property with one name. Only a
-// matching pair from the same TS declaration has two legal symbol spaces.
-fun dualDeclaration(a: FirBasedSymbol<*>, b: FirBasedSymbol<*>): Boolean {
-    val alias = (a as? FirTypeAliasSymbol) ?: (b as? FirTypeAliasSymbol) ?: return false
-    val property = (a as? FirPropertySymbol) ?: (b as? FirPropertySymbol) ?: return false
-    if (!property.fir.status.isExternal || alias.classId.asSingleFqName() != property.callableId?.asSingleFqName()) return false
-    val type = (alias.fir.expandedTypeRef as? FirResolvedTypeRef)?.coneType?.viewKey() ?: return false
-    val value = (property.fir.returnTypeRef as? FirResolvedTypeRef)?.coneType?.viewKey() ?: return false
-    return alias.moduleData.session.tsTypesOrNull()?.projection?.named?.paired(type,value) == true
-}
-
-// Let stock K2 resolve all ordinary arguments. Fill only a missing suffix
-// when the alias actually denotes a TS declaration with defaults.
-fun typeDefaults(error: ConeDiagnostic?, args: MutableList<ConeTypeProjection>,
-                 symbol: FirClassLikeSymbol<*>, parts: List<FirQualifierPart>): ConeDiagnostic? {
-    if (error !is ConeWrongNumberOfTypeArgumentsError || symbol !is FirTypeAliasSymbol || args.isNotEmpty()) return error
-    val expanded = symbol.fir.expandedTypeRef
-    val id = (expanded as? FirResolvedTypeRef)?.coneType?.viewKey()
-        ?: expanded.annotations.firstNotNullOfOrNull { it.sourceRow() }
-        ?: return error
-    val session = symbol.moduleData.session
-    val mapping = session.tsTypesOrNull() ?: return error
-    val registry = mapping.projection ?: return error
-    val supplied = parts.lastOrNull()?.typeArgumentList?.typeArguments?.map { it.toConeTypeProjection() } ?: return error
-    return try {
-        // With S = T preserve T verbatim, including Kotlin type variables,
-        // annotations and projections not yet representable on the TS wire.
-        val params = registry.plan.named[id]?.get(1)?.parts ?: return error
-        val linked = supplied.toMutableList()
-        for (p in params.drop(supplied.size)) {
-            if (p[1].kind != "param") break
-            val index = params.indexOfFirst { it.text == p[1].text }
-            linked.add(linked.getOrNull(index) ?: break)
-        }
-        val defaults = if (linked.size==params.size) linked.drop(supplied.size) else {
-            val inputs = supplied.map { it.viewArgument(session) ?: return error }
-            registry.named.arguments(id,inputs)?.map { mapping.type(it,registry) } ?: return error
-        }
-        if (supplied.size+defaults.size != error.desiredCount) return error
-        args.addAll(supplied)
-        args.addAll(defaults)
-        null
-    } catch (_: NoRule) { error } catch (_: IllegalArgumentException) { error }
-}
-
-// Keep the shared marker out of diagnostics when its declaration is known.
-// Rendering is read-only and does not expand a row or contact TypeScript.
-fun namedDiagnostic(builder: StringBuilder, type: ConeSimpleKotlinType, marker: String): Boolean {
-    if (type !is ConeClassLikeType || type.classId != inferId) return false
-    val view = type.attributes[TsView::class] ?: return false
-    val label = view.registry.named.label(view.id) ?: view.summary() ?: "{ … }"
-    builder.append(label)
-    val args = type.abbreviatedType?.typeArguments
-    if (!args.isNullOrEmpty() && view.registry.named.generic(view.id)) {
-        builder.append(args.joinToString(", ","<",">") { arg ->
-            val t = arg.type
-            val v = t?.attributes?.get(TsView::class)
-            v?.registry?.named?.label(v.id) ?: t?.classId?.shortClassName?.asString() ?: "*"
-        })
-    }
-    builder.append(marker)
-    return true
-}
-
-fun diagnosticPath(original:String, diagnostic:org.jetbrains.kotlin.diagnostics.KtDiagnostic):String =
-    diagnosticWithPath(original,diagnostic)
-
-// Kotlin 2.4 passes a session, not an alias symbol. Only resolve a symbol
-// when the type actually expanded to a JS view.
-fun expandLegacyAlias(expanded: ConeKotlinType, input: ConeKotlinType, session: FirSession): ConeKotlinType {
-    if (expanded === input || expanded.classId!=inferId) return expanded
-    val id = input.classId?.takeUnless { it == inferId || it.isLocal } ?: return expanded
-    return expandAlias(expanded,input,session.symbolProvider.getClassLikeSymbolByClassId(id))
-}
-
-// Freeze the applied identity before K2 interns diagnostic types or uses
-// them as generic arguments. Abbreviations alone do not participate in
-// Kotlin type equality, so Page<Book> and Page<Author> would share a key.
-fun expandAlias(expanded: ConeKotlinType, input: ConeKotlinType, symbol: FirBasedSymbol<*>?): ConeKotlinType {
-    if (symbol !is FirTypeAliasSymbol || expanded.classId != inferId) return expanded
-    val session = symbol.moduleData.session
-    val registry = session.tsTypesOrNull()?.projection ?: return expanded
-    val key = expanded.rawViewKey() ?: expanded.attributes[TsView::class]?.id ?: return expanded
-    if (!registry.named.knows(key)) return expanded
-    val args = input.typeArguments.map { it.viewArgument(session) ?: return expanded }
-    val native = try { registry.named.nativeAlias(key,args) } catch (_: NoRule) { null }
-    if (native != null) {
-        val type = session.tsTypes().type(native,registry)
-        return if (expanded.isMarkedNullable) type.withNullability(true,session.typeContext) else type
-    }
-    if (!registry.named.generic(key)) return expanded
-    val id = registry.named.specialize(key,args)
-    return expanded.withAttributes(expanded.attributes.remove(TsView::class).add(TsView(id,registry)))
 }

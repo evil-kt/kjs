@@ -93,9 +93,9 @@ val id: Double = read(row, SummaryKey.id)
 - 对 `Partial<T>`，属性缺失、显式 `undefined` 和 `null` 的运行时语义可能不同。原型拒绝这些可选字段。可省略的函数参数仍使用 `definedExternally`。
 - 对字面量联合、可辨识联合和依赖未确定类型参数的条件类型，需要限制可传入的值，或生成在运行时检查判别字段的适配函数。目前会拒绝无法精确表达的跨语言签名。
 
-## 独立实验 · FIR 结构类型与编译器补丁
+## 独立实验 · FIR 结构类型
 
-[FIR 结构类型实验](experiments/fir-types/README.md)比较共享 `jsinfer` 加类型属性和新增 Cone 类型分支。用 `node experiments/fir-types/run.mjs --matrix` 运行结构赋值、泛型、成员查找、可空合并、KLIB 和 JS 链接对照。默认 CLI 使用兼容覆盖层。IDEA 直接使用原版 K2。
+[FIR 结构类型实验](experiments/fir-types/README.md)验证原版 K2 上的 `jsinfer`、类型属性和会话内符号。用 `node experiments/fir-types/run.mjs --matrix` 运行结构赋值、泛型、成员查找、可空合并、KLIB 和 JS 链接对照。CLI 和 IDEA 都直接使用原版 K2。
 
 [独立编译器与原版 K2](docs/stock-compiler.md)复用 IDEA 的 FIR 自有符号和作用域。执行 `npm run test:store:stock` 对照 `native-store` 的 Kotlin 类型检查、业务 JS、TS 声明、KLIB 投影、JVM 类加载来源和 Vite 增量更新。
 

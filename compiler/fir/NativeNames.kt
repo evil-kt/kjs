@@ -46,13 +46,18 @@ internal fun FirProperty.publicJsName(session: FirSession): String? {
 
 // Run before IR. The normal JS clash checker has no knowledge of the
 // additional names that kjs supplies for public properties.
-internal class NativeNameChecks(views:Boolean) : DeclarationCheckers() {
-    override val propertyCheckers = if (!views) emptySet() else setOf(object:FirDeclarationChecker<FirProperty>(MppCheckerKind.Common) {
+internal object NativeNameChecks : DeclarationCheckers() {
+    override val propertyCheckers = setOf(object:FirDeclarationChecker<FirProperty>(MppCheckerKind.Common) {
         context(context: CheckerContext, reporter: DiagnosticReporter)
         override fun check(declaration: FirProperty) {
             val value=declaration.initializer ?: return
             val target=(declaration.returnTypeRef as? FirResolvedTypeRef)?.coneType ?: return
             checkResize(target,value,reporter,context)
+            if (target.classId!=inferId) return
+            val expected=target.attributes[TsView::class] ?: return
+            val actual=value.resolvedType.effectiveView(expected.registry,context.session) ?: return
+            if (!actual.isSubtypeOf(expected))
+                reporter.reportOn(value.source,FirErrors.UNSUPPORTED,"Type mismatch: expected $expected, actual $actual")
         }
     })
     override val regularClassCheckers = setOf(object : FirDeclarationChecker<FirRegularClass>(MppCheckerKind.Common) {

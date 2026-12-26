@@ -147,7 +147,7 @@ private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, ann
             }
         }
     }
-    val original = if (session!=null && session.tsTypesOrNull()?.usesViews==true)
+    val original = if (session!=null)
         arg.storageEvidence(session) ?: arg.coneTypeOrNull else arg.coneTypeOrNull
     val type = if (original is ConeIntegerLiteralType) original.getApproximatedType() else original
     if (arg.isUndefined()) return TsType("undefined")
@@ -318,7 +318,6 @@ internal class Inference(private val endpoint: String?,
         }
     }
 
-    val classTests = java.util.concurrent.ConcurrentHashMap<CallSite,String>()
     val projection by lazy {
         if (endpoint == null) TypeProjection(::expand)
         else TypeProjection(::expand,snapshot.module,snapshot.projections,snapshot.views,snapshot.lowerings,snapshot.plan,editorNames, System.getenv("KJS_FIR_BINDINGS")!=null)

@@ -127,16 +127,17 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
                 return input
             }
         }
+        val diagnostics = views.messages(messages)
         val pipeline = object : AbstractCliPipeline<K2JSCompilerArguments>() {
             override val defaultPerformanceManager = js.defaultPerformanceManager
             override fun createCompoundPhase(arguments: K2JSCompilerArguments) =
-                JsConfigurationPhase then trace then (views?.frontend ?: WebFrontendPipelinePhase) then capture then
-                    (views?.generated ?: FrontendFilesForPluginsGenerationPipelinePhase()) then WebFir2IrPipelinePhase then
+                JsConfigurationPhase then trace then views.frontend(diagnostics) then capture then
+                    views.generated then WebFir2IrPipelinePhase then
                     WebKlibInliningPipelinePhase then WebKlibSerializationPipelinePhase
         }
         args.incrementalCompilation = true
         args.freeArgs = files.map { it.absolutePath }
-        val code = pipeline.executeAndReturnPipeLineArtifact(args, services, messages, disposable).exitCode
+        val code = pipeline.executeAndReturnPipeLineArtifact(args, services, diagnostics, disposable).exitCode
         check(code == ExitCode.OK && !messages.hasErrors()) { "Kotlin frontend failed: $code" }
         save(result)
         for (file in seed.fir) file.sourceFile?.path?.let {
@@ -183,10 +184,11 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
         if (dirty.isEmpty() && plan != null && plan.removed.isNotEmpty())
             return Round(emptyList(),emptyList(),listOf(0L,0L,0L,0L),SourceLookups(),emptyList())
         val result = IncrementalResultsConsumerImpl()
+        val diagnostics = views.messages(messages)
         val collector = DiagnosticsCollectorImpl()
         val tracker = SourceLookups()
         val config = base.configuration.copy().apply {
-            messageCollector = messages
+            messageCollector = diagnostics
             if (perFile) lookupTracker = tracker
             diagnosticsCollector = collector
             incrementalResultsConsumer = result
@@ -210,14 +212,12 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
         friends.addAll(current.filterKeys { it !in excluded }.values.map { it.moduleData }.distinct().filter { it !== old })
         val opened = System.nanoTime()
         try {
-            val output = if (views==null) buildResolveAndCheckFirViaLightTree(session, dirty.map(::KtIoFileSourceFile), collector, null)
-                else {
-                    val raw=session.buildFirViaLightTree(dirty.map(::KtIoFileSourceFile),collector,false,null)
-                    views.prepare(raw,current.filterKeys { it !in excluded }.values.toList())
-                    resolveAndCheckFir(session,raw,collector)
-                }
+            val raw = session.buildFirViaLightTree(dirty.map(::KtIoFileSourceFile), collector, false, null)
+            views.prepare(raw, current.filterKeys { it !in excluded }.values.toList())
+            val output = resolveAndCheckFir(session, raw, collector)
             val outputs = listOf(output)
             outputs.runPlatformCheckers(collector)
+            if (collector.hasErrors) diagnostics.collect(collector,output.fir)
             check(!collector.hasErrors) { "Kotlin resolution failed" }
             if (perFile) for (file in output.fir) {
                 val path = file.sourceFile?.path?.let(::File) ?: continue
@@ -235,7 +235,7 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
             }
             val resolved = System.nanoTime()
             val input = WebFrontendPipelineArtifact(AllModulesFrontendOutput(outputs), config, base.resolvedLibraries, false)
-            val generated = (views?.generated ?: FrontendFilesForPluginsGenerationPipelinePhase<WebFrontendPipelineArtifact>()).executePhase(input)
+            val generated = views.generated.executePhase(input)
             val ir = WebFir2IrPipelinePhase.executePhase(checkNotNull(generated))
             check(!collector.hasErrors) { "Kotlin FIR2IR failed" }
             val converted = System.nanoTime()

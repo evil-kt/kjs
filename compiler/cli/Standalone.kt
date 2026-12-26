@@ -2,7 +2,9 @@
 
 package dev.kjs.query
 
+import dev.kjs.cli.Frontend
 import org.jetbrains.kotlin.backend.common.phaser.then
+import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.common.arguments.K2JSCompilerArguments
 import org.jetbrains.kotlin.cli.common.messages.MessageRenderer
 import org.jetbrains.kotlin.cli.common.messages.PrintingMessageCollector
@@ -34,8 +36,9 @@ private object SourceFiles:PipelinePhase<WebFrontendPipelineArtifact,WebFrontend
     }
 }
 
-internal class StandaloneFrontend(messages:CompilerMessages?=null):dev.kjs.cli.Frontend {
-    override val frontend:PipelinePhase<ConfigurationPipelineArtifact,WebFrontendPipelineArtifact> = ImportPhase(messages)
+internal class StandaloneFrontend : Frontend {
+    override fun messages(output:MessageCollector) = CompilerMessages(output)
+    override fun frontend(messages:Frontend.Messages) = ImportPhase(messages)
     override val generated:PipelinePhase<WebFrontendPipelineArtifact,WebFrontendPipelineArtifact> = SourceFiles
     override fun prepare(files:List<FirFile>,clean:List<FirFile>)=prepareAliases(files,clean)
 }
@@ -44,12 +47,12 @@ fun main(argv:Array<String>) {
     val compiler=K2JSCompiler()
     val args=compiler.createArguments()
     compiler.parseArguments(argv,args)
-    val reporter=CompilerMessages(PrintingMessageCollector(System.err,MessageRenderer.PLAIN_RELATIVE_PATHS,args.verbose))
-    val driver=StandaloneFrontend(reporter)
+    val driver=StandaloneFrontend()
+    val reporter=driver.messages(PrintingMessageCollector(System.err,MessageRenderer.PLAIN_RELATIVE_PATHS,args.verbose))
     val pipeline=object:AbstractCliPipeline<K2JSCompilerArguments>() {
         override val defaultPerformanceManager=compiler.defaultPerformanceManager
         override fun createCompoundPhase(arguments:K2JSCompilerArguments) =
-            JsConfigurationPhase then driver.frontend then driver.generated then
+            JsConfigurationPhase then driver.frontend(reporter) then driver.generated then
                 WebFir2IrPipelinePhase then WebKlibInliningPipelinePhase then WebKlibSerializationPipelinePhase
     }
     exitProcess(pipeline.execute(args,Services.EMPTY,reporter).code)

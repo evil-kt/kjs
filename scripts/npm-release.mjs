@@ -63,6 +63,7 @@ async function pack() {
       assert.ok(path==="LICENSE" || pkg.files.some(p=>path===p || path.startsWith(p+"/")),path)
       assert.ok(!path.split("/").some(p=>p.startsWith(".") || p==="node_modules"),path)
       assert.doesNotMatch(path,/\.(log|pem|key|tgz|zip|jar|iml|map|klib)$/i)
+      assert.ok(!path.startsWith("compiler/overlay/"),path)
       assert.ok(!path.startsWith("compiler/stdlib/dist/") && !path.startsWith("packages/coroutines/src/"),path)
       const src=join(root,path),dest=join(stage,path)
       assert.ok(lstatSync(src).isFile(),path)
@@ -102,10 +103,12 @@ async function verify() {
       "bin/install.mjs","compiler/fir/PublicInterop.kt","compiler/fir/ObjectLiterals.kt",
       "compiler/backend/CoroutineInterop.kt","compiler/backend/Backend.kt","compiler/backend/JsPipeline.kt","compiler/backend/JsDriver.kt",
       "compiler/backend/JsDriver24.kt","compiler/backend/JsEntry.kt","compiler/backend/RuntimeCalls.kt",
+      "compiler/cli/Standalone.kt","compiler/cli/LightTree24.kt","compiler/cli/LightTree25.kt",
       "tool/Interop.kt","tool/idea.mjs","idea/src/ProjectSync.kt","idea/resources/META-INF/plugin.xml",
       "toolchain.lock.json","lib/toolchain.js",...Object.values(manifest.exports).flatMap(entry=>
         typeof entry==="string" ? entry : Object.values(entry))]
     for (const path of paths) assert.ok(existsSync(join(contents,path)),"Missing "+path)
+    assert.ok(!existsSync(join(contents,"compiler/overlay")))
     assert.ok(!existsSync(join(contents,"compiler/stdlib/dist")))
     const runtimes=json(join(contents,"lib/runtime.lock.json"))
     assert.deepEqual(Object.keys(runtimes),Object.keys(runtimeVersions))

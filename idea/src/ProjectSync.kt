@@ -67,7 +67,7 @@ class ProjectLibraryViews: LLFirSessionConfigurator {
     }
 }
 
-class ProjectRegistrar : QueryRegistrar(true) {
+class ProjectRegistrar : QueryRegistrar() {
     internal override fun client(session: FirSession): Inference? {
         val source = session as? LLFirSession ?: return null
         val project = source.project
