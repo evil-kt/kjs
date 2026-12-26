@@ -24,14 +24,19 @@ export function addShelfImports(project,pkg) {
   writeFileSync(path,JSON.stringify(tsconfig,null,2)+"\n")
 }
 
-export function stageShelf(project, {module=false,direct=false} = {}) {
+export function stageShelf(project, options = {}) {
+  // The published IDEA overlay starter still calls the positional form.
+  const {module=false,direct=false}=typeof options==="boolean" ? {direct:options} : options
   const sample = join(repo,"examples/kvue-vite")
   for (const file of ["src","vendor","index.html","tsconfig.json","vite.config.ts"])
     cpSync(join(sample,file), join(project,file), {recursive:true})
   const pkg = json(join(sample,"package.json")), kotlin = json(join(sample,"kotlin.json"))
   if (module) kotlin.compilerOptions={...kotlin.compilerOptions,freeCompilerArgs:["-Xir-per-module"]}
   if (direct) addShelfImports(project,pkg)
-  pkg.devDependencies["@evil-kt/kjs"] = "file:" + repo
+  if (process.env.KJS_TEST_CLI_ARCHIVE) {
+    cpSync(resolve(process.env.KJS_TEST_CLI_ARCHIVE),join(project,"vendor/kjs.tgz"))
+    pkg.devDependencies["@evil-kt/kjs"]="file:./vendor/kjs.tgz"
+  } else pkg.devDependencies["@evil-kt/kjs"] = "file:" + repo
   kotlin.$schema = "./node_modules/@evil-kt/kjs/schemas/kotlin.schema.json"
   writeFileSync(join(project,"package.json"),JSON.stringify(pkg,null,2)+"\n")
   writeFileSync(join(project,"kotlin.json"),JSON.stringify(kotlin,null,2)+"\n")

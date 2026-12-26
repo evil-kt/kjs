@@ -23,3 +23,24 @@ KJS_TEST_CLI_ARCHIVE="$PWD/release/npm/evil-kt-kjs-0.0.1.tgz" node --test integr
 独立安装 Vue 3.5.44 与 Vite Vue 插件，保留 `@/*` 别名和 `vite/client`，合并声明映射。单配置和带项目引用的工程均从空 Kotlin 缓存开始，分别执行 `kjs types`、`tsc --noEmit` 或 `tsc -b`，然后用 `vite build` 和 `kjs vite build` 各构建一次。每次仅注册一个插件。Node 加载生产包得到 `[true,true,"Vue1",2,3]`，验证重导出的 Vue 响应式状态、双向调用、直接与虚拟入口的类身份。
 
 开发服务还检查了本地 TS 更新、间接 TS 配置依赖、Kotlin 配置辅助函数、配置编译错误与修复，以及普通应用修改对编译会话的复用。
+
+## PRE-03 KVUE 书架
+
+使用 Chrome 159.0.8154.113 的隔离无头实例、Playwright Core 1.56.1 和 IDEA 2026.3。将 `KJS_PLAYWRIGHT` 指向驱动的 `index.mjs`，`IDEA_HOME` 指向 IDE 安装目录，运行以下命令。
+
+```sh
+export KJS_TEST_CLI_ARCHIVE="$PWD/release/npm/evil-kt-kjs-0.0.1.tgz"
+node benchmarks/kvue-esm/measure.mjs
+node benchmarks/kvue-esm/measure.mjs --direct
+KJS_TEST_OVERLAY=1 node scripts/idea.mjs test --browser
+node --test integration/overlay.test.mjs
+```
+
+两种入口各执行 45 次修改。每类预热 3 次，统计其余 12 次从写入到 Vue DOM 更新回执的中位数，单位为毫秒。生产 JS 体积以字节计。两种模式均只加载 1 份标准库。
+
+| 入口 | 页头文案 | 页头逻辑 | 封面逻辑 | JS | gzip |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `virtual:kotlin` | 58.0 | 81.3 | 81.6 | 291380 | 75748 |
+| 直接导入 `.kt` | 56.9 | 84.3 | 84.5 | 291345 | 75703 |
+
+90 次均只改写目标组件模块。页面实例、在读筛选、海风搜索、草稿 197 和输入焦点保持。两种入口都通过错误后撤销与修改恢复。首次编译失败仍可访问 Vite，浏览器点击浮层后，真实 IDEA 编辑器选中 `HeaderTitle.kt` 第 3 行第 42 列。以上耗时和体积仅供对照。
