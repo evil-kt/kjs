@@ -6,20 +6,20 @@
 
 Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引用 `@evil-kt/stdlib`，最终由 Vite、Bun 或其他打包器进行 Tree Shaking。旧工程请移除 `output.stdlib`。详见[输出规则和书架实测](benchmarks/kvue-esm/README.md)。
 
-当前源码为 0.0.4 候选版。CLI、Vite 和标准库制包使用[原版 Kotlin 编译器](docs/stock-compiler.md)。IDEA 2026.3（263 系列）可[从磁盘安装独立插件](idea/README.md#安装和使用)，直接打开包含 `package.json` 和 `kotlin.json` 的工程目录。使用 `npm run pack:idea:installed` 生成插件 ZIP 和配套的 KVUE 书架。下面的 npm 安装示例使用已发布的 0.0.3。
+从 0.0.4 起，CLI、Vite 和标准库制包使用[原版 Kotlin 编译器](docs/stock-compiler.md)。IDEA 2026.3（263 系列）可[从磁盘安装独立插件](idea/README.md#安装和使用)，直接打开包含 `package.json` 和 `kotlin.json` 的工程目录。从 [GitHub Release v0.0.4](https://github.com/evil-kt/kjs/releases/tag/v0.0.4) 下载插件 ZIP 和 SHA-256 校验文件。也可运行 `npm run pack:idea:installed` 在本地生成插件和配套的 KVUE 书架。
 
 ## 从 npm 安装
 
 ```sh
-npm install -D @evil-kt/kjs@0.0.3
+npm install -D @evil-kt/kjs@0.0.4
 npx kjs --version
 ```
 
-应用只需安装 `@evil-kt/kjs`。kjs 依据 `kotlin.json` 通过 npm、pnpm、Yarn、Bun 或 Deno 按需获取 `@evil-kt/stdlib@0.0.3-2.5.0` 和 `@evil-kt/coroutines@0.0.3-1.10.2`，沿用项目的镜像和认证配置。详见[取包与缓存](docs/npm-release.md#项目如何取包)。
+应用只需安装 `@evil-kt/kjs`。kjs 依据 `kotlin.json` 通过 npm、pnpm、Yarn、Bun 或 Deno 按需获取 `@evil-kt/stdlib@0.0.4-2.5.0` 和 `@evil-kt/coroutines@0.0.4-1.10.2`，沿用项目的镜像和认证配置。详见[取包与缓存](docs/npm-release.md#项目如何取包)。
 
 在 Vite 配置中通过 `import { kotlinJs } from "@evil-kt/kjs/vite"` 加载插件。`kotlin.json` 的 `compilerPlugins: ["kjs"]` 保持原样。
 
-0.0.3 支持在 pnpm 和 Bun 的隔离工作区共享运行时。IDEA 可在状态栏切换重叠源码的分析环境，从 Kotlin 导入或调用点跳到 npm 声明或包内映射源码。用 `npx kjs why 'vue#Ref'` 可在终端查看声明位置。详见[工作区](docs/shared-stdlib.md#工作区)和[IDEA 导航](idea/README.md#npm-声明导航)。
+支持在 pnpm 和 Bun 的隔离工作区共享运行时。IDEA 可在状态栏切换重叠源码的分析环境，从 Kotlin 导入或调用点跳到 npm 声明或包内映射源码。用 `npx kjs why 'vue#Ref'` 可在终端查看声明位置。详见[工作区](docs/shared-stdlib.md#工作区)和[IDEA 导航](idea/README.md#npm-声明导航)。
 
 [安装与最小项目](docs/npm.md) · [npm 构建和发布](docs/npm-release.md)
 

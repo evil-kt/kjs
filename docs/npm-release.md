@@ -2,7 +2,7 @@
 
 每次发布包含三个包。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
 
-| npm 包 | 0.0.4 候选版本 | 内容 |
+| npm 包 | 0.0.4 版本 | 内容 |
 | --- | --- | --- |
 | `@evil-kt/stdlib` | `0.0.4-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
 | `@evil-kt/coroutines` | `0.0.4-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
@@ -64,11 +64,22 @@ KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno npm run test:registry
 
 在默认分支合入[工作流](../.github/workflows/npm-release.yml)后，从 **Actions → npm release → Run workflow** 手动启动。普通 push 和 Git 标签不会触发发布。
 
-1. 关闭 `publish` 时只构建、验证、上传 GitHub Actions 构件。下载 `npm-release-0.0.4` 可取得三份归档及其校验文件。
-2. 在三个 npm 包上分别配置 [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。组织 `evil-kt`、仓库 `kjs`、文件 `npm-release.yml`、环境 `npm-release`。
-3. 正式发布时选择 `master`，勾选 `publish`，输入与根 `package.json` 一致的完整版本号。发布任务核对三个归档及 CLI 锁定的两个 SHA-512，按标准库、协程、CLI 的顺序发布。
+工作流并行构建 npm 包和 IDEA 插件。插件任务下载固定的 Linux x64 IntelliJ IDEA 2026.3（263.7307.200），按固定的 SHA-256 和构建号校验，使用自带的 JBR 与 Kotlin 编译器运行 `npm run build:idea`。随后 `node scripts/idea-release.mjs` 核对插件 ID、版本、JavaScript 支持、入口类与 ZIP 结构，排除测试入口及 Kotlin 覆盖类。
 
-只有 `publish` 任务能申请 GitHub OIDC 身份令牌。该任务使用已验收的归档，显式要求 `--provenance`，无需在仓库配置 npm 令牌。三个包分别上传。若任务中断，先核对 npm 上已发布版本的 `dist.integrity` 与本次工作流的构件，避免重复上传已占用的版本。
+1. 关闭 `publish` 运行只验证模式。从本次运行的 `npm-release-0.0.4` 和 `idea-plugin-0.0.4` 取回三个 npm 包、插件 ZIP 和相应的校验文件。此模式不会创建标签或 Release。
+2. 在三个 npm 包上分别配置 [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。组织 `evil-kt`、仓库 `kjs`、文件 `npm-release.yml`、环境 `npm-release`。允许工作流的 Release 任务写入仓库内容。
+3. 正式发布时选择 `master`，勾选 `publish`，输入根 `package.json` 的完整版本号。两个构建任务均成功后，工作流会确认版本一致、`master` 仍指向本次提交且版本标签未被占用。随后核对 npm 归档、校验清单与运行时锁，依次发布标准库、协程和 CLI。
+4. npm 成功后，独立的 `release` 任务重新校验同次运行的 ZIP，使用 `gh release create` 将 `v0.0.4` 指向同一个提交，并上传 `kjs-idea-0.0.4.zip` 和 `kjs-idea-0.0.4.zip.sha256`。发布说明包含安装方法和构建链接。不会上传到 JetBrains Marketplace。
+
+`publish` 任务独占 GitHub OIDC 权限，要求 npm 来源证明，无需 npm 令牌。`release` 任务独占 `contents: write`，不检出仓库，也不重新构建。验证运行和正式运行各自产出构件，部署时只使用正式运行验证过的文件。
+
+如果只有 GitHub Release 步骤失败，先检查同名标签、草稿和现有附件。确认没有冲突时重跑原运行的失败任务，复用同一批产物，无需再次发布 npm。已有草稿时先核对目标提交与摘要，使用同次运行的 ZIP 补齐缺失附件。若 npm 仅部分发布，先逐包核对 `dist.integrity`，不可覆盖已占用版本。
+
+发布后检查 GitHub 标签提交与 Actions 的提交一致，从 Release 下载两个附件，执行以下命令。
+
+```sh
+shasum -a 256 -c kjs-idea-0.0.4.zip.sha256
+```
 
 发布后，在三个包的 npm 版本页核对来源仓库、工作流、提交和运行记录。可在临时项目安装三个精确版本后执行 `npm audit signatures`，并将从 npm 取回的归档与该次运行的 SHA-256 清单逐一比较。
 

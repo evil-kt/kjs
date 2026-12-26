@@ -1,12 +1,12 @@
 # kjs 开发 TODO
 
-从 `0.12.0-jso.1` 开始跟踪。当前源码为 `0.0.4` 候选版。本清单维护整个 kjs 的开发任务。[路线图](ROADMAP.md)记录设计取舍，[排查记录](docs/interop-findings.md)保留已验证的现象和实验边界。
+从 `0.12.0-jso.1` 开始跟踪。当前版本为 `0.0.4`。本清单维护整个 kjs 的开发任务。[路线图](ROADMAP.md)记录设计取舍，[排查记录](docs/interop-findings.md)保留已验证的现象和实验边界。
 
 **范围只覆盖 kjs。** KVUE 保持 Kotlin Multiplatform，继续兼容 Maven / KMP 与 npm / kjs 两条消费路径。只用已有的 KVUE 包、书架、`jso` 和 ElTable 评估效果，不修改 KVUE 源码、组件声明、导入器、KSP、编译器插件或制包方式。
 
 ## 从哪里开始
 
-**0.0.4 候选版** 已实现原版编译器与[独立 IDEA 插件](idea/README.md#安装和使用)。从磁盘安装 ZIP 后直接打开应用目录。
+**0.0.4** 已实现原版编译器与[独立 IDEA 插件](idea/README.md#安装和使用)。从 [GitHub Release](https://github.com/evil-kt/kjs/releases/tag/v0.0.4) 下载 ZIP，从磁盘安装后直接打开应用目录。
 
 **0.0.3 完成 WS-02、IDE-06 和 IDE-05b 第一部分。** 已验证 pnpm 与 Bun 工作区、IDEA 环境切换和 npm 声明导航。IDE-05b 的其余目标仍计入 P2。首版 P0 和 P1 的验证结果见[候选包验收记录](docs/preview.md)。[KVUE 书架体积](benchmarks/kvue-esm/README.md)只用作对照，标准库体积优化留到 P3。
 
