@@ -30,6 +30,7 @@ import org.jetbrains.kotlin.fir.declarations.getAnnotationByClassId
 import org.jetbrains.kotlin.fir.declarations.getStringArgument
 import org.jetbrains.kotlin.fir.extensions.*
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference
+import org.jetbrains.kotlin.fir.references.FirResolvedErrorReference
 import org.jetbrains.kotlin.fir.references.FirNamedReference
 import org.jetbrains.kotlin.fir.references.builder.buildResolvedNamedReference
 import org.jetbrains.kotlin.fir.resolve.calls.candidate.CallInfo
@@ -205,6 +206,9 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
         override val qualifiedAccessExpressionCheckers = setOf(object : FirExpressionChecker<FirQualifiedAccessExpression>(MppCheckerKind.Common) {
             context(context: CheckerContext, reporter: DiagnosticReporter)
             override fun check(expression: FirQualifiedAccessExpression) {
+                // K2 already rejects an inapplicable extension (e.g. a Book
+                // field before awaiting Promise<Book>). Do not diagnose it twice.
+                if (expression.calleeReference is FirResolvedErrorReference) return
                 val type = expression.explicitReceiver?.coneTypeOrNull ?: return
                 // Matching a JS contract permits an assignment. It does not
                 // grant an absent optional JS field to the Kotlin class.

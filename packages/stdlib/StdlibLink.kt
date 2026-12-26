@@ -4,6 +4,7 @@
 package dev.kjs.stdlib
 
 import dev.kjs.backend.JsPipeline
+import dev.kjs.backend.CoroutineTransforms
 import org.jetbrains.kotlin.backend.common.phaser.then
 import org.jetbrains.kotlin.cli.common.arguments.K2JSCompilerArguments
 import org.jetbrains.kotlin.cli.common.messages.MessageRenderer
@@ -83,7 +84,7 @@ fun main(argv: Array<String>) {
     val pipeline = object : AbstractCliPipeline<K2JSCompilerArguments>() {
         override val defaultPerformanceManager = compiler.defaultPerformanceManager
         override fun createCompoundPhase(arguments: K2JSCompilerArguments) =
-            JsConfigurationPhase then JsIrLoadingPipelinePhase then JsPipeline(StdlibLowering,"stdlib") then
+            JsConfigurationPhase then JsIrLoadingPipelinePhase then JsPipeline(CoroutineTransforms,"stdlib") then
                 StdlibCodegen then JsWriteOutputsPipelinePhase
     }
     val messages = PrintingMessageCollector(System.err, MessageRenderer.PLAIN_RELATIVE_PATHS, args.verbose)

@@ -74,7 +74,7 @@ export async function jsBackend(tools: Toolchain) {
     throw Error("The stock JS backend requires Kotlin 2.5.0, found "+tools.kotlinVersion)
   const files = ["backend/JsPipeline.kt","backend/JsEntry.kt","backend/CoroutineInterop.kt","backend/RuntimeCalls.kt",
     ...(tools.kotlinVersion==="2.4.21" ? ["backend/JsDriver24.kt"] : ["backend/Backend.kt","backend/JsDriver.kt"]),
-    ...(stockCompiler ? [] : ["overlay/CoroutineBoundary.kt"])]
+    ...(stockCompiler ? [] : ["overlay/ObjectLiterals.kt"])]
   const sources = files.map(file =>
     fileURLToPath(new URL("../compiler/" + file,import.meta.url)))
   const hash = createHash("sha256").update(tools.kotlinVersion)
@@ -92,7 +92,7 @@ export async function jsBackend(tools: Toolchain) {
     }
     if (!stockCompiler) {
       execFileSync(tools.java,["-cp",[work,...tools.compiler].join(delimiter),
-        "dev.kjs.backend.CoroutineBoundaryKt",work])
+        "dev.kjs.backend.ObjectLiteralsKt",work])
     }
     try { renameSync(work,dest) }
     catch (error) { if (!existsSync(dest)) throw error }
