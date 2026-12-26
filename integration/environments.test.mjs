@@ -44,9 +44,13 @@ test("two Kotlin versions execute the same TS call with isolated Node outputs", 
 
 test("none and check mode do not inject Kotlin stdlib or publish JS", async t => {
   const {root,put}=fixture(t)
-  put("kotlin.json",{output:{type:"check"}})
+  put("kotlin.json",{name:"bare",platform:"none",output:{type:"check"}})
   put("src/Check.kt","fun next(x: Int): Int = x + 1")
-  await assert.rejects(compileProject(root),/unresolved reference 'Int'/i)
+  await assert.rejects(compileProject(root),error=>{
+    assert.match(error.message,/unresolved reference 'Int'/i)
+    assert.match(error.message,/bare:.*"kotlin".*"none"/)
+    return true
+  })
   put("kotlin.json",{platform:"kotlin",output:{type:"check"}})
   const result=await compileProject(root)
   assert.equal(result.js,undefined)
@@ -67,4 +71,19 @@ test("kjs vite bootstraps vite.config.kt and resolves a named Kotlin module", t 
   put("index.html",`<script type="module">import {label} from "virtual:kotlin/client"; document.title=label()</script>`)
   execFileSync(process.execPath,[join(repo,"bin/kjs.mjs"),"vite","build"],{cwd:root,stdio:"inherit"})
   assert.match(readFileSync(join(root,"from-kotlin/index.html"),"utf8"),/assets\//)
+})
+
+test("missing ES declarations preserve TS2318 and explain how to recover",async t=>{
+  const {root,put}=fixture(t)
+  put("src/Main.kt","fun answer()=42")
+  put("src/api.ts","export function values():number[] {return [42]}")
+  const config={name:"minimal",platform:"kotlin",typescript:{api:"src/api.ts"}}
+  put("kotlin.json",config)
+  await assert.rejects(compileProject(root),error=>{
+    assert.match(error.message,/TS2318/)
+    assert.match(error.message,/minimal:.*"es".*tsconfig/)
+    return true
+  })
+  put("kotlin.json",{...config,platform:["kotlin","es"]})
+  assert.ok((await compileProject(root)).js)
 })

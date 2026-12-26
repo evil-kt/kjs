@@ -290,6 +290,24 @@ export function dependencyProject(p) {
 }
 
 export async function compileEnvironment(p, force = false, watch, emit = true) {
+  try {
+    return await compileTarget(p,force,watch,emit)
+  } catch (error) {
+    // A custom host may provide its own declarations. Suggest a platform only
+    // after the compiler has reported a missing fundamental type.
+    const hint = !p.platform.names.includes("kotlin") &&
+      /unresolved reference ['"`](?:Int|String|Boolean|Any|Unit|Double|Long|Array|List)['"`]|cannot access built-in declaration/i.test(error.message)
+      ? 'Provide Kotlin built-ins or add "kotlin" to platform.'
+      : /\bTS2318\b/.test(error.message)
+        ? 'Provide the missing global declarations or add "es" to platform. Check tsconfig lib and noLib overrides.'
+        : null
+    if (hint) error.message += "\n[kjs] "+p.name+": "+hint+
+      (p.config.platform?.includes("none") ? ' Replace "none" when selecting another platform.' : "")
+    throw error
+  }
+}
+
+async function compileTarget(p, force, watch, emit) {
   p.watch = watch
   // JS bindings can import the standard library on the very first build.
   await provisionLibraries(p.tools)
