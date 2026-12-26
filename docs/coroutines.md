@@ -64,7 +64,7 @@ const result = await visitBook(1, async (...args) => {
 console.assert(result === undefined)
 ```
 
-从 `0.33.0-coroutines.2` 起，[JS 后端](../compiler/overlay/CoroutineBoundary.kt)在链接阶段处理两个方向。旧的 KLIB 可通过新版 kjs 重新链接，已生成的 JS 则需要重新构建。
+从 `0.33.0-coroutines.2` 起，kjs 在链接阶段处理两个方向。[应用链接](../compiler/overlay/CoroutineBoundary.kt)和[标准库制包](../packages/stdlib/StdlibLowering.kt)共用[挂起回调与完成值的转换规则](../compiler/backend/CoroutineInterop.kt)。标准库通过独立 IR 阶段执行转换，应用链接仍保留兼容覆盖层。旧的 KLIB 可通过新版 kjs 重新链接，已生成的 JS 则需要重新构建。
 
 - **Kotlin 到 JS**。从 `0.33.0-coroutines.3` 起，非空 `Unit` 的挂起函数、类方法和挂起函数值在协程成功完成时直接调用 `resolve(undefined)`。导出入口返回原始 Promise。转换不再注册 `.then`，也不会额外创建一个 Promise。普通函数显式返回的 `Promise<Unit>`、`Any` 及泛型透传的值保留原样，Kotlin 内部仍能取得 `Unit` 单例。
 - **JS 到 Kotlin**。kjs 给 Kotlin 生成的挂起函数值添加不可枚举的 `Symbol.for("dev.kjs.suspend.v1")` 标记，原生 Kotlin 调用继续传递当前协程上下文。JS 回调只接收声明的参数，包括显式的扩展接收者。实际调用前只求值一次回调和各个参数。`startCoroutine` 和 `createCoroutine` 也支持这条路径，后者等到 `resume` 才执行回调。

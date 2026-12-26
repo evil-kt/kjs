@@ -98,7 +98,7 @@ export function fingerprint(project, kotlin, api) {
     "tool/infer.mjs", "tool/service.mjs", "tool/snapshots.mjs", "tool/type-ir.mjs", "tool/declaration-facts.mjs", "tool/type-wire.mjs", "tool/ksp.mjs", "tool/api.mjs", "tool/compile.mjs",
     "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/Promise.kt", "tool/Interop.kt",
     ...(stockCompiler ? ["compiler/cli/Standalone.kt","compiler/cli/ImportPhase.kt","compiler/cli/CompilerMessages.kt",
-      ...(!runtimeLock?["scripts/stock-stdlib.lock.json"]:[])] : ["compiler/overlay/Overlay.kt","compiler/overlay/CoroutineBoundary.kt"]),
+      ...(!runtimeLock?["scripts/stock-stdlib.lock.json"]:[])] : ["compiler/overlay/Overlay.kt","compiler/overlay/CoroutineBoundary.kt","compiler/backend/CoroutineInterop.kt"]),
     "compiler/cli/Frontend.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
     ...readdirSync(new URL("../compiler/fir/", import.meta.url)).filter(f => f.endsWith(".kt")).sort().map(f => "compiler/fir/" + f),
     "lib/runtime-packages.js",

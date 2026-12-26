@@ -206,6 +206,7 @@
     "packages/coroutines/NOTICE",
     "packages/coroutines/artifacts.lock.json",
     "THIRD_PARTY_NOTICES.md",
+    "compiler/backend",
     "compiler/overlay",
     "compiler/cli",
     "idea/src",

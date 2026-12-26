@@ -70,15 +70,17 @@ export function compilerClasspath(tools: Toolchain, plugin?: string) {
 // The JS backend is independent of the optional FIR plugin. Cache it by
 // compiler version and source, and publish only a complete class directory.
 export async function jsBackend(tools: Toolchain) {
-  const source = fileURLToPath(new URL("../compiler/overlay/CoroutineBoundary.kt",import.meta.url))
-  const hash = createHash("sha256").update(tools.kotlinVersion).update(readFileSync(source)).digest("hex")
+  const sources = ["backend/CoroutineInterop.kt","overlay/CoroutineBoundary.kt"].map(file =>
+    fileURLToPath(new URL("../compiler/" + file,import.meta.url)))
+  const hash = createHash("sha256").update(tools.kotlinVersion)
+  for (const source of sources) hash.update(readFileSync(source))
   const cache = join(cacheRoot,"plugins")
-  const dest = join(cache,"js-backend-"+hash.slice(0,20))
+  const dest = join(cache,"js-backend-"+hash.digest("hex").slice(0,20))
   if (existsSync(dest)) return dest
   mkdirSync(cache,{recursive:true})
   const work = mkdtempSync(join(cache,"backend-stage-"))
   try {
-    await compilePlugin(source,work,tools)
+    await compilePlugin(sources,work,tools)
     execFileSync(tools.java,["-cp",[work,...tools.compiler].join(delimiter),
       "dev.kjs.backend.CoroutineBoundaryKt",work])
     try { renameSync(work,dest) }
