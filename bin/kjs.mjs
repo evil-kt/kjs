@@ -2,7 +2,6 @@
 import { parseArgs } from "node:util"
 import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -94,22 +93,13 @@ try {
         server.port = Number(values.port)
         server.strictPort = true
       }
-      let base = {}
-      const configPath = join(root, "vite.config.kt")
-      if (existsSync(configPath)) {
-        const matches = environmentsAt(root).filter(p => sources(p, { allowEmpty: true }).kotlin.includes(configPath))
-        if (matches.length !== 1) throw new Error("Include vite.config.kt in exactly one Kotlin environment")
-        const { compile } = await import("../tool/index.mjs")
-        const { js } = await compile(root, { env: matches[0].name, force: values.force })
-        if (!js) throw new Error("vite.config.kt requires JS output")
-        const module = await import(pathToFileURL(js).href)
-        const config = module.config ?? module.default
-        if (!config) throw new Error("Define a public config() or config in vite.config.kt")
-        base = typeof config === "function" ? await config({ command: cmd === "build" ? "build" : "serve",
-          mode: cmd === "dev" ? "development" : "production" }) : config
-        base = { ...base, configFile: false }
-      }
-      const config = vite.mergeConfig(base, { root, server, preview: server, plugins: [kotlinJs({env, force: values.force})] })
+      const kotlin=existsSync(join(root,"vite.config.kt")) ?
+        (await import("../tool/vite-config.mjs")).kotlinConfig(root,cmd,values.force) : null
+      const appPlugin=kotlinJs({env,force:values.force,configController:kotlin?.controller})
+      const inline=base=>vite.mergeConfig(base,{root,server,preview:server,
+        ...(kotlin ? {configFile:false} : {}),
+        plugins:[...(kotlin && cmd==="dev" ? [kotlin.plugin(inline)] : []),appPlugin]})
+      const config=inline(kotlin ? await kotlin.load() : {})
       if (cmd === "build") await vite.build(config)
       else {
         const app = cmd === "dev" ? await vite.createServer(config) : await vite.preview(config)

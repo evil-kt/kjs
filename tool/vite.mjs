@@ -258,6 +258,7 @@ export function kotlinJs(options = {}) {
     configResolved(config) {
       dev = config.command === "serve" && !config.isPreview
       aliasRules = (config.resolve?.alias ?? []).filter(a=>a.find && !String(a.find).includes("@vite"))
+      if (options.configController?.restarting) return
       graph = environmentsAt(config.root, { dev })
       main = selectProject(graph, options.env)
     },
@@ -279,6 +280,9 @@ export function kotlinJs(options = {}) {
       },
     },
     async closeBundle() {
+      // Vite creates the replacement server before closing its predecessor.
+      // Keep this plugin's app session across a Kotlin config-only reload.
+      if (options.configController?.restarting) return
       await refreshing
       await reset()
       watcher=undefined
@@ -367,6 +371,7 @@ export function kotlinJs(options = {}) {
     async hotUpdate({ type, file, server, modules, timestamp }) {
       if (this.environment.name !== "client") return
       const moduleGraph = this.environment.moduleGraph
+      if (options.configController?.owns(file)) return []
       await refreshing
       if (graph.some(p=>isGenerated(p,file))) return
       if (graph.some(p => p.watches.includes(file)) || configurationError && file.endsWith(".json")) {
