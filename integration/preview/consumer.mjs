@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve, sep } from "node:path"
 
 const repo=resolve(import.meta.dirname,"../..")
 const version=JSON.parse(readFileSync(join(repo,"package.json"))).version
-export const archive=join(repo,"release/npm/evil-kt-kjs-"+version+".tgz")
+export const archive=process.env.KJS_TEST_CLI_ARCHIVE ? resolve(process.env.KJS_TEST_CLI_ARCHIVE) : join(repo,"release/npm/evil-kt-kjs-"+version+".tgz")
 
 export function consumer(t,options={}) {
   const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-preview-")))

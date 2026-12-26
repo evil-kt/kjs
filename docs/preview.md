@@ -58,3 +58,14 @@ node --test --test-concurrency=3 \
 以相同 CLI 独立构建 `records` 和 `lookup`。Kotlin 侧移出业务 JS 和 702 个声明文件，只用业务 KLIB 推断嵌套字段，运行输出 `Ada/4 KJS/7`。错误键、错误赋值和只读字段均有诊断。纯 TS 侧移除 KLIB 后编译运行通过，去掉预期错误注释后得到 12 条预期诊断。普通安装与提升安装均在 Node 和 Vite 验证共享 `Pair` 构造器。
 
 候选包的协程用例验证 `Promise<void>`、JS 回调只收到两个业务实参、`await` 得到 `undefined`，以及 Kotlin 内部仍可判断结果为 `Unit`。
+
+## PRE-05 包管理器与认证镜像
+
+```sh
+export KJS_TEST_CLI_ARCHIVE="$PWD/release/npm/evil-kt-kjs-0.0.1.tgz"
+KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno node --test integration/registry.test.mjs
+```
+
+npm 11.21.3、pnpm 10.34.10、Yarn 4.19.0、Bun 1.3.6、Deno 2.9.10 五项通过。CLI 均由 Node 执行。每个管理器使用隔离的主目录、空运行时缓存和独立的本机认证镜像，复用编译器与 JRE。先按工程配置只获取标准库，再显式指定管理器并启用协程。精确版本和每个文件的 SHA-256 均与 CLI 内的锁一致。
+
+五组都验证了离线恢复链接、损坏文件报错、离线零新增请求和清单、锁文件、镜像配置原样保留。npm 还覆盖了错误认证被拒与恢复，输出不包含测试令牌和镜像 URL。
