@@ -112,5 +112,5 @@ jobs:
             sha256sum --check "$archive.sha256"
           done
           for archive in "${runtimes[@]}" "$cli"; do
-            npm publish "./$archive" --tag latest --ignore-scripts --registry=https://registry.npmjs.org/ --access public
+            npm publish "./$archive" --tag latest --provenance --ignore-scripts --registry=https://registry.npmjs.org/ --access public
           done

@@ -169,7 +169,6 @@ async function run(mode) {
       mkdirSync(release, { recursive: true })
       cpSync(tool, join(release, basename(tool)))
       cpSync(join(vendor,runtimeFile),join(release,runtimeFile))
-      cpSync(join(vendor,runtimeFile),join(examples,"consumer/vendor",runtimeFile))
       const declarations = join(release,"declarations")
       mkdirSync(declarations, { recursive:true })
       await extract({file:join(vendor,runtimeFile), cwd:declarations, strip:2, filter:path=>path.endsWith(".d.mts")})
