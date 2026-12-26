@@ -39,8 +39,7 @@ fun jsObject(vararg entries: Pair<String, dynamic>): jsinfer {
     return result
 }
 
-// The linker's JS AST hook replaces constant-key calls with a literal.
-// The implementation also works for old linkers and spilled arguments.
+// Preserve data semantics for special keys and compilers without a JS inline template.
 @PublishedApi
 internal fun jsObjectData(vararg items: dynamic): jsinfer {
     val result = js("Object.create(null)")

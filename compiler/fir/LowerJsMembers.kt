@@ -27,6 +27,7 @@ import org.jetbrains.kotlin.types.Variance
 internal class LowerJsMembers : IrGenerationExtension {
     override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
         val dynamic = IrDynamicTypeImpl(emptyList(), Variance.INVARIANT)
+        val literals = ObjectLiterals(pluginContext, dynamic)
         // The consumer can have the same adapter as an upstream KLIB. Always
         // select the active module's implementation, including during IC.
         val localFunctions by lazy {
@@ -150,6 +151,7 @@ internal class LowerJsMembers : IrGenerationExtension {
                         items.elements.add(checkNotNull(pair.arguments[1]))
                     }
                     val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
+                    literals.lower(currentFile,builder,expression.type,items)?.let { return it }
                     return builder.irCall(adapter("dev.kjs.jsObjectData")).apply { arguments[0] = items }
                 }
                 val owner = fn.parent as? IrClass
@@ -248,5 +250,6 @@ internal class LowerJsMembers : IrGenerationExtension {
                 }
             }
         })
+        literals.finish()
     }
 }
