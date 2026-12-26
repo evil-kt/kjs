@@ -32,6 +32,14 @@ kjs 默认按 Kotlin 源文件生成实现模块，公开导出通过适配器�
 
 `npm run test:npm` 从新装的发布包分别链接 records 和 lookup，验证按模块与按文件生成的代码共用 `Pair`，并在 Node 与 Vite 产物中实际执行。需要结构化并发时可同时启用 [`coroutines`](coroutines.md#可选的结构化并发)。
 
+## 工作区
+
+从应用目录运行 `kjs setup`。对于提升的依赖、隔离安装的包和指向同级工作区的链接，kjs 从实际的 ESM 入口检查标准库。若库位于应用目录之外的同一个工作区，kjs 会在共同的工作区根目录补建标准库链接。已有的用户链接和包会保留。运行时物理路径不同会报错，即使版本相同。
+
+`kjs why 包名` 可以查看各条依赖路径。多个链接指向同一个包目录时只加载一次。多个版本按各自物理目录查找依赖。如果两个版本提供同名但内容不同的 KLIB 或相同类名的不同 JVM 服务实现，诊断会列出两处来源。根目录的包清单、工作区配置和锁文件也参与编译输入检查。
+
+安装好三个管理器后，在仓库根目录运行 `KJS_TEST_WORKSPACES=pnpm,bun node --test integration/workspace.test.mjs`，验证 npm 提升和两种隔离布局下的 Node、Vite 与 `Pair` 身份。测试使用常规 `node_modules` 布局。
+
 ## 独立运行时兼容测试
 
 纯 TypeScript 消费端只安装两个业务包及其匹配的 `@evil-kt/stdlib@0.0.2-2.5.0`，不安装 kjs 或 JVM。两个生产者都使用同一份运行时清单。
