@@ -669,6 +669,10 @@ class ShelfStarter : ModernApplicationStarter() {
                 "select(arrayOf(\"key\", \"title\")) { book -> book.<caret> }" to listOf("key", "title"),
                 "select(arrayOf(\"key\", \"author\")) { book -> book.<caret> }" to listOf("author", "key"),
             ), "author")
+            checkCallHints(shelf,"select")
+            verifyEditor(project,shelf,"select(arrayOf(\"key\"))",listOf(
+                "select(arrayOf(\"<caret>\"))" to listOf("key","title","author","pages")
+            ),subset=true)
             suspend fun shelfDeclarations():String {
                 val entry=reverseDeclarations()
                 check("kotlin_shelf/shelf/App.export.mjs" in entry.readText())
@@ -730,13 +734,14 @@ class ShelfStarter : ModernApplicationStarter() {
             check("import npm.vue.ref" in inserted && "ref(0).value" in inserted)
             val withRef=sync.client
             val pending = original.replace("import npm.vue.capitalize",
-                "import npm.vue.capitalize\nimport npm.vue.ref as stateOf\nimport local.extra.additional") +
+                "import npm.vue.capitalize\nimport npm.vue.ref as stateOf\nimport npm.vue.watch\nimport local.extra.additional") +
                 "\nprivate fun preview(): Int = stateOf(42).value\nprivate fun jsValue(): Double = additional()\n"
             editCover(pending)
             waitForBindings(withRef)
             val fresh = sync.client
             val extraErrors = errors(cover)
             check(extraErrors.isEmpty()) { extraErrors }
+            checkCallHints(cover,"stateOf")
             verifyEditor(project,cover,"stateOf(42).value",listOf("stateOf(42).<caret>" to listOf("value")))
             check(root.resolve("src/BookCover.kt").readText() == original)
             editCover(original)

@@ -72,6 +72,12 @@ import `components/BookCard.vue`.default as BookCard
 
 根据平台选择 npm 的 `node`、`bun` 和 `browser` 条件，并区分 Kotlin 生成的 import 和 require。运行时和声明路径分别解析，保留包内声明的条件顺序。多个宿主选中不同 JS 入口时，错误会列出冲突项。将这些平台拆入独立环境可以分别检查。
 
+## IDEA 参数提示与快速文档
+
+对于已导入的 TS 函数，参数提示保留各个重载的形参名、可选标记和回调参数。输入 `select(arrayOf("…"))` 时，可以补全 `keyof Book` 约束的字面量键。Lambda 内成员仍由实际选择的键决定。快速文档并列显示 Kotlin 可调用签名、原始 TS 签名和可用的 JSDoc。
+
+编辑不完整时，提示只依据已有实参的数量、常量及直接可判定的类型排除不匹配项。复杂泛型重载仍可能保留多个候选，最后的调用检查由 FIR 和项目配置的求值器完成。
+
 普通导入能保留枚举成员身份、可调用对象的属性和字符串索引。`const enum` 在运行时可能没有对象，值导入会收到诊断。通过 `bindings.globals` 或平台选择全局对象后，用 `import dev.kjs.globals.catalog` 请求其投影视图。
 
 [本地循环引用](interop-round.md#kotlin-与本地-ts-互相引用)展示 TS 导入 `Book`、Kotlin 调用 TS 再拿回原实例的完整写法。首轮按限定名识别 Kotlin 类，第二轮用真实声明检查实现。
