@@ -97,12 +97,6 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
         return null
     }
 
-    fun paired(type: String, value: String): Boolean {
-        val t = plan.named[type]?.get(0) ?: return false
-        val v = plan.named[value]?.get(0) ?: return false
-        return t.kind == "type" && v.kind == "value" && t[1] == v[1]
-    }
-
     fun constructor(id: String, alias: String?): String? {
         val meta = plan.named[base(id)]?.get(0) ?: return null
         return meta.parts.firstOrNull { it.kind == "constructor" && (alias==null || it.text==alias) }?.text

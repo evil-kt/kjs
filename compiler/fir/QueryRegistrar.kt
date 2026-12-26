@@ -48,12 +48,11 @@ class QueryCliRegistrar : CompilerPluginRegistrar() {
     override val supportsK2 = true
     @OptIn(org.jetbrains.kotlin.config.MessageCollectorAccess::class)
     override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
-        val stock=System.getenv("KJS_FIR_BINDINGS")!=null
-        FirExtensionRegistrarAdapter.registerExtension(QueryRegistrar(stock))
+        FirExtensionRegistrarAdapter.registerExtension(QueryRegistrar())
         IrGenerationExtension.registerExtension(PublicInterop(configuration.messageCollector))
         IrGenerationExtension.registerExtension(NativeProperties())
         IrGenerationExtension.registerExtension(LowerJsMembers())
-        if (stock) IrGenerationExtension.registerExtension(EraseViews())
+        IrGenerationExtension.registerExtension(EraseViews())
         System.getenv("KJS_KLIB_INDEX")?.let {
             IrGenerationExtension.registerExtension(KlibIndex(java.io.File(it)))
         }
@@ -66,10 +65,8 @@ class QueryCliRegistrar : CompilerPluginRegistrar() {
     }
 }
 
-open class QueryRegistrar(internal val viewFactoryEnabled:Boolean=false) : FirExtensionRegistrar() {
+open class QueryRegistrar() : FirExtensionRegistrar() {
     internal open fun client(session: FirSession): Inference? = Inference.cli
-    internal fun viewFactory(session:FirSession): ((TsView, FirRegularClassSymbol?) -> ConeClassLikeType)? =
-        if (viewFactoryEnabled) EditorViews(session) else null
 
     override fun ExtensionRegistrarContext.configurePlugin() {
         +{ session: FirSession -> FirTsTypes(session, this@QueryRegistrar) }
@@ -77,11 +74,9 @@ open class QueryRegistrar(internal val viewFactoryEnabled:Boolean=false) : FirEx
         +{ session: FirSession -> CallRefiner(session, this@QueryRegistrar) }
         +{ session: FirSession -> CallChecks(session, this@QueryRegistrar) }
         +{ session: FirSession -> WriteType(session, this@QueryRegistrar) }
-        if (viewFactoryEnabled) {
-            +{ session:FirSession -> ImportViews(session) }
-            +{ session:FirSession -> EditorDeclarations(session,this@QueryRegistrar) }
-            +{ session:FirSession -> EditorSupertypes(session,this@QueryRegistrar) }
-        }
+        +{ session:FirSession -> ImportViews(session) }
+        +{ session:FirSession -> EditorDeclarations(session,this@QueryRegistrar) }
+        +{ session:FirSession -> EditorSupertypes(session,this@QueryRegistrar) }
     }
 }
 
@@ -173,7 +168,7 @@ private class WriteType(session: FirSession, private val registrar: QueryRegistr
 }
 
 private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAdditionalCheckersExtension(session) {
-    override val declarationCheckers = NativeNameChecks(registrar.viewFactoryEnabled)
+    override val declarationCheckers = NativeNameChecks
     override val typeCheckers = object : TypeCheckers() {
         override val resolvedTypeRefCheckers = setOf(object : FirTypeChecker<FirResolvedTypeRef>(MppCheckerKind.Common) {
             context(context: CheckerContext, reporter: DiagnosticReporter)
@@ -195,7 +190,7 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
         })
     }
     override val expressionCheckers = object : ExpressionCheckers() {
-        override val returnExpressionCheckers = if (!registrar.viewFactoryEnabled) emptySet() else setOf(
+        override val returnExpressionCheckers = setOf(
             object : FirExpressionChecker<FirReturnExpression>(MppCheckerKind.Common) {
                 context(context: CheckerContext, reporter: DiagnosticReporter)
                 override fun check(expression: FirReturnExpression) {
@@ -230,7 +225,7 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
             context(context: CheckerContext, reporter: DiagnosticReporter)
             override fun check(expression: FirVariableAssignment) {
                 val rhs = expression.rValue
-                if (registrar.viewFactoryEnabled) checkResize(expression.lValue.coneTypeOrNull, rhs, reporter, context)
+                checkResize(expression.lValue.coneTypeOrNull, rhs, reporter, context)
                 if (expression.lValue.propertySymbol()==null) return
                 val client = registrar.client(session) ?: return
                 val property = client.projection.member(expression.lValue,session) ?: return
@@ -247,16 +242,14 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
             context(context: CheckerContext, reporter: DiagnosticReporter)
             override fun check(expression: FirFunctionCall) {
                 val ref = expression.calleeReference as? FirResolvedNamedReference ?: return
-                if (registrar.viewFactoryEnabled) {
-                    for ((arg,parameter) in (expression.argumentList as? FirResolvedArgumentList)?.mapping.orEmpty()) {
-                        val target = (parameter.returnTypeRef as? FirResolvedTypeRef)?.coneType ?: continue
-                        if (target.classId==arrayId) checkResize(target, arg, reporter, context)
-                    }
+                for ((arg,parameter) in (expression.argumentList as? FirResolvedArgumentList)?.mapping.orEmpty()) {
+                    val target = (parameter.returnTypeRef as? FirResolvedTypeRef)?.coneType ?: continue
+                    if (target.classId==arrayId) checkResize(target, arg, reporter, context)
                 }
                 val symbol = ref.resolvedSymbol as? FirNamedFunctionSymbol ?: return
                 // A binary parameter has already been erased to @JsView jsinfer.
                 // Recheck its structural and private-brand contract in the consumer.
-                if (registrar.viewFactoryEnabled && !symbol.fir.origin.fromSource) {
+                if (!symbol.fir.origin.fromSource) {
                     val mapping=(expression.argumentList as? FirResolvedArgumentList)?.mapping.orEmpty()
                     for((arg,p) in mapping) {
                         val target=(p.returnTypeRef as? FirResolvedTypeRef)?.coneType ?: continue

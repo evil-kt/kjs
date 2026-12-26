@@ -31,17 +31,7 @@ internal class EraseViews : IrGenerationExtension {
                 return inferId.constructClassLikeType(emptyArray(),type.isMarkedNullable)
                     .withAttributes(ConeAttributes.Empty.add(TsView(key,registry)))
             }
-            if(type.typeArguments.isEmpty()) return type
-            val args=type.typeArguments.map { arg->
-                val value=arg.type ?: return@map arg
-                val t=erase(value)
-                if(t===value) arg else when(arg) {
-                    is ConeKotlinTypeProjectionIn -> ConeKotlinTypeProjectionIn(t)
-                    is ConeKotlinTypeProjectionOut -> ConeKotlinTypeProjectionOut(t)
-                    else -> t
-                }
-            }
-            return if(args.indices.all { args[it]===type.typeArguments[it] }) type else type.withArguments(args.toTypedArray())
+            return type.mapViewArguments(::erase)
         }
         fun ref(input:FirTypeRef):FirTypeRef {
             if(input !is FirResolvedTypeRef) return input
@@ -59,6 +49,10 @@ internal class EraseViews : IrGenerationExtension {
                     d.replaceReturnTypeRef(ref(d.returnTypeRef))
                     d.receiverParameter?.let { it.replaceTypeRef(ref(it.typeRef)) }
                     if (d is FirFunction) d.valueParameters.forEach(::metadata)
+                    if (d is FirNamedFunction) for (p in d.typeParameters) {
+                        val bounds=p.bounds.map(::ref)
+                        if (bounds!=p.bounds) p.replaceBounds(bounds)
+                    }
                 }
                 else -> Unit
             }

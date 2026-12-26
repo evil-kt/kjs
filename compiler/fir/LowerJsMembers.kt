@@ -39,13 +39,11 @@ internal class LowerJsMembers : IrGenerationExtension {
                 .filter { it.isExternal }.associateBy { it.fqNameWhenAvailable?.asString() }
         }
         val registry by lazy { Inference.cli.projection }
-        fun constructor(id: String?, site: CallSite?=null): IrSimpleFunction {
-            val name=if (id!=null) checkNotNull(registry.named.constructor(id,null)
+        fun constructor(id: String): IrSimpleFunction {
+            val name=checkNotNull(registry.named.constructor(id,null)
                 ?: registry.plan.named[id]?.get(0)?.parts?.firstOrNull { it.kind=="valueImport" }?.text)
-                else checkNotNull(Inference.cli.classTests.remove(checkNotNull(site))) { "Missing kjs constructor for $site" }
             val pkg=FqName(name).parent()
-            val prop=if (id==null) CallableId(pkg,FqName(name).shortName())
-                else CallableId(Inference.paths[pkg.asString()]?.let(::FqName) ?: pkg,
+            val prop=CallableId(Inference.paths[pkg.asString()]?.let(::FqName) ?: pkg,
                     org.jetbrains.kotlin.name.Name.identifier("__kjs_"+registry.named.valueFor(id)))
             return localImports[prop.asSingleFqName().asString()]?.getter
                 ?: pluginContext.referenceProperties(prop).singleOrNull()?.owner?.getter
@@ -120,11 +118,10 @@ internal class LowerJsMembers : IrGenerationExtension {
             override fun visitTypeOperator(expression: IrTypeOperatorCall): IrExpression {
                 super.visitTypeOperator(expression)
                 if (expression.operator != IrTypeOperator.INSTANCEOF && expression.operator != IrTypeOperator.NOT_INSTANCEOF) return expression
-                val id=expression.typeOperand.classOrNull?.owner?.classId?.editorRow()
-                if (id==null && expression.typeOperand.classFqName!=inferId.asSingleFqName()) return expression
+                val id=expression.typeOperand.classOrNull?.owner?.classId?.editorRow() ?: return expression
                 val start = expression.startOffset
                 val end = expression.endOffset
-                val ctor = constructor(id,CallSite(currentFile.fileEntry.name,start,end))
+                val ctor = constructor(id)
                 val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
                 return builder.irCall(adapter("dev.kjs.isJsInstance")).apply {
                     arguments[0] = expression.argument
