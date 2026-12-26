@@ -128,7 +128,7 @@ export async function openIdeaProject(root, send, additions, messages) {
         followSymbolicLinks: false
       })))].filter(file => !included.has(file) && !active.some(other =>
         other !== p && other.roots.some(source => file.startsWith(source + sep))))
-      models.push({ npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
+      models.push({ callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
         excluded, consumers, bridges, reverse,
         generated: join(output, sub, "kotlin"), libraries: tools.classpath.filter(lib => !modules.some(dep => dep.klib === lib)),
         options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},
