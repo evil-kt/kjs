@@ -30,6 +30,7 @@ function checkVersion() {
   assert.equal(pkg.name,"@evil-kt/kjs")
   assert.ok(!pkg.private)
   assert.equal(pkg.bin.kjs,"./bin/kjs.mjs")
+  assert.equal(pkg.kjsIdea.protocol,1,"Unsupported IDEA bridge protocol")
   assert.equal(pkg.scripts.postinstall,"node bin/install.mjs")
   assert.match(pkg.version,/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
   for (const item of [lock,lock.packages[""]]) {

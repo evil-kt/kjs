@@ -1,6 +1,7 @@
 {
   "name": "@evil-kt/kjs",
-  "version": "0.0.3",
+  "version": "0.0.4",
+  "kjsIdea": { "protocol": 1 },
   "license": "Apache-2.0",
   "description": "Node-driven Kotlin/JS and TypeScript builds for Vite",
   "homepage": "https://github.com/evil-kt/kjs#readme",
