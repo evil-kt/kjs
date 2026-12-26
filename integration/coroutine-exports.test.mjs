@@ -80,6 +80,10 @@ private suspend fun tick(): Unit = suspendCoroutine { c ->
     error("save failed")
 }
 @JsExport suspend fun boxed(): Any = Unit
+@JsExport suspend fun optionalUnit(present:Boolean): Unit? {
+    tick()
+    return if (present) Unit else null
+}
 @JsExport fun unit(): Any = Unit
 @JsExport fun explicitUnit(): Promise<Unit> = Promise.resolve(Unit)
 @JsExport suspend fun notify(fn:suspend ()->Unit) {
@@ -169,11 +173,18 @@ const boundaryChecks=`
   assert.equal(await api.checkKotlin(),true)
   assert.notEqual(api.unit(),undefined)
   assert.equal(await api.boxed(),api.unit())
+  assert.equal(await api.optionalUnit(true),api.unit())
+  assert.equal(await api.optionalUnit(false),null)
   assert.equal(await api.explicitUnit(),api.unit())
   assert.equal(await api.echo(api.unit()),api.unit())
   // Overlap continuations with different JS conventions. A Kotlin lambda
   // called through a generic Kotlin function must still return the singleton.
   const writer=api.writerLambda()
+  const tag=Symbol.for("dev.kjs.suspend.v1")
+  for (const fn of [writer,api.writer()]) {
+    assert.equal(fn[tag],true)
+    assert.equal(Object.prototype.propertyIsEnumerable.call(fn,tag),false)
+  }
   const mixed=await Promise.all([writer(),api.echo(api.unit()),api.save(book),api.boxedCallback(writer)])
   assert.equal(mixed[0],undefined)
   assert.equal(mixed[1],api.unit())

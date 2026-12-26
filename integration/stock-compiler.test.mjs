@@ -49,9 +49,11 @@ test("stock K2 and the compatibility compiler agree on native-store",t=>{
   assert.match(loads,/dev\.kjs\.query\.StandaloneKt source:/)
   assert.match(loads,/dev\.kjs\.backend\.JsEntryKt source:/)
   for (const name of ["fir.resolve.ScopeUtilsKt","types.TypeCheckerState","library.impl.KlibMetadataComponentWriterImpl",
+    "ir.backend.js.lower.coroutines.ReplaceExportedSuspendFunctionsCallsWithTheirBridgeCall",
+    "ir.backend.js.utils.AnnotationUtilsKt",
     "ir.backend.js.transformers.irToJs.IrElementToJsExpressionTransformer"]) {
     const source=loads.split("\n").find(line=>line.startsWith("org.jetbrains.kotlin."+name+" source:"))
     assert.match(source ?? "",/kotlin-compiler-embeddable-2\.5\.0\.jar$/,name)
   }
-  assert.doesNotMatch(loads,/dev\.kjs\.(?:compiler\.OverlayKt|backend\.CoroutineBoundaryKt)|source: .*\/(?:overlay|js-backend-[\da-f]+)\//)
+  assert.doesNotMatch(loads,/dev\.kjs\.(?:compiler\.OverlayKt|backend\.ObjectLiteralsKt)|source: .*\/(?:overlay|js-backend-[\da-f]+)\//)
 })
