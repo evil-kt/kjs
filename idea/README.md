@@ -2,7 +2,7 @@
 
 ## 安装和使用
 
-需要 IntelliJ IDEA 2026.3，启用自带的 Kotlin 和 Java 插件。默认从 `~/Applications/IntelliJ IDEA.app/Contents` 读取安装，其他路径请设置 `IDEA_HOME`。项目目录运行 `npx kjs idea`。使用 `npx kjs idea --prepare` 只准备所需文件。启动器在 kjs 缓存中链接未修改的文件，单独写入两个修改后的 Kotlin JAR 和配套插件，IDEA 安装本身不变。单独在普通 IDEA 中安装 ZIP 缺少 K2 扩展点。
+需要 IntelliJ IDEA 2026.3，启用自带的 Kotlin 和 Java 插件。默认从 `~/Applications/IntelliJ IDEA.app/Contents` 读取安装，其他路径请设置 `IDEA_HOME`。项目目录运行 `npx kjs idea`。使用 `npx kjs idea --prepare` 只准备所需文件。启动器在 kjs 缓存中链接未修改的文件，单独写入两个修改后的 Kotlin JAR 和配套插件，IDEA 安装本身不变。本地实验版可以单独安装 ZIP，或通过 `npx kjs idea --stock` 使用原版 K2。适用范围和验证步骤见[原版 IDEA 书架实验](../docs/stock-idea.md)。
 
 用 `npm run pack:starter` 生成并解压 `release/kvue-vite-starter.tar.gz`，进入模板目录运行 `npm ci` 和 `npx kjs idea`，等待 KSP 和索引完成。也可以使用 `npx kjs idea /绝对路径/kotlin.json` 打开指定工程。无需启动 Vite 或配置 Gradle。
 
