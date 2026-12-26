@@ -14,6 +14,12 @@ const read=f=>readFileSync(f,"utf8")
 test("Vite links the native store and the resident compiler keeps its declaration contract",async t=>{
   const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-store-files-")))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const trace=process.env.KJS_STOCK_COMPILER==="1" && join(root,"backend.tsv")
+  if (trace) {
+    const old=process.env.KJS_BACKEND_TRACE
+    process.env.KJS_BACKEND_TRACE=trace
+    t.after(()=>{ if(old===undefined) delete process.env.KJS_BACKEND_TRACE; else process.env.KJS_BACKEND_TRACE=old })
+  }
   const demo=join(repo,"examples/native-store")
   cpSync(join(demo,"src"),join(root,"src"),{recursive:true})
   const runtime=join(root,"node_modules/@evil-kt/stdlib")
@@ -51,9 +57,11 @@ export const result=[Array.isArray(rows),edit(rows[0]).title,new BookStore(rows)
     const types=read(cold.types)
     const target=join(root,".kjs/dev/kotlin_store/shelf/Main.mjs")
     const before=read(target)
+    const stages=trace && read(trace)
     writeFileSync(main,original.replace('typed.get("title")','typed.get("email")'))
     await assert.rejects(session.build({}),/TS2345.*email/)
     assert.equal(read(target),before)
+    if (trace) assert.equal(read(trace),stages,"a rejected FIR edit must not enter the backend")
     writeFileSync(main,original.replace('Book(4, "kjs")','Book(4, "updated".uppercase())'))
     const changed=await session.build({})
     assert.equal(changed.stats.fir,"resident")
@@ -62,5 +70,14 @@ export const result=[Array.isArray(rows),edit(rows[0]).title,new BookStore(rows)
     assert.deepEqual(changed.changedModules,[target])
     assert.equal(read(changed.types),types)
     assert.match(read(target),/updated/)
+    if (trace) {
+      const rows=read(trace).trim().split("\n").map(row=>row.split("\t"))
+      const expected=["beforeExports","afterSuspendBridges","beforeJs"]
+      for(const mode of ["cold","prime","update","verify"]) {
+        const phases=rows.filter(([kind,,path])=>kind===mode && path.endsWith("Main.kt")).map(([,phase])=>phase)
+        assert.deepEqual(phases,mode==="verify"?expected.concat(expected):expected,mode)
+      }
+      assert.ok(rows.filter(([kind])=>kind==="update").every(([, ,path])=>path.endsWith("Main.kt")))
+    }
   } finally {await session.close()}
 })
