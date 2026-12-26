@@ -303,14 +303,17 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             "Install $tool with npm ci, then use Tools → Sync kjs Project."
         }
         val node = System.getenv("KJS_NODE") ?: PathEnvironmentVariableUtil.findInPath("node")?.absolutePath ?: "node"
-        val child = ProcessBuilder(node, bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
+        val builder = ProcessBuilder(node, bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
             environment()["KJS_IDEA_NAVIGATION"] = "1"
             environment()["KJS_IDEA_REFERENCES"] = "1"
             environment().remove("KJS_IDEA_IMPORTS")
             if (extra.isNotEmpty()) environment()["KJS_IDEA_IMPORTS"] = "1"
             PropertiesComponent.getInstance(project).getValue(ENV_KEY)?.let { environment()["KJS_IDEA_ENV"] = it }
             environment().remove("KJS_SOCKET")
-        }.start()
+        }
+        val child = try { builder.start() } catch (error: java.io.IOException) {
+            throw IllegalStateException("Cannot start Node.js. Install Node.js 22.14+ or set KJS_NODE, then use Tools → Sync kjs Project.", error)
+        }
         val reader = child.inputStream.bufferedReader()
         try {
             if (extra.isNotEmpty()) {
