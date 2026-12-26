@@ -146,6 +146,17 @@ if (mode === "build") {
       const files = diagnostics ? ["src","edits.txt"] : bindings ? ["src","adapter"] : jso || typeSystem || references || store || collections || coroutines ? ["src"] : environments ? ["base.json", "host.json", "host.d.ts", "cli", "shared", "web"] : ["src", "vendor"]
       if (jso || bindings) cpSync(join(root, "examples/kvue-vite/vendor"), join(temp, "kvue-vite/vendor"), { recursive: true })
       for (const file of ["kotlin.json", ...files]) cpSync(join(demo, file), join(project, file), {recursive:true})
+      if (environments) {
+        const config=join(project,"kotlin.json")
+        const graph=JSON.parse(read(config)), web=graph.find(e=>e.name==="web")
+        if (process.env.KJS_TEST_SECONDARY==="1") graph.find(e=>e.name==="cli").name="app"
+        graph.push({...web,name:"server",output:{type:"library"},platform:["node","#host"]})
+        web.platform=["browser","./client.json"]
+        writeFileSync(config,JSON.stringify(graph))
+        writeFileSync(join(project,"client.json"),JSON.stringify({name:"client",types:["./client.d.ts"],bindings:{globals:["hostInfo"]}}))
+        writeFileSync(join(project,"client.d.ts"),"declare const hostInfo: { title: string }")
+        writeFileSync(join(project,"web/Current.kt"),"package sample.web\nimport dev.kjs.globals.hostInfo\nfun label() = hostInfo.title\n")
+      }
       if (live) {
         cpSync(join(demo,"tsconfig.json"),join(project,"tsconfig.json"))
         const labels=join(project,"src/labels.ts"), book=join(project,"src/Book.kt")

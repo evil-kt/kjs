@@ -573,7 +573,10 @@ class ShelfStarter : ModernApplicationStarter() {
                 exitProcess(0)
             }
             if (root.name == "shelf-environments") {
-                check(sync.environments.toSet() == setOf("shared", "cli", "web"))
+                val cliName = if (System.getenv("KJS_TEST_SECONDARY")=="1") "app" else "cli"
+                check(sync.environments.toSet() == setOf("shared", cliName, "web", "server"))
+                check(sync.variants.toSet()==setOf("web","server") && sync.selectedEnvironment=="web")
+                check(sync.imported?.name==if(cliName=="app") "app" else "web")
                 readAction {
                     val modules = ModuleManager.getInstance(project).modules.filter { KotlinFacet.get(it) != null }
                     check(modules.size == 3) { modules.map { it.name } }
@@ -591,6 +594,55 @@ class ShelfStarter : ModernApplicationStarter() {
                     println("[environments] $path: $problems")
                     check(problems.isEmpty()) { problems }
                 }
+                val current=root.resolve("web/Current.kt")
+                val saved=current.readText()
+                val vf=checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(current))
+                val file=readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
+                val psi=PsiDocumentManager.getInstance(project)
+                val doc=readAction { checkNotNull(psi.getDocument(file)) }
+                val draft=saved+"\nfun unsaved() = 42\n"
+                withContext(Dispatchers.EDT) {
+                    WriteCommandAction.runWriteCommandAction(project) { doc.setText(draft) }
+                    psi.commitDocument(doc)
+                }
+                val factory=EnvironmentWidgetFactory()
+                check(factory.isAvailable(project))
+                val widget=factory.createWidget(project)
+                suspend fun checkVariant(name:String,member:String,absent:String) {
+                    withTimeout(120_000) {
+                        while (sync.selectedEnvironment!=name) {
+                            check(sync.failure==null) { sync.failure.orEmpty() }
+                            delay(100)
+                        }
+                    }
+                    withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
+                    check((widget.getPresentation() as com.intellij.openapi.wm.StatusBarWidget.TextPresentation).getText().endsWith(name))
+                    val problems=errors(file)
+                    println("[environments] $name diagnostics: $problems")
+                    if(name=="web") check(problems.isEmpty()) { problems }
+                    else check(problems.any { "UNRESOLVED_REFERENCE on title" in it }) { problems }
+                    verifyEditor(project,file,"hostInfo.title",listOf("hostInfo.<caret>" to listOf(member)),
+                        subset=true,nativeCompletion=true,absent=setOf(absent))
+                    readAction {
+                        val modules=ModuleManager.getInstance(project).modules.filter { KotlinFacet.get(it)!=null }
+                        check(modules.size==3) { modules.map { it.name } }
+                        val module=modules.single { ModuleRootManager.getInstance(it).sourceRoots.any { r->r.name=="web" } }
+                        val libraries=ModuleRootManager.getInstance(module).orderEntries.filterIsInstance<LibraryOrderEntry>()
+                        check(libraries.any { it.libraryName?.contains("kotlin-dom")==true } == (name=="web"))
+                        check(doc.text==draft && current.readText()==saved)
+                        check(com.intellij.ide.util.PropertiesComponent.getInstance(project).getValue("kjs.selectedEnvironment")==name)
+                    }
+                }
+                checkVariant("web","title","version")
+                withContext(Dispatchers.EDT) { sync.selectEnvironment("server") }
+                checkVariant("server","version","title")
+                withContext(Dispatchers.EDT) {
+                    sync.selectEnvironment("web")
+                    sync.selectEnvironment("server")
+                    sync.selectEnvironment("web")
+                }
+                checkVariant("web","title","version")
+                widget.dispose()
                 withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
                 File(root, ".kjs/verified").writeText("OK")
                 println("[environments] PASS")
