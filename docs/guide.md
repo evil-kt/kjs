@@ -253,7 +253,9 @@ node bin/kjs.mjs check examples/environments --env web
 }
 ```
 
-可直接使用 `"./game.json"`。在本工程或 npm 包的 `package.json` 中注册 `"kjs": { "platforms": { "default": "./game.json", "editor": "./editor.json" } }` 后，可分别用 `"#editor"`、`"@scope/game"` 和 `"@scope/game#editor"`。包名须在依赖中声明。平台描述文件只提供库、声明和默认选项，不能启用 JVM 插件。平台按继承顺序展开，重复的文件只处理一次，后者的默认选项覆盖前者，环境自己的设置优先。
+可直接使用 `"./game.json"`。在本工程或 npm 包的 `package.json` 中注册 `"kjs": { "platforms": { "default": "./game.json", "editor": "./editor.json" } }` 后，可分别用 `"#editor"`、`"@scope/game"` 和 `"@scope/game#editor"`。包名须在依赖中声明。平台描述文件只提供库、声明和默认选项，不能启用 JVM 插件。平台按继承顺序展开，重复的文件只处理一次，后者的默认选项覆盖前者，环境自己的设置优先。`kjs env` 的 `platformNotes` 列出重复的顶层引用和被覆盖的默认选项。多个文件不能声明同一个平台名。内置名称、`web` 和 `none` 均保留，平台继承链也不能把 `none` 与其他平台放在同一列表。
+
+平台提供的类型和 KLIB 不受 `dependencies: []` 影响。禁用标准库的自定义宿主可自行提供基础声明。若缺少 Kotlin 的 `Int` 等内置类型，可选用 `kotlin`。TS2318 提示缺少 `Array` 等全局类型时可加 `es`，同时核对 tsconfig 中的 `lib` 和 `noLib`。
 
 普通 Kotlin npm 包可用 `"kjs": { "format": 1, "requires": ["dom"] }` 声明所需能力。自动扫描跳过不匹配的包，显式要求时给出错误。KVUE 的本地包使用了此约束。
 
