@@ -119,6 +119,24 @@ if(import.meta.hot)import.meta.hot.on("vite:afterUpdate",async({updates})=>{
     assert.deepEqual(errors,[])
     report.rows.push(row)
  }
+ if (!values.legacy) {
+   const source=files[0], good=read(source), overlay=page.locator("vite-error-overlay")
+   const broken=good.replace('"edition 14".uppercase()', 'unknownHeader()')
+   assert.notEqual(broken,good)
+   for(const fixed of [good,good.replace("edition 14","restored")]) {
+     writeFileSync(source,broken)
+     await overlay.waitFor()
+     assert.match(await overlay.locator(".frame").innerText(),/unknownHeader/)
+     writeFileSync(source,fixed)
+     await overlay.waitFor({state:"detached"})
+     if (fixed!==good) await page.waitForFunction(()=>document.querySelector(".caption")?.textContent==="RESTORED")
+     assert.equal(await page.locator(".edit input").inputValue(),"197")
+     assert.equal(await page.locator('input[type="search"]').inputValue(),"海风")
+     assert.match(await page.locator(".tab.selected").innerText(),/^在读/)
+     assert.ok(await page.locator(".edit input").evaluate(e=>document.activeElement===e))
+   }
+   report.errorRecovery="undo, edit"
+ }
  // Three warmups and twelve recorded samples per edit type.
  const stat=(a)=>{const b=a.sort((x,y)=>x-y);return {median:+((b[5]+b[6])/2).toFixed(1),p90:b[10]}}
  report.stats=Object.fromEntries(["text","logic","cover"].map(k=>{const rows=report.rows.filter(r=>r.kind===k&&r.i>=3);return [k,{dom:stat(rows.map(r=>r.ms)),worker:stat(rows.map(r=>r.total))}]}))
