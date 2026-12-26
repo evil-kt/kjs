@@ -248,6 +248,16 @@ fun invalid() = choose(false)
       console.log("[idea] Vue calls with JVM type checking",vue.length)
     }
     // Add the TypeScript editor config only after IDEA imported the bare manifest.
+    if (live && process.env.KJS_LIVE_SAVE==="1") {
+      const cli=join(project,"node_modules/@evil-kt/kjs/bin/kjs.mjs")
+      const result=spawnSync(process.execPath,[cli,"check"],{cwd:project,env,encoding:"utf8"})
+      // probe.ts deliberately contains errors. The saved field must be
+      // accepted while the control error and absent function remain visible.
+      if (!result.status || !/probe\.ts.*TS2322/.test(result.stderr) ||
+          !/TS2339.*latestEdition/.test(result.stderr) || /TS2339.*'edition'/.test(result.stderr))
+        throw Error("Saved CLI diagnostics disagree with the live editor: "+result.stderr)
+      console.log("[live] saved CLI diagnostics agree with the editor")
+    }
     if (references && !live) {
       cpSync(join(project,".kjs/renamed"),join(project,"src"),{recursive:true})
       invoke(process.execPath,[join(project,"node_modules/@evil-kt/kjs/bin/kjs.mjs"),"check","--force"],{cwd:project})

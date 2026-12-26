@@ -274,11 +274,16 @@ internal class LiveDeclarations(
                 .flatMapTo(linkedSetOf()) { it.consumers }
             val service = host ?: throw PendingExport("Enable the JavaScript plugin for live TypeScript declarations")
             service.update(touched,consumers)
-            for (view in touched) view.pending = false
+            // If an edit arrived while TS was acknowledging the previous
+            // request, keep the views pending for the latest generation.
+            synchronized(this) {
+                if (!isCurrent(work)) return
+                for (view in touched) view.pending = false
+                published++
+            }
             // Undo is another version of the same TS document. Keep the
             // protocol handle until this model is retired, avoiding a close
             // racing the next geterr or a rapid redo.
-            published++
             if (!isCurrent(work)) return
             withContext(Dispatchers.EDT) {
                 if (isCurrent(work)) {
