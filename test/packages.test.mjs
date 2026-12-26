@@ -179,14 +179,16 @@ test("linked workspace packages resolve physical peers once, preserving separate
 test("duplicate service classes from different JARs cannot silently take precedence",t=>{
   const {root,app,install,put}=workspace(t)
   const outer=install("bridge",{format:1},{dependencies:{widgets:"*"}})
-  const setup=(base,version,service)=>{
+  // Reuse the actual archive. Two zipSync calls can record different timestamps.
+  const current=jar(provider,"test.Processor")
+  const setup=(base,version,archive)=>{
     const dir=install("widgets",{format:1,processors:["./processor.jar"]},{version},base)
-    put(join(dir,"processor.jar"),jar(provider,service))
+    put(join(dir,"processor.jar"),archive)
   }
   const read=()=>resolveKotlinPackages(app,{dependencies:{bridge:"*",widgets:"*"}},{platforms:[]})
-  setup(root,"2.0.0","test.Processor")
-  setup(outer,"1.0.0","test.Processor\n# V1")
+  setup(root,"2.0.0",current)
+  setup(outer,"1.0.0",jar(provider,"test.Processor\n# V1"))
   assert.throws(read,/Conflicting processors provider test.Processor.*widgets@1\.0\.0.*widgets@2\.0\.0/)
-  setup(outer,"2.0.0","test.Processor")
+  setup(outer,"2.0.0",current)
   assert.equal(read().flatMap(p=>p.processors).length,1)
 })
