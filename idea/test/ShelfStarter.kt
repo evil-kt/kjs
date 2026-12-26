@@ -669,7 +669,12 @@ class ShelfStarter : ModernApplicationStarter() {
                 "select(arrayOf(\"key\", \"title\")) { book -> book.<caret> }" to listOf("key", "title"),
                 "select(arrayOf(\"key\", \"author\")) { book -> book.<caret> }" to listOf("author", "key"),
             ), "author")
-            val dts = reverseDeclarations().readText()
+            suspend fun shelfDeclarations():String {
+                val entry=reverseDeclarations()
+                check("kotlin_shelf/shelf/App.export.mjs" in entry.readText())
+                return entry.parentFile.resolve("kotlin_shelf/shelf/App.export.d.mts").readText()
+            }
+            val dts = shelfDeclarations()
             check("function percentage(" in dts && "function bookshelf(" in dts)
             println("[shelf] reverse declarations ready")
             val first = checkNotNull(sync.client)
@@ -719,11 +724,16 @@ class ShelfStarter : ModernApplicationStarter() {
                 withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
             }
             val before = sync.client
+            val inserted=verifyAutoImport(project,cover)
+            waitForBindings(before)
+            check(errors(cover).isEmpty())
+            check("import npm.vue.ref" in inserted && "ref(0).value" in inserted)
+            val withRef=sync.client
             val pending = original.replace("import npm.vue.capitalize",
                 "import npm.vue.capitalize\nimport npm.vue.ref as stateOf\nimport local.extra.additional") +
                 "\nprivate fun preview(): Int = stateOf(42).value\nprivate fun jsValue(): Double = additional()\n"
             editCover(pending)
-            waitForBindings(before)
+            waitForBindings(withRef)
             val fresh = sync.client
             val extraErrors = errors(cover)
             check(extraErrors.isEmpty()) { extraErrors }
@@ -732,7 +742,7 @@ class ShelfStarter : ModernApplicationStarter() {
             editCover(original)
             waitForBindings(fresh)
             check(errors(cover).isEmpty())
-            check("function bookshelf(" in reverseDeclarations().readText())
+            check("function bookshelf(" in shelfDeclarations())
             println("[shelf] unsaved npm and local imports resolved, checked and reverted without writing Kotlin")
             withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
             File(root, ".kjs/verified").writeText("OK")
