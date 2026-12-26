@@ -64,6 +64,7 @@ internal fun FirSession.tsTypes() = extensionService.declarationGenerators.filte
 // Fields and methods are created only when the receiver scope is queried.
 internal class FirTsTypes(session: FirSession, private val registrar: QueryRegistrar) : FirDeclarationGenerationExtension(session) {
     val projection get() = registrar.client(session)?.projection
+    val usesViews get() = registrar.viewFactoryEnabled
     private val views by lazy { registrar.viewFactory(session) }
 
     fun restore(ref: FirTypeRef): ConeKotlinType? {
