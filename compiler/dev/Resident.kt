@@ -67,8 +67,7 @@ internal class Resident(
     override fun createCompiler(mainModule: IrModuleFragment, irBuiltIns: IrBuiltIns, configuration: CompilerConfiguration,
                                 context: JsIrBackendContext): IrCompilerICInterface<JsIrProgramFragments> {
         backend = context
-        val compiler = Backend.active?.compiler(mainModule,context,granularity,mode)
-            ?: delegate.createCompiler(mainModule, irBuiltIns, configuration, context)
+        val compiler = Backend.active.compiler(mainModule,context,granularity,mode)
         return IrCompilerICInterface { modules, dirty ->
             val collect = object : IrVisitorVoid() {
                 private var path: String? = null
@@ -251,8 +250,7 @@ internal class Resident(
                     restored.add(param)
                 }
             }
-            val compiler = Backend.active?.compiler(module,backend,granularity,"update")
-                ?: JsIrCompilerWithIC(module, backend, granularity)
+            val compiler = Backend.active.compiler(module,backend,granularity,"update")
             compiler.compile(listOf(module),files).map { it() }
         } finally {
             restored.forEach { it.defaultValue = null }
