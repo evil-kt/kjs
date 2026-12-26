@@ -94,7 +94,7 @@ export function fingerprint(project, kotlin, api) {
   }
   for (const file of ["toolchain.lock.json", "package.json", "lib/kotlin.js", "lib/toolchain.js", "lib/packages.js", "tool/compiler.mjs",
     "tool/infer.mjs", "tool/service.mjs", "tool/snapshots.mjs", "tool/type-ir.mjs", "tool/declaration-facts.mjs", "tool/type-wire.mjs", "tool/ksp.mjs", "tool/api.mjs", "tool/compile.mjs",
-    "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/Promise.kt", "tool/Interop.kt",
+    "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/annotations/Annotations.kt", "tool/Promise.kt", "tool/Interop.kt",
     "compiler/backend/Backend.kt","compiler/backend/JsPipeline.kt","compiler/backend/JsDriver.kt","compiler/backend/JsDriver24.kt",
     "compiler/backend/JsEntry.kt","compiler/backend/CoroutineInterop.kt","compiler/backend/RuntimeCalls.kt",
     "compiler/cli/Standalone.kt","compiler/cli/ImportPhase.kt","compiler/cli/CompilerMessages.kt",

@@ -27,6 +27,8 @@ node run.mjs
 
 ## 实现方式与范围
 
+本示例使用未标注的 KVUE 0.0.2。库作者若能重新构建 KVUE，可使用[独立注解包](../../packages/annotations/README.md)在原来的 `dynamic` 函数上标注 `@JsSignature`。消费端可以移除 `src/Jso.kt`，在 `Profile.kt` 中直接导入 KVUE 的 `jso`。
+
 `src/Jso.kt` 用一个很薄的 Kotlin 函数转发到 `@icecreamqaq/kvue` 的运行库。KVUE 的 KLIB 和源码保持原样。`kotlin.json` 仅启用 kjs 的 FIR 扩展，不需要 KSP、KVUE 编译器插件或外部 TS 入口。
 
 `dev.kjs.jsinfer` 是共享标记 KLIB 中的编译期接口。本原型在启用标准库、ECMAScript 类型与 kjs 投影的环境里提供它。使用 `@JsSignature` 标注顶层函数的 TS 调用签名，再把返回类型声明为 `jsinfer`。调用处让 Kotlin 自动推断局部变量类型。显式声明为 `dynamic` 或 `Any` 会丢失字段信息。

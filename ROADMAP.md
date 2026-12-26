@@ -20,7 +20,7 @@
 
 ### 从真实调用出发
 
-1. **对象构造。** 现有 [Jso.kt](examples/kvue-jso/src/Jso.kt) 为 KVUE 的 `jso` 增加了 `@JsSignature` 和 `jsinfer`。下一步验证能否由 npm 适配器按声明身份提供同样的类型信息。应用沿用原导入，运行时仍调用原实现。无契约时保留原始 `dynamic` 边界。同名函数不能误套规则。
+1. **对象构造。** KVUE 副本通过[独立注解包](packages/annotations/README.md)在原有 `jso` 上标注 `@JsSignature`，继续返回 `dynamic`。kjs 通过 KLIB 中的函数声明恢复嵌套补全与读写检查，Gradle / KMP 沿用原语义。未标注的旧包保持 `dynamic`，需要投影时仍可用 [Jso.kt](examples/kvue-jso/src/Jso.kt) 转发。
 2. **表格与插槽。** 已有实测直接把 Kotlin 行对象与集合交给 Element Plus，读写和 Vue 更新与等价 JS 一致。现有 KVUE 表格绑定仍在 `data: Array<Any>`、`prop: String`、`row: dynamic` 处丢失关联。先验证外部契约能否让 `data` 确定行类型 `T`，再让列名、`rowKey`、默认插槽和事件使用同一份 `T`。若真实 Kotlin 参数类型就不接受某个容器，必须提供类型安全的显式入口或报告限制。
 3. **双向调用。** 用 TS 库读取并修改 Kotlin 对象，再从 Kotlin 调用 TS 回调。分别验证属性缺失、显式 `undefined`、`null`、默认参数、同步返回、抛错和 Promise 拒绝。以真实调用参数、返回值和错误传播为准，同时核对 IDE、CLI 和 `.d.mts`。
 
@@ -48,9 +48,9 @@ Kotlin 程序在两条构建路径中应保留业务语义。kjs 已有的原生
 | 运行库 | 解析 `kvue-runtime` 和 `kvui` 的 JS 变体 | 归档内放置相同的 `kvue-runtime-js`、`kvui-js` KLIB。用 [kjs 清单](packages/kvue/package.json)声明 DOM 需求、依赖角色与 HMR 信息 |
 | 构建工具 | Gradle 插件按消费端 Kotlin 版本选择编译器插件并接入 KSP | 由 kjs 发现处理器、编译器插件和共享依赖。按消费端版本核验兼容组合，不能只按框架版本选 JAR |
 | JS 运行时 | 应用工具链链接自己的 Kotlin/JS 标准库和 Vue | kjs 链接匹配的 `@evil-kt/stdlib`。Vue 由应用提供，核对 DOM KLIB 去重和 Vue 实例身份。框架包避免内联另一份运行时 |
-| 类型与编辑 | 保留普通 Kotlin 声明、KVUE 生成器与原有 IDE 支持 | 通过 npm 适配器提供额外类型契约、未保存组件投影与导航。由独立 kjs IDEA 插件消费，KSP 和编译器插件仍负责正式构建 |
+| 类型与编辑 | 在 JS 源集按需依赖轻量注解，保留普通 Kotlin 声明、KVUE 生成器与原有 IDE 支持 | 从 KLIB 读取函数签名。npm 适配器负责额外的组件投影、未保存编辑与导航，KSP 和编译器插件仍负责正式构建 |
 
-共享的 KMP API 不要求引入 `dev.kjs.*`、`jsinfer` 或 kjs 编辑器依赖。kjs 专有声明可以随适配包交付，按模块、版本和声明签名与原始符号关联。对同一组件应只有一个生成实现和一个编辑期声明提供者。两个 IDE 插件的共存行为仍需专门验证。
+KMP 库可按函数选择是否提供类型契约。公开 API 无需使用 `jsinfer`，上游无需加载 kjs 运行时或编辑器。不能修改的库仍可探索由适配包按模块、版本和声明签名补充契约。对同一组件应只有一个生成实现和一个编辑期声明提供者。两个 IDE 插件的共存行为仍需专门验证。
 
 首个制包验证保留现有的一个聚合包。将 KLIB 放入 `klib/`，编译器插件与 KSP 处理器分别放入 `compiler/` 和 `ksp/`，共享依赖放入 `shared/`。通过 `kjs.integrity` 记录摘要，Vue 使用 `peerDependencies`。编辑器适配器暂时独立交付。上游由同一份构建产物生成两套清单，分别用干净消费者验证，再由 KVUE 项目决定真实发布。两个渠道的版本号一致仍须核对实际文件。
 

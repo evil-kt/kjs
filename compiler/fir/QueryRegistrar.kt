@@ -107,11 +107,12 @@ private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: Query
     val owner = callableId.classId
     // Resolve the annotation on the declaration, never the spelling at the use
     // site. In particular, local import aliases must keep the same contract.
-    if (fir.annotations.isNotEmpty() && (fir.returnTypeRef as? FirResolvedTypeRef)?.coneType?.classId == inferId) {
+    val result = (fir.returnTypeRef as? FirResolvedTypeRef)?.coneType
+    if (fir.annotations.isNotEmpty() && (result is ConeDynamicType || result?.classId == inferId)) {
         val annotation = resolvedAnnotationsWithArguments.getAnnotationByClassId(signatureId, session)
         if (annotation != null) return Binding(name.asString(), with(session) {
             annotation.getStringArgument(Name.identifier("value")).orEmpty()
-        }, callableId.asSingleFqName().asString())
+        }, callableId.asSingleFqName().asString(), dynamicResult = result is ConeDynamicType)
     }
     val target = when {
         memberOf != null -> memberOf + "." + name.asString()

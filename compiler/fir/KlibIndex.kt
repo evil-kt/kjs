@@ -79,7 +79,8 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
                 (it.returnTypeRef as? FirResolvedTypeRef)?.coneType?.let(::reference)
             }
             val exposed = property ?: fn
-            val signature = if (kind == "function" && fn.returnType.classFqName?.asString() == "dev.kjs.jsinfer")
+            val signature = if (kind == "function" && (fn.returnType is IrDynamicType ||
+                    fn.returnType.classFqName?.asString() == "dev.kjs.jsinfer"))
                 fn.getAnnotation(annotation)?.arguments?.filterIsInstance<IrConst>()?.firstOrNull()?.value as? String else null
             val owner = fn.parent as? IrClass
             val owners = generateSequence(owner) { it.parent as? IrClass }.toList().asReversed()

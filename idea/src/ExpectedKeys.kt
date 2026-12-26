@@ -9,6 +9,7 @@ import com.intellij.codeInsight.lookup.LookupElementBuilder
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.annotations.KaAnnotationValue
 import org.jetbrains.kotlin.analysis.api.types.KaClassType
+import org.jetbrains.kotlin.analysis.api.types.KaDynamicType
 import com.intellij.openapi.module.ModuleUtilCore
 import org.jetbrains.kotlin.analysis.api.resolution.resolveSuccessfulSymbol
 import org.jetbrains.kotlin.analysis.api.session.analyze
@@ -71,7 +72,8 @@ class ExpectedKeys : CompletionContributor() {
 }
 
 internal fun KaNamedFunctionSymbol.jsContract(): String? {
-    if ((returnType as? KaClassType)?.classId?.asSingleFqName()?.asString() != "dev.kjs.jsinfer") return null
+    val result = returnType
+    if (result !is KaDynamicType && (result as? KaClassType)?.classId?.asSingleFqName()?.asString() != "dev.kjs.jsinfer") return null
     val annotation = annotations.firstOrNull { it.classId?.asSingleFqName()?.asString() == "dev.kjs.JsSignature" } ?: return null
     val constant = annotation.arguments.singleOrNull()?.expression as? KaAnnotationValue.ConstantValue
     return constant?.value?.value as? String
