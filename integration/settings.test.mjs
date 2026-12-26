@@ -54,3 +54,38 @@ test("CLI and IDEA import the same resolved settings and diagnose the same confi
     await assert.rejects(openIdeaProject(root,()=>{}),expected)
   }
 })
+
+test("IDE and CLI keep the same trust boundary before and after legacy migration",async t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-selection-")))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const pkg=join(root,"node_modules/labels")
+  mkdirSync(pkg,{recursive:true})
+  writeFileSync(join(root,"package.json"),JSON.stringify({name:"demo",dependencies:{labels:"*"},kjs:{module:"legacy"}}))
+  writeFileSync(join(pkg,"package.json"),JSON.stringify({name:"labels",version:"1.0.0",kjs:{format:1,plugins:["./main.mjs"]}}))
+  writeFileSync(join(pkg,"main.mjs"),"throw Error('must never load this module')")
+  mkdirSync(join(root,"src"))
+  writeFileSync(join(root,"src/Book.kt"),"class Book")
+  const config=options=>writeFileSync(join(root,"kotlin.json"),JSON.stringify({platform:"browser",...options}))
+  const cli=(cmd="check")=>execFileSync(process.execPath,[resolve(import.meta.dirname,"../bin/kjs.mjs"),cmd],
+    {cwd:root,stdio:"pipe",encoding:"utf8"})
+  const reject=async pattern=>{
+    assert.throws(()=>cli(),pattern)
+    await assert.rejects(openIdeaProject(root,()=>{}),pattern)
+  }
+  await reject(/labels.*plugins.*kjs.trustedPlugins/)
+  initialize(root)
+  await reject(/labels.*plugins.*kotlin.json trustedPlugins/)
+  config({compilerPlugins:[]})
+  await reject(/labels.*compilerPlugins.*plugins/)
+  config({plugins:[],compilerPlugins:[],trustedPlugins:[]})
+  cli()
+  let model
+  const service=await openIdeaProject(root,event=>{if(event.event==="model")model=event})
+  try {
+    const [env]=JSON.parse(cli("env"))
+    assert.equal(env.projection,false)
+    assert.deepEqual(env.selection,model.environment.selection)
+    assert.deepEqual(model.environment.selection.plugins,[])
+    assert.equal(model.socket,undefined)
+  } finally { await service.close() }
+})

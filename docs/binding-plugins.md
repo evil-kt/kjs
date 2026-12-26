@@ -43,7 +43,7 @@ Vue 的 Props 要求 `book: Book`，可选 `disabled: boolean`。事件 `select:
 
 `kotlin.json` 中的 `plugins` 使用 npm 包名选择，省略时发现当前平台适用的全部插件，`[]` 全部禁用。`ksp` 和 `compilerPlugins` 分别选择 KSP 和 JVM 编译器插件。绑定插件要求 Kotlin 标准库与内置 kjs FIR 投影。显式配置 `compilerPlugins` 时需要包含 `"kjs"`。
 
-安装和 `kjs deps` 只检查插件清单与入口。工程构建与 IDEA 导入会在当前用户的 Node 进程中执行插件代码，插件也可以提供 Kotlin 源码。仅使用可信包。若配置了 `trustedPlugins`，Node 与 JVM 插件都必须通过该列表。入口必须位于所属 npm 包内。插件包如声明 `kjs.integrity`，也要包含入口的 SHA-256。
+安装和 `kjs deps` 只检查插件清单与入口。工程构建与 IDEA 导入会在当前用户的 Node 进程中执行插件代码，插件也可以提供 Kotlin 源码。仅使用可信包。若配置了 `trustedPlugins`，Node 与 JVM 插件都必须通过该列表。`trustedPlugins` 只限制外部可执行插件，不影响 KLIB 和内置 `kjs`。省略它时遵循各角色的选择，显式空数组拒绝所有外部插件。旧 `package.json.kjs` 工程未设置信任列表时按空数组处理，迁移时保留这一限制。关闭投影时也应设置 `plugins: []`，否则在加载 Node 入口前报告冲突。入口必须位于所属 npm 包内。插件包如声明 `kjs.integrity`，也要包含入口的 SHA-256。
 
 ## 从模块到调用
 
