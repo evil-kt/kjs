@@ -17,7 +17,7 @@ const manifest = JSON.parse(read(join(here,"package.json")))
 const spec = manifest.kjsStdlib
 const filename = "evil-kt-stdlib-" + manifest.version + ".tgz"
 const linker = ["StdlibLink.kt","StdlibLowering.kt",
-  "../../compiler/backend/JsPipeline.kt","../../compiler/backend/CoroutineInterop.kt"]
+  "../../compiler/backend/JsPipeline.kt","../../compiler/backend/CoroutineInterop.kt","../../compiler/backend/RuntimeCalls.kt"]
 
 async function build(work) {
   const tools = await provision({ kotlin:spec.kotlin, runtime:"managed", projection:false })
