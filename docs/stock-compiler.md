@@ -38,6 +38,19 @@ KJS_STOCK_COMPILER=1 npm run test:idea:store
 4. [独立入口](../compiler/cli/Standalone.kt)使用原版 K2 的编译阶段，过滤 kjs 自有的临时声明文件，保留其他插件的输入。[IR 转换](../compiler/fir/LowerJsMembers.kt)从选中的 FIR 声明恢复操作和插件重载，将构造、属性、调用及 `is` 降到真实 JS 引用。[类型擦除](../compiler/fir/EraseViews.kt)清理临时父类型和覆盖关系，公开的 KLIB 保留 `jsinfer` 与 `@JsView`，供下游通过投影索引恢复类型。
 5. JS 链接直接运行原版 `K2JSCompiler`。开发服务器通过 [Frontend](../compiler/cli/Frontend.kt) 在常驻进程里复用相同的解析与文件选择规则，保留下一轮需要的 FIR。验证用源码仓库从 [锁文件](../scripts/stock-stdlib.lock.json) 获取已发布的 `@evil-kt/stdlib`，npm 安装的 CLI 沿用包内运行时锁。
 
+## 集合与二进制属性
+
+[集合存储信息](../compiler/fir/StorageEvidence.kt)在 JS 调用边界检查 K2 已解析的类型和来源。嵌套的标准集合工厂、不可变局部变量、直接返回参数的泛型函数与可空分支可以保留存储信息。只有所有非空分支都有原生存储证据时才允许恢复。显式声明、可变局部别名、展开参数和无法追踪的来源保留 K2 当前的保证。推导结果在 FIR2IR 之前进入 KLIB 元数据。数组别名还要检查参数、返回值、初始化与赋值，防止定长数组获得扩容能力。
+
+[KLIB 属性作用域](../compiler/fir/KlibPropertyViews.kt)在反序列化类时为带有 `@JsView` 的属性安装作用域。查询成员时按消费方 FIR 会话恢复返回类型，并用 K2 的替换符号保留真实 getter 与 setter。原始声明和生产方归档保持不变。IDEA 的二进制库会话由 `llFirSessionConfigurator` 接入相同逻辑。
+
+```sh
+KJS_STOCK_COMPILER=1 node --test integration/collection-types.test.mjs integration/array-boundary.test.mjs integration/named-klib.test.mjs
+KJS_STOCK_COMPILER=1 node --test --test-name-pattern="aliased signature" integration/klib.test.mjs
+KJS_STOCK_COMPILER=1 npm run test:idea:collections
+KJS_STOCK_COMPILER=1 npm run test:idea:store
+```
+
 ## 切换默认路径前
 
 当前只验证 Kotlin 2.5.0。kjs 仍然依赖版本相关的编译器 API。Kotlin 2.4.21、其他编译器版本及所有第三方 KLIB 的兼容性均不在本次结论内。
@@ -45,7 +58,5 @@ KJS_STOCK_COMPILER=1 npm run test:idea:store
 | 范围 | 目前的边界 |
 | --- | --- |
 | 协程与 JS 导出 | 原版链接器在部分 `suspend fun …: Unit` 上产生 Kotlin `Unit`。JS 挂起回调约定、依赖的自动导出隔离仍需单独移植。 |
-| 原生集合 | 嵌套泛型与空值合流可能丢失集合的原生存储标记，影响 `MutableSet` 等入参的检查。 |
-| 跨模块类型 | 已验证函数返回值和构造器。读取其他 KLIB 的普通类属性时仍可能只得到 `jsinfer`，例如 `Service().state`。 |
 | 结构与别名 | 复用 IDEA 的有界结构视图，泛型默认值限于能用 Kotlin 类型表达的形式。复杂别名、继承和可选属性仍需扩大覆盖。 |
 | JS 优化与运行时生产 | 普通对象字面量可能保留帮助函数调用。标准库生产流程已经通过[虚拟消费模块](shared-stdlib.md#构建原理)移除编译器覆盖层，应用端的协程和自动导出仍待迁移。 |
