@@ -28,7 +28,7 @@ KJS_STOCK_COMPILER=1 npm run test:idea:store
 - 从 JVM 类加载日志核对类型检查、作用域、KLIB 写入和 JS 代码生成的实现来自官方 compiler-embeddable JAR。单独检查产物中没有临时视图包。对照测试本身需要兼容编译器，单独使用 `--stock` 的工程可以移除 `compiler/overlay`。
 - [外部类与赋值](../integration/native-store.test.mjs)覆盖构造器作为值、重导出、继承、默认泛型、不同 getter/setter 类型和只读属性。`is Store<*>` 使用真实构造器。对纯接口、仅导出的类型及 `Store<Book>` 的运行时检查由 K2 拒绝。
 - [跨包测试](../integration/named-klib.test.mjs)移除生产方源码、声明文件及生成的 Kotlin 模块 JS 后，再让消费方通过 KLIB 取得类型、调用和构造信息。原始 JS 模型包与标准库仍提供运行时代码。
-- [Vite 验证](../integration/store-vite.test.mjs)先检查运行结果，再引入错误键，确认上次可运行的模块仍在。修复时复用 FIR 和 IR，只替换 `Main.mjs`，与冷编译对照。
+- [Vite 验证](../integration/store-vite.test.mjs)复用示例源码，在临时工程选择 `platform: "browser"` 和 `output: { "type": "library" }`，由 Vite 直接导入 `Main.kt`。引入错误键后，上次可运行的模块仍在。修复时复用 FIR 和 IR，只替换 `Main.mjs`，与冷编译对照。原始示例的 `kotlin.json` 会输出到 `dist` 并保留 KLIB，按[现有工程规则](../tool/project.mjs)不会进入浏览器常驻模式。
 
 ## 编译链路
 
