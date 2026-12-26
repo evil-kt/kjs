@@ -64,7 +64,7 @@ KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno npm run test:registry
 
 在默认分支合入[工作流](../.github/workflows/npm-release.yml)后，从 **Actions → npm release → Run workflow** 手动启动。普通 push 和 Git 标签不会触发发布。
 
-工作流并行构建 npm 包和 IDEA 插件。插件任务下载固定的 Linux x64 IntelliJ IDEA 2026.3（263.7307.200），按固定的 SHA-256 和构建号校验，使用自带的 JBR 与 Kotlin 编译器运行 `npm run build:idea`。随后 `node scripts/idea-release.mjs` 核对插件 ID、版本、JavaScript 支持、入口类与 ZIP 结构，排除测试入口及 Kotlin 覆盖类。
+工作流并行构建 npm 包和 IDEA 插件。npm 任务从固定的 JetBrains/kotlin 提交检出 Maven 源码归档缺少的源集。按 `compiler/stdlib/sources.json` 逐个校验并缓存，避免在 CI 逐文件请求原始源码。升级 Kotlin 时需同时更新锁文件和工作流的源码提交。插件任务下载固定的 Linux x64 IntelliJ IDEA 2026.3（263.7307.200），按固定的 SHA-256 和构建号校验，使用自带的 JBR 与 Kotlin 编译器运行 `npm run build:idea`。随后 `node scripts/idea-release.mjs` 核对插件 ID、版本、JavaScript 支持、入口类与 ZIP 结构，排除测试入口及 Kotlin 覆盖类。
 
 1. 关闭 `publish` 运行只验证模式。从本次运行的 `npm-release-0.0.4` 和 `idea-plugin-0.0.4` 取回三个 npm 包、插件 ZIP 和相应的校验文件。此模式不会创建标签或 Release。
 2. 在三个 npm 包上分别配置 [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。组织 `evil-kt`、仓库 `kjs`、文件 `npm-release.yml`、环境 `npm-release`。允许工作流的 Release 任务写入仓库内容。

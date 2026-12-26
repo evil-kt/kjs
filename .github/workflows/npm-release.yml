@@ -54,6 +54,38 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      # The Maven source archive omits several Kotlin source sets. Avoid
+      # depending on 40 individual raw.githubusercontent.com requests in CI.
+      - name: Check out the missing Kotlin stdlib sources
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: JetBrains/kotlin
+          ref: 9e595e8c8769c928d75875e38cf9daa27f10105e # v2.5.0
+          persist-credentials: false
+          path: .kjs/upstream
+          sparse-checkout: |
+            libraries/stdlib/common-js-wasmjs/src
+            libraries/stdlib/common-non-jvm/src
+            libraries/stdlib/js/builtins
+            libraries/stdlib/jvm/builtins
+      - name: Verify and cache only the locked source files
+        run: |
+          export KJS_CACHE="$RUNNER_TEMP/kjs-cache"
+          echo "KJS_CACHE=$KJS_CACHE" >> "$GITHUB_ENV"
+          node <<'NODE'
+          const fs = require("node:fs")
+          const path = require("node:path")
+          const {createHash} = require("node:crypto")
+          const {sources} = require("./compiler/stdlib/sources.json")
+          for (const [file,hash] of Object.entries(sources)) {
+            const content = fs.readFileSync(path.join(".kjs/upstream/libraries/stdlib",file))
+            if (createHash("sha256").update(content).digest("hex") !== hash) throw Error("Invalid source: "+file)
+            const dir = path.join(process.env.KJS_CACHE,"files",hash)
+            fs.mkdirSync(dir,{recursive:true})
+            fs.writeFileSync(path.join(dir,path.basename(file)),content)
+          }
+          console.log("Verified",Object.keys(sources).length,"Kotlin stdlib sources")
+          NODE
       - run: npm run release:check
       - name: Upload the three tested packages and checksums
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
