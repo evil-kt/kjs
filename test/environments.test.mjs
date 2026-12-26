@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import test from "node:test"
 import { initialize } from "../tool/init.mjs"
-import { environmentsAt, projectAt, matches, sources } from "../tool/project.mjs"
+import { environmentsAt, projectAt, matches, sources, affectedEnvironments } from "../tool/project.mjs"
 import { projectApi } from "../tool/api.mjs"
 import { createInference } from "../tool/infer.mjs"
 import { typeContext } from "../tool/typescript.mjs"
@@ -237,4 +237,23 @@ test("colliding platform module aliases fail before one silently replaces the ot
   put("host.json",{name:"host",bindings:{modules:["node:fs/promises","node:fs_promises"]}})
   config({platform:"./host.json"})
   assert.throws(()=>projectAt(root),/Conflicting bindings.modules.*fs_promises.*fs\/promises/)
+})
+
+test("environment invalidation follows the resolved graph, including removal, transitive dependents and shared inputs",t=>{
+  const {root,put,config}=app(t)
+  const common=put("base.json",{platform:"kotlin",compilerOptions:{sourceMap:false}})
+  const one={name:"one",extends:"./base.json",include:["a/**"]}
+  const two={name:"two",dependsOn:["one"],include:["b/**"]}
+  const three={name:"three",dependsOn:["two"],include:["c/**"]}
+  const sibling={name:"sibling",extends:"base.json",include:["d/**"],compilerOptions:{sourceMap:false}}
+  const path=config([three,two,one,sibling])
+  const before=environmentsAt(root)
+  put("base.json",{platform:"kotlin",compilerOptions:{sourceMap:true}})
+  const changed=environmentsAt(root)
+  assert.deepEqual([...affectedEnvironments(before,changed,common)],["one","two","three"])
+  config([one,two,sibling])
+  assert.deepEqual([...affectedEnvironments(changed,environmentsAt(root),path)],["three"])
+  config([one,two,sibling,three])
+  assert.deepEqual([...affectedEnvironments(changed,environmentsAt(root),path)],[])
+  assert.equal(affectedEnvironments(changed,environmentsAt(root),join(root,"package-lock.json")).size,4)
 })
