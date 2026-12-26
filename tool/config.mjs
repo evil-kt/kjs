@@ -20,6 +20,10 @@ export function validate(type, value, path) {
     if (removed) throw Error(path+removed.instancePath+": output.stdlib has been removed. Delete this option. ESM uses @evil-kt/stdlib automatically.")
     const errors = check.errors.filter(e => !["oneOf", "anyOf"].includes(e.keyword))
     const error = errors.find(e => e.keyword === "additionalProperties") ?? errors.find(e => e.instancePath) ?? errors[0]
+    if (error.keyword === "additionalProperties") {
+      const field = error.params.additionalProperty
+      throw new Error(`${path}${error.instancePath}/${field}: unknown configuration field ${field} (additional properties are not allowed)`)
+    }
     throw new Error(`${path}${error.instancePath} ${error.message} ${error.params.additionalProperty ?? error.params.missingProperty ?? ""}`.trim())
   }
 }

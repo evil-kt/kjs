@@ -43,21 +43,25 @@
       "properties": {
         "version": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "default": "2.5.0"
         },
         "languageVersion": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[0-9]+\\.[0-9]+$"
         },
         "apiVersion": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[0-9]+\\.[0-9]+$"
         },
         "main": {
           "enum": [
             "call",
             "noCall"
-          ]
+          ],
+          "description": "Defaults to call for applications and noCall for other outputs."
         },
         "moduleKind": {
           "enum": [
@@ -66,20 +70,24 @@
             "commonjs",
             "amd",
             "umd"
-          ]
+          ],
+          "default": "es"
         },
         "target": {
           "enum": [
             "es5",
             "es2015",
             "es2020"
-          ]
+          ],
+          "default": "es2015"
         },
         "sourceMap": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": false
         },
         "generateDts": {
-          "type": "boolean"
+          "type": "boolean",
+          "default": true
         },
         "optIn": {
           "$ref": "#/definitions/strings"
@@ -99,16 +107,33 @@
         },
         "name": {
           "type": "string",
-          "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$"
+          "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$",
+          "not": {
+            "const": "kotlin"
+          }
         },
         "extends": {
           "$ref": "#/definitions/refs"
         },
         "platform": {
-          "$ref": "#/definitions/refs"
+          "allOf": [
+            {
+              "$ref": "#/definitions/refs"
+            }
+          ],
+          "description": "Omit for no platform. New projects use [\"kotlin\",\"es\"]."
         },
         "include": {
-          "$ref": "#/definitions/strings"
+          "allOf": [
+            {
+              "$ref": "#/definitions/strings"
+            },
+            {
+              "type": "array",
+              "minItems": 1
+            }
+          ],
+          "description": "Defaults to src/**/*.kt in a single environment. Required in an array."
         },
         "exclude": {
           "$ref": "#/definitions/strings"
@@ -154,13 +179,14 @@
         },
         "coroutines": {
           "type": "boolean",
-          "description": "Add the kjs-managed kotlinx.coroutines libraries and JS adapters. Basic suspend and Promise interop do not require this."
+          "description": "Add the kjs-managed kotlinx.coroutines libraries and JS adapters. Basic suspend and Promise interop do not require this. Disabled by default unless required by a dependency."
         },
         "runtime": {
           "enum": [
             "managed",
             "system"
-          ]
+          ],
+          "default": "managed"
         },
         "compilerOptions": {
           "$ref": "#/definitions/compiler"
@@ -170,7 +196,10 @@
           "properties": {
             "name": {
               "type": "string",
-              "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$"
+              "pattern": "^[a-zA-Z_][a-zA-Z0-9_-]*$",
+              "not": {
+                "const": "kotlin"
+              }
             },
             "type": {
               "enum": [
@@ -178,7 +207,8 @@
                 "library",
                 "application",
                 "check"
-              ]
+              ],
+              "default": "library"
             },
             "dir": {
               "type": "string",
@@ -195,7 +225,11 @@
           "type": "object",
           "properties": {
             "fallback": {
-              "enum": ["typescript", "dynamic", "error"],
+              "enum": [
+                "typescript",
+                "dynamic",
+                "error"
+              ],
               "default": "typescript",
               "description": "Policy for expressions the JVM cannot decide. Definite errors are always reported."
             },

@@ -62,6 +62,13 @@ export interface BindingPlugin {
 }
 
 export interface KotlinEnvironment {
+  $schema?: string
+  /** Additional Maven JS libraries indexed by coordinates, with a SHA-256 digest. */
+  libraries?: Record<string,string>
+  /** @deprecated Prefer typescript.api. */
+  api?: string
+  /** @deprecated Prefer typescript.npm. */
+  npm?: NonNullable<KotlinEnvironment["typescript"]>["npm"]
   name?: string
   extends?: string | string[]
   platform?: string | string[]
@@ -79,7 +86,10 @@ export interface KotlinEnvironment {
   plugins?: string[]
   compilerPluginOptions?: Record<string, Record<string,string>>
   trustedPlugins?: string[]
-  compilerOptions?: CompilerSettings
+  compilerOptions?: CompilerSettings & {
+    moduleKind?: "es" | "commonjs" | "plain" | "amd" | "umd"
+    target?: "es5" | "es2015" | "es2020"
+  }
   typescript?: {
     fallback?: "typescript" | "dynamic" | "error"
     config?: string
@@ -101,6 +111,8 @@ export interface ResolvedEnvironment {
   module: string
   root: string
   cache: string
+  outputDir?: string
+  kind: "klib" | "application" | "library" | "check"
   include: string[]
   exclude: string[]
   dependsOn: string[]

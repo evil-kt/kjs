@@ -219,18 +219,20 @@ node bin/kjs.mjs check examples/environments --env web
 
 | 选项 | 规则 |
 | --- | --- |
-| `extends` | 引用一个或多个本地基础配置，按顺序合并。当前环境优先，数组整体替换。文件路径相对声明它的文件 |
+| `extends` | 先按列表顺序加载基础配置，最后应用当前环境。`compilerOptions`、`typescript`、`output` 和 `bindings` 各自按字段合并一层，数组整体替换。文件路径相对声明它的文件 |
 | `include`、`exclude` | Kotlin 源文件 glob。自动排除 `node_modules`、构建缓存和 `dist`。KSP 只接收筛选后的源码与本环境的生成绑定 |
 | `dependsOn`、`friends` | 依赖按拓扑顺序构建。`friends` 必须同时列入直接依赖，可访问对应模块的 `internal` 成员。使用完整 KLIB 内容判断下游缓存是否失效 |
 | `dependencies` | 选择 npm 包提供的 KLIB。可包含接入 TS 绑定的 JS 包。平台提供的库独立于这个列表 |
 | `ksp`、`compilerPlugins` | 按 npm 包名选择处理器和编译器插件。显式选择编译器插件时，列表中的 `"kjs"` 表示保留内置 FIR 投影和组件索引 |
 | `plugins` | 按 npm 包名选择 [Node 绑定插件](binding-plugins.md)。省略时自动发现，`[]` 禁用。插件在构建与受信任的 IDEA 工程导入时执行，可生成 Kotlin 源码 |
 | `kspOptions`、`compilerPluginOptions` | 处理器使用键值字符串映射。编译器插件按插件 ID 分组，组内同样使用字符串映射 |
-| `compilerOptions` | `version` 可选 2.5.0 或 2.4.21。另有 `languageVersion`、`apiVersion`、`optIn`、`freeCompilerArgs`、`target`、`moduleKind`、`main`、`generateDts`、`sourceMap`。插件自身的版本要求仍生效 |
+| `compilerOptions` | 默认 Kotlin 2.5.0、ES2015、ESM、生成声明、关闭源码映射。平台默认值可覆盖这些初值，显式环境设置优先。`version` 也可选 2.4.21。另有 `languageVersion`、`apiVersion`、`optIn`、`freeCompilerArgs`、`target`、`moduleKind`、`main`、`generateDts`、`sourceMap`。插件自身的版本要求仍生效 |
 | `typescript` | `config` 指向 tsconfig 文件，`types` 补充声明，`files` 可指定参与检查的脚本，`api` 暴露本地 TS/JS 模块，`npm` 选择包及具名导出。`fallback` 可选 `typescript`、`error`、`dynamic`，默认 `typescript` |
 | `output` | `type` 可选 `klib`、`library`、`application` 和 `check`。默认 `library`，`application` 默认调用 main。`name` 设置产物名，`dir` 复制发布文件，`check` 只检查 |
 | `runtime` | 默认 `managed`，按锁文件管理 Zulu 21。`system` 使用 `JAVA_HOME` 或 PATH，需要兼容的 Java |
 | `libraries` | 兼容额外的 Maven KLIB，使用 `{"group:artifact:version":"64位SHA256"}` 显式锁定 |
+
+运行 `kjs env` 可查看与 IDEA 导入模型共享的解析结果。`kotlin` 列出源文件，`kotlinVersion` 表示编译器版本。旧配置需要删除 `output.stdlib`，支持的 ESM 环境自动共享标准库。
 
 `dependencies`、`ksp`、`compilerPlugins` 各自独立。省略时扫描全部适用的包，`[]` 禁用该类，非空数组只选列出的包。`compilerPlugins: []` 也关闭内置 TS 调用投影和组件级 HMR。禁用某个库不会自动关闭独立选择的处理器，需自行确保类路径兼容。
 
