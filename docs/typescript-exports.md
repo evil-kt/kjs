@@ -48,7 +48,7 @@ console.log(row.title)
 
 迁移时可删除多余的 `@JsExport` 及配套的实验性 opt-in。原生 Kotlin 前端早于 kjs 的 IR 导出处理。显式导出的函数引用仅自动导出的类时，可能出现 `non-exportable return type` 警告。让函数与类都使用默认导出即可避免该提示。
 
-规则适用于启用内置 kjs 插件的 Kotlin/JS 应用和库。显式 `compilerPlugins: []` 仍禁用插件。只生成 KLIB 的环境没有 JS 入口。处理本模块时，[IR 扩展](../compiler/fir/PublicInterop.kt)仅选择本轮声明的用户源码，在收集索引前添加导出信息。[链接器](../compiler/overlay/CoroutineBoundary.kt)按模块身份过滤依赖的自动导出。真实 TS 声明、直接导入 `.kt` 和 IDEA 的未保存编辑使用相同的公开范围。复杂声明的实时渲染仍受 [IDEA 说明](live-typescript.md)中的限制。
+规则适用于启用内置 kjs 插件的 Kotlin/JS 应用和库。显式 `compilerPlugins: []` 仍禁用插件。只生成 KLIB 的环境没有 JS 入口。处理本模块时，[IR 扩展](../compiler/fir/PublicInterop.kt)仅选择本轮声明的用户源码，在收集索引前添加导出信息。[链接入口](../compiler/backend/JsEntry.kt)在导出收集前按模块名过滤依赖的自动导出。仅移除同时带有 `@JsModuleExport` 标记的自动 `@JsExport`，保留显式注解与原始 KLIB。生产方的公开入口可以有自己的别名，消费方仍可从 Kotlin 调用它们，并决定自己的 JS 入口。真实 TS 声明、直接导入 `.kt` 和 IDEA 的未保存编辑使用相同的公开范围。复杂声明的实时渲染仍受 [IDEA 说明](live-typescript.md)中的限制。
 
 [验证用例](../integration/auto-exports.test.mjs)覆盖 Kotlin 2.4.21 和 2.5.0、文件级隐藏、显式恢复、方法重载、普通和分文件链接、KLIB 下游隔离与热更新失败回滚。
 
