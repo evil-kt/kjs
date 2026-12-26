@@ -1,10 +1,12 @@
 # kjs 开发 TODO
 
-从 `0.12.0-jso.1` 开始跟踪。当前原型为 `0.0.3`。本清单维护整个 kjs 的开发任务。[路线图](ROADMAP.md)记录设计取舍，[排查记录](docs/interop-findings.md)保留已验证的现象和实验边界。
+从 `0.12.0-jso.1` 开始跟踪。当前源码为 `0.0.4` 候选版。本清单维护整个 kjs 的开发任务。[路线图](ROADMAP.md)记录设计取舍，[排查记录](docs/interop-findings.md)保留已验证的现象和实验边界。
 
 **范围只覆盖 kjs。** KVUE 保持 Kotlin Multiplatform，继续兼容 Maven / KMP 与 npm / kjs 两条消费路径。只用已有的 KVUE 包、书架、`jso` 和 ElTable 评估效果，不修改 KVUE 源码、组件声明、导入器、KSP、编译器插件或制包方式。
 
 ## 从哪里开始
+
+**0.0.4 候选版** 已实现原版编译器与[独立 IDEA 插件](idea/README.md#安装和使用)。从磁盘安装 ZIP 后直接打开应用目录。
 
 **0.0.3 完成 WS-02、IDE-06 和 IDE-05b 第一部分。** 已验证 pnpm 与 Bun 工作区、IDEA 环境切换和 npm 声明导航。IDE-05b 的其余目标仍计入 P2。首版 P0 和 P1 的验证结果见[候选包验收记录](docs/preview.md)。[KVUE 书架体积](benchmarks/kvue-esm/README.md)只用作对照，标准库体积优化留到 P3。
 
@@ -376,6 +378,8 @@ IDE-02、IDE-03b、IDE-04 与 IDE-08 见[第二组](#第二组-typescript-与-id
 - [ ] **IDE-07d · P3** 扩展 Kotlin 声明的重构范围，覆盖方法、类型、顶层函数、跨环境来源、虚拟文档上的派生名称以及保存与预览并发时的冲突处理。
 - [ ] **IDE-07e · P2** 在 IDE-07c 的基础上扩展实时导出对继承、嵌套类型、复杂约束、`jsinfer` 和跨环境类型的覆盖。检查更多 TS 工程解析路径，并缩短首次同步期间等待正式声明的时间。
 - [x] **IDE-09 · P0** [修复 Linux 上 TS 引用服务初始化失败](https://github.com/evil-kt/kjs/issues/45)。[引用测试](test/idea-references.test.mjs)覆盖区分与不区分文件名大小写的两种系统，均能索引 `Book.title`。
+
+- [x] **IDE-10 · P2** [#78](https://github.com/evil-kt/kjs/issues/78) 独立安装 IDEA 插件，自动发现项目本地 CLI，验证版本、协议、KLIB、KSP 和编译器插件。用仓外书架回归类型投影、跳转和依赖替换后的自动恢复。
 
 ## 7 Vite 与热更新
 

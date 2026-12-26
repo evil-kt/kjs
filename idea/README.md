@@ -2,11 +2,22 @@
 
 ## 安装和使用
 
-需要 IntelliJ IDEA 2026.3，启用自带的 Kotlin 和 Java 插件。默认从 `~/Applications/IntelliJ IDEA.app/Contents` 读取安装，其他路径请设置 `IDEA_HOME`。项目目录运行 `npx kjs idea`。使用 `npx kjs idea --prepare` 只准备所需文件。启动器直接使用原始安装和内置 Kotlin 插件，隔离 kjs 插件、配置和索引。当前开发版也可从磁盘安装配套插件 ZIP。旧参数 `--stock` 仍可用，所有启动方式共用同一条原版 K2 路径。适用范围和验证步骤见[原版 IDEA 书架实验](../docs/stock-idea.md)。
+使用 IntelliJ IDEA 2026.3（263 系列）及自带的 Kotlin、Java 插件。TypeScript 编辑体验和项目 Node 解释器选择需要启用 JavaScript 插件。要求本地 Node.js 22.14+。
 
-用 `npm run pack:starter` 生成并解压 `release/kvue-vite-starter.tar.gz`，进入模板目录运行 `npm ci` 和 `npx kjs idea`，等待 KSP 和索引完成。也可以使用 `npx kjs idea /绝对路径/kotlin.json` 打开指定工程。无需启动 Vite 或配置 Gradle。
+1. 从 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `kjs-idea-0.0.4.zip`，按提示重启。开发者可以在仓库中运行 `npm run build:idea` 生成 ZIP。
+2. 在工程安装依赖。示例可执行 `npm ci`，若跳过安装脚本或没有工具链缓存，再执行 `npm run setup`。
+3. **File → Open** 直接选择包含 `package.json` 和 `kotlin.json` 的目录。仅信任你认可的工程。无需启动 Vite、Gradle 或 `kjs idea`。
+4. 检查状态栏的 `kjs 版本 · 环境`。悬停查看 Kotlin 版本、库和处理器数量。单环境工程点击可看 CLI 安装目录和 Node 路径。重叠环境点击可切换分析环境。
 
-插件只为已信任的 `kotlin.json` 工程和旧式 `package.json.kjs` 工程启动本地 `node_modules/@evil-kt/kjs/tool/idea.mjs`。该程序读取 npm 包清单、执行配置启用的 KSP 处理器并启动项目专用的 TypeScript 6 推断服务。Kotlin 编译器插件在生成反向声明的编译进程运行。IDEA 索引 KLIB 与生成源码。新环境默认自动发现匹配的 npm 处理器和编译器插件。可用 `trustedPlugins` 限制允许执行的包。重新安装依赖后可以使用 **Tools → Sync kjs Project**。缺少 Node 时，在启动 IDEA 的环境中指定 `KJS_NODE` 绝对路径。
+插件在工程受信任后解析本地或上层工作区 `node_modules` 中实际安装的 `@evil-kt/kjs`，只使用工程声明的依赖。Node 依次取自显式 `KJS_NODE`、IDEA 配置的本地解释器和 PATH。CLI 负责读取 npm 包、执行配置启用的 KSP 处理器并启动项目的 TypeScript 推断服务。IDEA 索引 KLIB 和生成源码。外部插件可用 `trustedPlugins` 筛选。
+
+### 版本与兼容性
+
+0.0.4 开始，CLI 在包清单声明 `kjsIdea.protocol`。插件先核对协议，再核对导入程序实际报告的版本和 `ts-view-2` 模型。升级依赖时，插件会监听清单和锁文件，失配时提示更新。旧版 0.0.1–0.0.3 没有协议字段，仍需通过原有模型检查。已验证 0.0.3 的基本书架导入。KVUE 未保存的组件契约需要 0.0.4 和示例中的 npm 编辑器适配器。
+
+仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.4.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。候选示例额外携带本地标准库以便在 npm 发布前安装。
+
+仍可运行 `npx kjs idea` 启动隔离实例。此方式默认读取 `~/Applications/IntelliJ IDEA.app/Contents`，可通过 `IDEA_HOME` 指定其他目录。旧参数 `--stock` 仍可用。独立 ZIP 安装无需指定 IDEA 路径。
 
 ## 缺少依赖时
 
@@ -14,7 +25,7 @@ IDEA 同步时只使用已有工具链缓存。缺少托管标准库、协程或
 
 ## 从 Vite 跳转
 
-使用 `npx kjs idea` 在本机打开运行 Vite 的同一工程。项目完成同步后，点击 [Vite 浮层](../docs/vite-diagnostics.md) 中的 Kotlin 文件位置。插件会在当前项目中打开对应文件并定位到出错字符。`npm run test:idea:overlay` 可验证真实 IDEA 编辑器中的文件和光标位置。
+在安装插件的 IDEA 中打开运行 Vite 的同一工程。项目完成同步后，点击 [Vite 浮层](../docs/vite-diagnostics.md) 中的 Kotlin 文件位置。插件会在当前项目中打开对应文件并定位到出错字符。`npm run test:idea:overlay` 可验证真实 IDEA 编辑器中的文件和光标位置。
 
 ## 命名类型与 JS class
 
