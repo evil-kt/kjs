@@ -31,6 +31,7 @@ export async function pluginDir(tools, runner = false) {
       join(import.meta.dirname, "../compiler/fir", file))
   if (stockCompiler && (tools?.kotlinVersion ?? kotlinVersion)!=="2.5.0")
     throw Error("KJS_STOCK_COMPILER requires Kotlin 2.5.0")
+  if (runner) sources.push(join(import.meta.dirname,"../compiler/backend/Backend.kt"))
   if (runner || stockCompiler) sources.push(join(import.meta.dirname,"../compiler/cli/Frontend.kt"))
   if (!runner && stockCompiler) for (const file of ["Standalone.kt","ImportPhase.kt","CompilerMessages.kt"]) sources.push(join(import.meta.dirname,"../compiler/cli",file))
   if (!runner && !stockCompiler) sources.push(join(import.meta.dirname, "../compiler/overlay/Overlay.kt"))

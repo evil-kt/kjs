@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { delimiter, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { cacheRoot, provision, versions, type Toolchain } from "./toolchain.js"
@@ -70,19 +70,28 @@ export function compilerClasspath(tools: Toolchain, plugin?: string) {
 // The JS backend is independent of the optional FIR plugin. Cache it by
 // compiler version and source, and publish only a complete class directory.
 export async function jsBackend(tools: Toolchain) {
-  const sources = ["backend/CoroutineInterop.kt","overlay/CoroutineBoundary.kt"].map(file =>
+  if (stockCompiler && tools.kotlinVersion!=="2.5.0")
+    throw Error("The stock JS backend requires Kotlin 2.5.0, found "+tools.kotlinVersion)
+  const files = stockCompiler ? ["backend/Backend.kt","backend/JsPipeline.kt","backend/JsDriver.kt"] :
+    ["backend/CoroutineInterop.kt","overlay/CoroutineBoundary.kt"]
+  const sources = files.map(file =>
     fileURLToPath(new URL("../compiler/" + file,import.meta.url)))
   const hash = createHash("sha256").update(tools.kotlinVersion)
   for (const source of sources) hash.update(readFileSync(source))
   const cache = join(cacheRoot,"plugins")
-  const dest = join(cache,"js-backend-"+hash.digest("hex").slice(0,20))
+  const dest = join(cache,(stockCompiler ? "js-driver-" : "js-backend-")+hash.digest("hex").slice(0,20))
   if (existsSync(dest)) return dest
   mkdirSync(cache,{recursive:true})
   const work = mkdtempSync(join(cache,"backend-stage-"))
   try {
     await compilePlugin(sources,work,tools)
-    execFileSync(tools.java,["-cp",[work,...tools.compiler].join(delimiter),
-      "dev.kjs.backend.CoroutineBoundaryKt",work])
+    if (stockCompiler) {
+      mkdirSync(join(work,"META-INF/services"),{recursive:true})
+      writeFileSync(join(work,"META-INF/services/dev.kjs.backend.Backend"),"dev.kjs.backend.JsDriver\n")
+    } else {
+      execFileSync(tools.java,["-cp",[work,...tools.compiler].join(delimiter),
+        "dev.kjs.backend.CoroutineBoundaryKt",work])
+    }
     try { renameSync(work,dest) }
     catch (error) { if (!existsSync(dest)) throw error }
     return dest
@@ -112,7 +121,8 @@ export async function compileKotlin(files: string[], name: string, work: string,
       ...(flags.perFile && pluginDir && phase === "frontend" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
       ...(extra.componentIndex && phase !== "link" ? ["-Dkjs.componentIndex=" + extra.componentIndex,
         ...hmrProperties(extra.tools?.hmr)] : []),
-      "-cp", cp, stockCompiler && phase==="frontend" && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
+      "-cp", cp, stockCompiler && phase==="link" ? "dev.kjs.backend.JsDriverKt" :
+        stockCompiler && phase==="frontend" && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
       ...(inputs ? ["-libraries", inputs] : []), ...flags.common,
       "-ir-output-name", name, ...args,
     ], { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 })
@@ -131,8 +141,10 @@ export async function compileKotlin(files: string[], name: string, work: string,
   if (extra.kind !== "klib" && extra.kind !== "check") {
     // The final JS bundler owns reachability, including non-Kotlin callers.
     const mode = tools.sharedStdlib && !flags.perFile ? ["-Xir-per-module"] : []
+    const backend = await jsBackend(tools)
+    const linkClasspath = stockCompiler ? [...tools.compiler,backend] : [backend,...tools.compiler]
     compile("link", ["-Xir-produce-js", ...mode,
-      ...flags.link, "-Xinclude=" + klib, "-ir-output-dir", out], (stockCompiler ? tools.compiler : [await jsBackend(tools),...tools.compiler]).join(delimiter))
+      ...flags.link, "-Xinclude=" + klib, "-ir-output-dir", out], linkClasspath.join(delimiter))
   }
   mkdirSync(out, { recursive: true })
   if (extra.kind && extra.kind !== "check") {
