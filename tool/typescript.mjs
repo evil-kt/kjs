@@ -2,9 +2,12 @@ import { existsSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics } from "../lib/bindings.js"
+import { workspaceRoots } from "../lib/runtime-packages.js"
 
-export const lockInputs = root => ["package-lock.json","npm-shrinkwrap.json","node_modules/.package-lock.json",
-  "pnpm-lock.yaml","yarn.lock","bun.lock","bun.lockb","deno.lock","deno.json","deno.jsonc"].map(name=>join(root,name))
+const locks = ["package-lock.json","npm-shrinkwrap.json","node_modules/.package-lock.json",
+  "pnpm-lock.yaml","pnpm-workspace.yaml","yarn.lock","bun.lock","bun.lockb","deno.lock","deno.json","deno.jsonc"]
+export const lockInputs = root => [root,...workspaceRoots(root)].flatMap(dir=>
+  (dir===root ? locks : [...locks,"package.json"]).map(name=>join(dir,name)))
 
 // Resolve npm exports twice. Declaration branches may intentionally point
 // elsewhere, but all hosts sharing one Kotlin environment need one JS entry.

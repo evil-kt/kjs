@@ -28,6 +28,23 @@ const markers: Record<Manager,string[]> = {
   npm:["npm-shrinkwrap.json","package-lock.json"], pnpm:["pnpm-lock.yaml","pnpm-workspace.yaml"],
   yarn:["yarn.lock",".yarnrc.yml"], bun:["bun.lock","bun.lockb"], deno:["deno.lock","deno.json","deno.jsonc"]
 }
+
+// A workspace dependency may live beside the app, in a hoisted
+// node_modules or in a manager's isolated store. Only consider project
+// ancestors, never derive a writable directory from a dependency symlink.
+export function workspaceRoots(root:string) {
+  const roots:string[]=[]
+  const app=resolve(root)
+  for (let dir=app; dirname(dir)!==dir; dir=dirname(dir)) {
+    if (dir!==app) {
+      const manifest=join(dir,"package.json")
+      if (existsSync(join(dir,"pnpm-workspace.yaml")) ||
+          (existsSync(manifest) && read(manifest).workspaces)) roots.push(dir)
+    }
+    if (existsSync(join(dir,".git")) || basename(dir)==="node_modules") break
+  }
+  return roots
+}
 function manager(value:string):Manager {
   if (!managers.includes(value as Manager)) throw Error("Unsupported package manager. Set KJS_PACKAGE_MANAGER to "+managers.join(", "))
   return value as Manager
