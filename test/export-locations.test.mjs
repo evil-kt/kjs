@@ -63,3 +63,38 @@ test("unusable declaration maps stay on the declaration, never outside the packa
     Buffer.from(JSON.stringify(map)).toString("base64"))
   assert.equal(inspect().caption.source.file,join(dir,"src/author.ts"))
 })
+
+test("an import cycle maps the isolated TS header back to the source before the first live snapshot",t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-cyclic-navigation-")))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const src=join(root,"src")
+  mkdirSync(src)
+  writeFileSync(join(root,"package.json"),'{"private":true,"type":"module"}')
+  writeFileSync(join(root,"kotlin.json"),'{"platform":"browser"}')
+  writeFileSync(join(src,"Shelf.kt"),`package shelf
+import local.catalog.findBook
+import local.catalog.inspect
+class Book
+class Card
+fun label(): String = findBook("test")
+`)
+  const path=join(src,"catalog.ts")
+  const source=`import type { Book, Card } from "virtual:kotlin"
+// findBook 🕮
+const entries = new Map<string,string>([["test","read"]])
+export function findBook(key:string):string { return entries.get(key)! }
+export function inspect(book:Book, card:Card):string { return findBook("test") }
+`
+  writeFileSync(path,source.replaceAll("\n","\r\n"))
+  const api=projectApi(projectAt(root),undefined,{idea:true})
+  assert.ok(api.cycles.has(path))
+  const points=[...api.navigation.values()].flat()
+  for (const name of ["findBook","inspect"]) {
+    const target=points.find(p=>p.name===name)
+    assert.equal(target?.file,path)
+    assert.equal(target.identifier,name)
+    assert.equal(target.offset,source.indexOf("function "+name)+"function ".length)
+    assert.equal(target.line,source.substring(0,target.offset).split("\n").length)
+  }
+  assert.equal(projectApi(projectAt(root)).navigation,undefined)
+})
