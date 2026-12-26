@@ -15,7 +15,7 @@ internal data class SourceUse(
     }
 }
 
-internal data class SourceTarget(val file: String,val offset: Int)
+internal data class SourceTarget(val file:String,val offset:Int,val identifier:String?=null,val source:SourceTarget?=null)
 internal data class ReferenceSnapshot(
     val revision: Long,
     val digests: Map<String,String>,

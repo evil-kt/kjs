@@ -53,7 +53,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
     private val tracked = ConcurrentHashMap<ExportKey,SmartPsiElementPointer<KtNamedDeclaration>>()
     @Volatile private var child:Process? = null
     @Volatile private var files = emptySet<String>()
-    @Volatile private var destinations = emptyMap<Pair<String,String>,SourceTarget>()
+    @Volatile private var destinations = emptyMap<Pair<String,String>,List<SourceTarget>>()
     @Volatile private var bridges = emptyMap<String,String>()
     @Volatile private var modules = emptyMap<String,List<String>>()
     @Volatile private var owners = emptyMap<String,String>()
@@ -102,13 +102,18 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         bridges = records.flatMap { it.getAsJsonArray("bridges")?.toList().orEmpty() }.associate {
             it.asJsonObject["generated"].asString to it.asJsonObject["file"].asString
         }
-        destinations = buildMap {
+        destinations = buildMap<Pair<String,String>,MutableList<SourceTarget>> {
             for (record in records) for (entry in record.getAsJsonArray("bridges")?.toList().orEmpty()) {
                 val bridge = entry.asJsonObject
                 for (item in bridge.getAsJsonArray("targets")?.toList().orEmpty()) {
                     val target = item.asJsonObject
-                    put(bridge["generated"].asString to target["name"].asString,
-                        SourceTarget(target["file"].asString,target["offset"].asInt))
+                    val name=target["identifier"]?.asString
+                    val source=target.getAsJsonObject("source")?.let {
+                        SourceTarget(it["file"].asString,it["offset"].asInt,name)
+                    }
+                    val key=bridge["generated"].asString to target["name"].asString
+                    getOrPut(key) { mutableListOf() }.add(
+                        SourceTarget(target["file"].asString,target["offset"].asInt,name,source))
                 }
             }
         }
@@ -232,17 +237,23 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         }.singleOrNull()
     }
 
-    fun generated(target:KtNamedDeclaration):PsiElement? {
+    fun generated(target:KtNamedDeclaration):Array<PsiElement>? {
         val path = target.containingFile.virtualFile?.path ?: return null
         val source = bridges[path] ?: return null
         val name = target.name ?: return null
         val data = current
-        val result = data?.definitions?.get(source to name) ?: destinations[path to name]
-            ?: return if (name=="default") project.psi(source) else null
-        val dest = project.psi(result.file) ?: return null
-        val known = data?.digests?.get(result.file)
-        if (known != null && digest(dest.text)!=known) return null
-        return dest.findElementAt(result.offset)
+        val results = data?.definitions?.get(source to name)?.let { listOf(it) } ?: destinations[path to name]
+            ?: return if (name=="default") project.psi(source)?.let { arrayOf(it) } else null
+        fun locate(point:SourceTarget):PsiElement? {
+            val dest = project.psi(point.file) ?: return null
+            val known = data?.digests?.get(point.file)
+            if (known!=null && digest(dest.text)!=known) return null
+            val element=dest.findElementAt(point.offset) ?: return null
+            if (point.identifier!=null && element.text!=point.identifier) return null
+            return element
+        }
+        return results.mapNotNull { it.source?.let(::locate) ?: locate(it) }
+            .distinctBy { it.containingFile.virtualFile to it.textOffset }.takeIf { it.isNotEmpty() }?.toTypedArray()
     }
 
     fun goTo(path:String, offset:Int):PsiElement? {
@@ -351,13 +362,13 @@ class KjsNavigation : GotoDeclarationHandler {
     override fun getGotoDeclarationTargets(sourceElement:PsiElement?, offset:Int, editor:Editor):Array<PsiElement>? {
         val file = sourceElement?.containingFile ?: return null
         val links = file.project.links() ?: return null
-        val target = if (file is KtFile) {
+        if (file is KtFile) {
             if (!links.hasImports(file)) return null
             val name = sourceElement.getParentOfType<KtNameReferenceExpression>(false) ?: return null
             val declaration = name.mainReference.resolve() as? KtNamedDeclaration ?: return null
-            links.generated(declaration)
-        } else links.goTo(file.virtualFile?.path ?: return null,offset)
-        return target?.let { arrayOf(it) }
+            return links.generated(declaration)
+        }
+        return links.goTo(file.virtualFile?.path ?: return null,offset)?.let { arrayOf(it) }
     }
 }
 

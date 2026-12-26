@@ -114,12 +114,14 @@ export async function openIdeaProject(root, send, additions, messages) {
       cpSync(join(scratch, "bindings"), join(generated, "bindings"), { recursive: true })
       if (components.length) cpSync(join(scratch, "generated"), join(generated, "components"), { recursive: true })
       const types = join(sub, basename(p.types))
-      const bridges = p.imports.entries.flatMap(e=>{
+      const routes = new Map(p.imports.entries.map(e=>[e.alias,e]))
+      for (const alias of api.navigation?.keys() ?? []) if (!routes.has(alias)) routes.set(alias,{alias})
+      const bridges = [...routes.values()].flatMap(e=>{
         const symbols = (api.symbols ?? []).filter(s=>s.alias===e.alias && s.source?.file)
-        const file = e.source ?? symbols[0]?.source.file
+        const targets=api.navigation?.get(e.alias) ?? symbols.map(s=>({name:s.export,...s.source}))
+        const file = e.source ?? targets[0]?.file
         if (!file) return []
-        return [{generated:join(output,sub,"kotlin/bindings/Npm_"+e.alias+".kt"),file,
-          targets:symbols.map(s=>({name:s.export,...s.source}))}]
+        return [{generated:join(output,sub,"kotlin/bindings/Npm_"+e.alias+".kt"),file,targets}]
       })
       if (p.api) bridges.push({generated:join(output,sub,"kotlin/bindings/Local.kt"),file:p.api})
       const consumers = reverse || bridges.length ? candidates : []
@@ -140,7 +142,7 @@ export async function openIdeaProject(root, send, additions, messages) {
         typescript: { fallback: p.fallback }, modules: modules.map(dep => dep.name),
         packages: p.tools.packages.map(pkg => pkg.manifest), hmr: tools.hmr,
         outputDir:p.outputDir,
-        watch: [...new Set([...p.watches,...api.inputs,...(api.context.snapshotInputs ?? []),...p.imports.resources])].filter(f=>!isGenerated(p,f)),
+        watch: [...new Set([...p.watches,...api.inputs,...(api.navigationInputs ?? []),...(api.context.snapshotInputs ?? []),...p.imports.resources])].filter(f=>!isGenerated(p,f)),
         dependsOn: p.dependsOn, friends: p.friends,
         processors: tools.processors, compilerPlugins: tools.plugins,
         bindings: api.files.map(f => basename(f)), components: components.length })
