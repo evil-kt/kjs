@@ -138,7 +138,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
     js: join(output, file), types: join(output, dts), klib: join(cache, "current", module + ".klib") }
 }
 
-export function environmentsAt(path, { dev = false, inspect = false, aliases } = {}) {
+export function environmentsAt(path, { dev = false, inspect = false, aliases, typesOnly = false } = {}) {
   const root = projectRoot(path)
   const file = join(root, "kotlin.json")
   const manifest = join(root, "package.json")
@@ -157,6 +157,16 @@ export function environmentsAt(path, { dev = false, inspect = false, aliases } =
     if (multi && (!env.name || !env.include?.length)) throw new Error("Each environment needs name and include in " + file)
     if (env.compilerPlugins !== undefined) strings(env.compilerPlugins, "compilerPlugins")
     const p = makeProject(root, pkg, env, inputs, multi, legacy, dev, inspect)
+    if (typesOnly) {
+      // Defer caller diagnostics to tsc without replacing a checked build.
+      p.cache = join(root,".kjs/ts",p.name)
+      p.output = join(p.cache,"current")
+      p.js = join(p.output,basename(p.js))
+      p.klib = join(p.output,basename(p.klib))
+      p.types = join(p.output,basename(p.types))
+      p.outputDir = undefined
+      p.typesOnly = true
+    }
     if (aliases) p.aliases = aliases
     if (map.has(p.name)) throw new Error("Duplicate environment " + p.name)
     if (p.outputDir) {
