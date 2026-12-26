@@ -17,6 +17,10 @@
         <gotoDeclarationHandler implementation="dev.kjs.query.KjsNavigation" order="first"/>
         <renamerFactory implementation="dev.kjs.query.KjsPropertyRenamers" order="first"/>
         <renamePsiElementProcessor implementation="dev.kjs.query.KjsRenameGuard" order="last"/>
+        <codeInsight.parameterInfo language="kotlin" order="first" implementationClass="dev.kjs.query.TsParameterInfo"/>
+        <platform.backend.documentation.psiTargetProvider order="first" implementation="dev.kjs.query.TsDocumentation"/>
+        <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
+                                implementationClass="dev.kjs.query.TsLiteralKeys"/>
         <notificationGroup id="kjs" displayType="BALLOON"/>
         <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
                                 implementationClass="dev.kjs.query.NpmCompletion"/>
