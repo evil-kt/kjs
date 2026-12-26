@@ -146,7 +146,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, tra
   const standalone = kind === "application" || !!outputDir || !platform.names.includes("browser")
   const sidecar = api && standalone ? module + (es ? ".api.mjs" : ".api.cjs") : undefined
   return { root, name, module, src, roots, include, exclude, cache, output, outputDir, kind, api, npm, tools, hmr, perFile, multi, fallback,
-    legacy, manifest: join(root,"package.json"), manifestData:pkg, watches, config, platform, tsconfig, globals, standalone, sidecar,
+    legacy, manifest: join(root,"package.json"), manifestData:pkg, watches, configInputs:inputs, config, platform, tsconfig, globals, standalone, sidecar,
     dependsOn: lists.dependsOn ?? [], friends: lists.friends ?? [], dependencies: [],
     js: join(output, file), types: join(output, dts), klib: join(cache, "current", module + ".klib") }
 }
@@ -231,6 +231,31 @@ export function environmentsAt(path, { dev = false, inspect = false, explain = f
   }
   for (const p of map.values()) visit(p)
   return ordered
+}
+
+// Hash the resolved environment, not sibling entries in the same kotlin.json.
+// The config files remain watch inputs even when an override masks an edit.
+export function environmentKey(p) {
+  const { extends: bases, $schema, ...config } = p.config
+  const { notes, ...platform } = p.platform
+  return JSON.stringify([p.name,p.kind,p.cache,p.hmr,p.tsconfig,config,platform,p.tools])
+}
+
+// The graph is topologically ordered. A change propagates only to consumers
+// of the affected environment. Other inputs (locks, plugins, etc.) remain
+// conservative for every environment that actually watches them.
+export function affectedEnvironments(previous, next, file) {
+  const old = new Map(previous.map(p=>[p.name,p]))
+  const affected = new Set()
+  const external = p=>p.watches.includes(file) && !p.configInputs.includes(file)
+  for (const p of next) {
+    const before = old.get(p.name)
+    if (!before || external(p) || external(before) || environmentKey(p)!==environmentKey(before) ||
+        p.dependsOn.some(name=>affected.has(name))) affected.add(p.name)
+    old.delete(p.name)
+  }
+  for (const name of old.keys()) affected.add(name)
+  return affected
 }
 
 // Shared serializable settings for CLI inspection and IDE import.

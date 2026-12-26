@@ -187,7 +187,7 @@ npx kjs compile
 
 ### 多模块
 
-数组中的环境必须有唯一的 `name` 和显式的非空 `include`。每个环境分别选择工具链、平台、源码、TS 配置、插件和产物。完整工程见 [examples/environments](../examples/environments/kotlin.json)。
+数组中的环境必须有唯一的 `name` 和显式的非空 `include`。每个环境分别选择工具链、平台、源码、TS 配置、插件和产物。CLI 缓存按合并后的环境配置和实际依赖计算。在同一份 JSON 中修改一个环境，不会让无关环境的缓存失效。Vite 只重建已加载的受影响环境及其下游，保留无关环境的常驻编译器。配置变更仍可能刷新浏览器。包清单、锁文件等公共输入变化时，所有使用它们的环境会重新检查。完整工程见 [examples/environments](../examples/environments/kotlin.json)。
 
 ```json
 [

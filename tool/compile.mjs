@@ -13,7 +13,7 @@ import { compileWithInference } from "./compiler.mjs"
 import { projectionLibraries } from "./klib.mjs"
 import { processKotlin } from "./ksp.mjs"
 import { componentBridge, componentRevision } from "./hmr.mjs"
-import { environmentsAt, selectProject, sources, importSources, isGenerated } from "./project.mjs"
+import { environmentsAt, environmentKey, selectProject, sources, importSources, isGenerated } from "./project.mjs"
 
 export function checkTS(project, scripts, types, api, cache) {
   if (!scripts.length) return
@@ -80,13 +80,13 @@ export function fingerprint(project, kotlin, api) {
   if (api.bindingSources) add(JSON.stringify([api.bindingSources,api.context.bindings]))
   // A warm build may reuse the API without having called typeContext on
   // this project object yet, especially when there is no tsconfig.json.
-  add(JSON.stringify([project.name, project.config, project.platform, project.kind, typeContext(project).options]))
-  add(JSON.stringify(project.tools))
+  add(environmentKey(project))
+  add(JSON.stringify(typeContext(project).options))
   add(nativeKey)
   for (const file of Object.values(project.imports?.sidecars ?? {})) add(readFileSync(file))
   for (const file of new Set([project.manifest, ...api.inputs, ...project.platform.sources, ...project.watches.filter(file=>file.endsWith(".jar")), ...project.tools.moduleLibraries,
     ...project.tools.platformLibraries.map(lib=>lib.path), ...project.tools.packages.flatMap(pkg=>pkg.libraries.map(lib=>lib.path)),
-    ...typeContext(project).snapshotInputs])) {
+    ...typeContext(project).snapshotInputs.filter(file=>!project.configInputs.includes(file))])) {
     add(file)
     if (existsSync(file)) add(file.endsWith(".klib")?inspectLibrary(file).sha256:readFileSync(file))
     else add("<missing>")
