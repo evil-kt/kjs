@@ -99,7 +99,7 @@ async function verify() {
     assert.deepEqual(manifest,expected)
     const paths=[manifest.bin.kjs,manifest.types,"LICENSE","THIRD_PARTY_NOTICES.md","packages/stdlib/NOTICE",
       "packages/coroutines/NOTICE","packages/coroutines/artifacts.lock.json","lib/runtime.lock.json",
-      "bin/install.mjs","compiler/fir/PublicInterop.kt","compiler/overlay/CoroutineBoundary.kt",
+      "bin/install.mjs","compiler/fir/PublicInterop.kt","compiler/overlay/ObjectLiterals.kt",
       "compiler/backend/CoroutineInterop.kt","compiler/backend/Backend.kt","compiler/backend/JsPipeline.kt","compiler/backend/JsDriver.kt",
       "compiler/backend/JsDriver24.kt","compiler/backend/JsEntry.kt","compiler/backend/RuntimeCalls.kt",
       "tool/Interop.kt","tool/idea.mjs","idea/src/ProjectSync.kt","idea/resources/META-INF/plugin.xml",

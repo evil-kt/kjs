@@ -15,21 +15,13 @@ import org.jetbrains.kotlin.ir.backend.js.*
 import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.jetbrains.kotlin.ir.util.getAnnotation
 import org.jetbrains.kotlin.ir.util.hasAnnotation
-import org.jetbrains.kotlin.ir.visitors.transformChildrenVoid
 import org.jetbrains.kotlin.name.FqName
 import kotlin.system.exitProcess
 
-internal object Application : JsTransforms {
+internal object Application : JsTransforms by CoroutineTransforms {
     private val entry = checkNotNull(System.getProperty("kjs.linkModule"))
-    private val stock = System.getenv("KJS_STOCK_COMPILER")=="1"
     private val automatic = FqName("dev.kjs.JsModuleExport")
     private val jsExport = FqName("kotlin.js.JsExport")
-
-    // Public suspend exports use the same JS result convention as stdlib.
-    // The compatibility linker still does this during JS code generation.
-    override fun beforeJs(context: JsIrBackendContext, file: IrFile) {
-        if (stock) file.transformChildrenVoid(RuntimeCalls(context))
-    }
 
     // Strip only the paired, compiler-generated export on dependency roots.
     // Explicit class, member and file exports keep their Kotlin semantics.
