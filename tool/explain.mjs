@@ -4,6 +4,7 @@ import { runtimeVersions } from "../lib/toolchain.js"
 import { nativeVersion } from "../lib/native-stdlib.js"
 import { typeContext } from "./typescript.mjs"
 import { dependencies } from "./imports.mjs"
+import { exportLocations } from "./export-locations.mjs"
 
 // Resolve a single explicit TS export by declaration. Neither the dependency
 // entry point nor any kjs binding plugin is executed during inspection.
@@ -23,12 +24,10 @@ function exportOrigin(p, specifier, name) {
   const mod = checker.getSymbolAtLocation(source.statements[0].moduleSpecifier)
   const symbol = mod && checker.getExportsOfModule(mod).find(s=>s.name===name)
   if (!symbol) return {specifier,name,status:mod?"unknown-export":"unresolved"}
-  const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol
-  const declarations = (target.declarations ?? []).map(decl=>{
-    const file=decl.getSourceFile()
-    const pos=file.getLineAndCharacterOfPosition(decl.getStart(file))
-    return {path:file.fileName,line:pos.line+1,column:pos.character+1}
-  })
+  const point=({file,line,column})=>({path:file,line,column})
+  const declarations=exportLocations()(checker,symbol).map(d=>({
+    ...point(d),name:d.identifier,source:d.source && point(d.source)
+  }))
   return {specifier,name,status:"resolved",declarations}
 }
 

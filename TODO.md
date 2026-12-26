@@ -366,7 +366,7 @@ IDE-02、IDE-03b、IDE-04 与 IDE-08 见[第二组](#第二组-typescript-与-id
 - [x] **IDE-01 · P0** [投影诊断](docs/type-system.md#投影错误如何定位)显示原始变量、路径、期望和实际结构。`user.address.postal.email` 只标记 `email`，宽对象可指出摘要之外的已知差异。CLI 用 Kotlin 2.4.21 和 2.5.0 核对各自原生范围，[IDEA](idea/test/ProjectionDiagnosticsTest.kt) 验证七处未保存错误和纠错恢复。
 - [x] **IDE-03a · P1** 在 import 位置按环境提示模块和具名值，支持未保存的新导入、别名和撤销。真实书架测试覆盖 Vue 与未参与编译的本地 JS。
 - [x] **IDE-05a · P0** 在当前模块中，从 Kotlin 具名导入跳过生成的 external，定位到本地 TS 源声明。JS、TS 及 Vue 模板从静态属性访问跳到真实的 Kotlin 属性。支持 `virtual:kotlin` 和分文件的 `./Book.kt`。
-- [ ] **IDE-05b · P2** 穿透 npm 声明映射、KLIB 来源、投影成员和组件派生事件。区分目标声明与显式别名，展示多个候选。
+- [ ] **IDE-05b · P2** [第一部分 #59](https://github.com/evil-kt/kjs/issues/59) 已支持从 Kotlin 跳到 npm 最终声明或映射源码，区分别名与原始声明并保留多个重载候选。剩余 KLIB 来源、投影成员和组件派生事件的导航。
 - [x] **IDE-06 · P2** [#57](https://github.com/evil-kt/kjs/issues/57) [状态栏和 Tools 菜单](idea/README.md#多环境工程)切换重叠源码的分析环境，验证未保存的草稿、平台全局对象、K2 补全、诊断、DOM 依赖与连续切换。
 - [x] **IDE-07a · P0** Kotlin 导出类的属性接入原生引用搜索与重命名。覆盖 JS、TS、Vue、解构、字面量键、固定 `@JsName`、未保存修改、歧义拦截与撤销重做。由 `npm run test:idea:references` 验证。
 - [x] **IDE-07b · P0** 在 JS、TS、Vue 脚本和模板里从静态引用发起 Kotlin 导出属性的重命名。由 IDEA 选择目标，复用 Kotlin 原生对话框和重构事务。仅处理声明归属 Kotlin 的符号，外部声明的重命名继续交给对应语言插件。

@@ -207,6 +207,14 @@ fun invalid() = choose(false)
       if (candidate) cpSync(resolve(candidate),join(temp,pkg.name.slice(1).replace("/", "-")+"-"+pkg.version+".tgz"))
       else invoke("npm", ["pack", "--silent", "--pack-destination", temp])
       const sample = JSON.parse(read(join(demo, "package.json")))
+      if (references && !live) {
+        const {navigationFixture,navigationKotlin}=await import("../scripts/navigation-fixture.mjs")
+        const library=join(temp,"catalog")
+        navigationFixture(library)
+        invoke("npm",["pack","--silent","--ignore-scripts","--pack-destination",temp],{cwd:library})
+        sample.dependencies.catalog="file:../catalog-1.0.0.tgz"
+        writeFileSync(join(project,"src/Navigation.kt"),navigationKotlin)
+      }
       if (store) {
         sample.devDependencies.vue = "3.5.44"
         const {stageStoreLibrary}=await import("../scripts/idea-store.mjs")

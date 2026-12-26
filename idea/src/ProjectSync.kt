@@ -399,6 +399,13 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             val generated=checkNotNull(fs.refreshAndFindFileByIoFile(root.resolve(".kjs-idea")))
             VfsUtil.markDirtyAndRefresh(false,true,true,generated)
             val records = data.getAsJsonArray("models")?.map { it.asJsonObject } ?: listOf(data)
+            // npm files can live outside the module's source roots. Populate
+            // VFS before entering a read action in Go to Declaration.
+            records.flatMap { it.getAsJsonArray("bridges")?.toList().orEmpty() }
+                .flatMap { it.asJsonObject.getAsJsonArray("targets")?.toList().orEmpty() }
+                .flatMap { listOfNotNull(it.asJsonObject["file"]?.asString,
+                    it.asJsonObject.getAsJsonObject("source")?.get("file")?.asString) }
+                .distinct().forEach { fs.refreshAndFindFileByIoFile(File(it)) }
             val advice=records.flatMap { it.getAsJsonArray("advice")?.toList().orEmpty() }.map { it.asJsonObject }
             showNotice(root,advice.takeIf { it.isNotEmpty() }?.joinToString("\n") { it["message"].asString },
                 advice.firstOrNull()?.get("command")?.asString)

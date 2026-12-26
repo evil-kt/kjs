@@ -323,7 +323,7 @@ class ShelfStarter : ModernApplicationStarter() {
                         val generated=PsiManager.getInstance(project).findFile(checkNotNull(LocalFileSystem.getInstance().findFileByIoFile(bridge))) as KtFile
                         for (name in listOf("Catalog","Reading")) {
                             val target=generated.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedDeclaration>().first { it.name==name }
-                            val source=checkNotNull(sync.references.generated(target)) { name }
+                            val source=checkNotNull(sync.references.generated(target)) { name }.single()
                             check(source.containingFile.name=="store.ts") { source }
                         }
                     }
