@@ -16,7 +16,8 @@ const sha = file => createHash("sha256").update(readFileSync(file)).digest("hex"
 const manifest = JSON.parse(read(join(here,"package.json")))
 const spec = manifest.kjsStdlib
 const filename = "evil-kt-stdlib-" + manifest.version + ".tgz"
-const linker = ["StdlibLink.kt","StdlibLowering.kt","../../compiler/backend/CoroutineInterop.kt"]
+const linker = ["StdlibLink.kt","StdlibLowering.kt",
+  "../../compiler/backend/JsPipeline.kt","../../compiler/backend/CoroutineInterop.kt"]
 
 async function build(work) {
   const tools = await provision({ kotlin:spec.kotlin, runtime:"managed", projection:false })

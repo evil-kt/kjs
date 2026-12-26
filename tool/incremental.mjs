@@ -46,6 +46,8 @@ function daemon(s, files, runner, plugin) {
   const bindings = s.api.files
   const generated = files.slice(bindings.length+s.kotlin.length)
   const flags = compilerFlags(tools)
+  const cp = compilerClasspath(tools,plugin)
+  const classpath = stockCompiler ? [...cp,s.backend,runner] : [s.backend,...cp,runner]
   const child = spawn(tools.java, ["--enable-native-access=ALL-UNNAMED", "-Xmx2g", "-XX:+DisableExplicitGC",
     "-XX:ActiveProcessorCount=4", "-Dkjs.componentIndex=" + join(work, "classes.tsv"),
     ...(p.tools.packages.some(pkg=>pkg.processors.length && !pkg.hmr) ? ["-Dkjs.unknownProcessor=true"] : []),
@@ -53,7 +55,7 @@ function daemon(s, files, runner, plugin) {
     ...(tools.sharedStdlib ? ["-Dkjs.stdlibLayout=" + tools.sharedStdlib.layout] : []),
     "-Dkjs.linkModule="+p.module, ...jsBackendProperties(tools),
     ...hmrProperties(tools.hmr),
-    "-Dkjs.textSlots=" + join(work, "slots.tsv"), "-cp", [...(s.backend ? [s.backend] : []),...compilerClasspath(tools, plugin),runner].join(delimiter),
+    "-Dkjs.textSlots=" + join(work, "slots.tsv"), "-cp", classpath.join(delimiter),
     "dev.kjs.dev.IncrementalKt", work, p.module, tools.classpath.join(delimiter),
     [plugin, ...tools.plugins].join(delimiter),
     ...[flags.common, flags.frontend, flags.link].flatMap(a => [String(a.length), ...a]), ...files],
@@ -115,7 +117,7 @@ function daemon(s, files, runner, plugin) {
 async function initialize(s, reuse, inference) {
   const { p, api, kotlin, work } = s
   const tools = s.tools = await provision(p.tools)
-  s.backend = stockCompiler ? undefined : await jsBackend(tools)
+  s.backend = await jsBackend(tools)
   const runner = await pluginDir(tools, true)
   const plugin = await pluginDir(tools)
   const generated = prepareInputs(p, api, tools, work, reuse, kotlin)

@@ -3,6 +3,8 @@
 
 package dev.kjs.dev
 
+import dev.kjs.backend.Backend
+import org.jetbrains.kotlin.js.config.JsGenerationGranularity
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
@@ -10,6 +12,7 @@ import java.util.Base64
 import org.jetbrains.kotlin.build.report.DoNothingICReporter
 import org.jetbrains.kotlin.build.report.ICReporter
 import org.jetbrains.kotlin.cli.common.ExitCode
+import org.jetbrains.kotlin.cli.common.arguments.K2JSCompilerArguments
 import org.jetbrains.kotlin.cli.common.messages.MessageRenderer
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
@@ -147,6 +150,14 @@ fun main(args: Array<String>) {
                     *(if (perFile) emptyArray() else arrayOf("-Xir-per-module")), *linkFlags,
                     "-Xcache-directory=$base/${prefix}js-cache", "-Xinclude=$library", "-ir-output-dir", "$base/${prefix}out",
                     classpath = linkLibraries)
+                fun linkOnce(compiler: K2JSCompiler, args: K2JSCompilerArguments, mode: String) {
+                    if (Backend.active==null) {
+                        check(compiler.exec(messages, Services.EMPTY, args)==ExitCode.OK) { "Kotlin/JS link failed" }
+                    } else {
+                        val granularity = if (perFile) JsGenerationGranularity.PER_FILE else JsGenerationGranularity.PER_MODULE
+                        Resident(granularity=granularity,mode=mode).prime(compiler,args,messages)
+                    }
+                }
                 val edited = changed.singleOrNull()
                 val component = edited != null && index?.takeIf { it.isFile }?.useLines { rows ->
                     rows.any { it.substringAfterLast('\t') == edited }
@@ -187,7 +198,7 @@ fun main(args: Array<String>) {
                         backendMode = if (active == null) "prime" else "rebase"
                         rounds = 0
                     } else {
-                        check(js.exec(messages, Services.EMPTY, backend()) == ExitCode.OK) { "Kotlin/JS link failed" }
+                        linkOnce(js,backend(),"standard")
                     }
                 }
                 check(!messages.hasErrors()) { "Kotlin/JS link failed" }
@@ -217,7 +228,7 @@ fun main(args: Array<String>) {
                         File(root,"verify-js-cache").deleteRecursively()
                         if (tree) File(root,"verify-out").deleteRecursively()
                     }
-                    check(K2JSCompiler().exec(messages, Services.EMPTY, backend("verify-", reference)) == ExitCode.OK)
+                    linkOnce(K2JSCompiler(),backend("verify-", reference),"verify")
                     val outputs = if (!tree && emitted.isNotEmpty() && dirty.any { it.absolutePath !in changed }) emitted
                     else if (perFile) File(root,"out").walkTopDown()
                         .filter { it.isFile && (it.name.endsWith(".mjs") || it.name.endsWith(".d.mts")) }

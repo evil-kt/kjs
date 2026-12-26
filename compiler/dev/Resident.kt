@@ -14,6 +14,7 @@ import org.jetbrains.kotlin.cli.pipeline.web.*
 import org.jetbrains.kotlin.cli.pipeline.web.js.JsIncrementalBuildingPhase
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.config.Services
+import dev.kjs.backend.Backend
 import org.jetbrains.kotlin.ir.IrBuiltIns
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.backend.js.*
@@ -44,6 +45,7 @@ private typealias Context = PlatformDependentICContext<JsModuleArtifact, JsSrcFi
 internal class Resident(
     private val fileIndex: File? = null,
     private val granularity: JsGenerationGranularity = if (fileIndex != null) JsGenerationGranularity.PER_FILE else JsGenerationGranularity.PER_MODULE,
+    private val mode: String = "prime",
     private val delegate: JsICContext = JsICContext(granularity)
 ) : Context by delegate {
     private var fileEmitter: FileEmitter? = null
@@ -65,7 +67,8 @@ internal class Resident(
     override fun createCompiler(mainModule: IrModuleFragment, irBuiltIns: IrBuiltIns, configuration: CompilerConfiguration,
                                 context: JsIrBackendContext): IrCompilerICInterface<JsIrProgramFragments> {
         backend = context
-        val compiler = delegate.createCompiler(mainModule, irBuiltIns, configuration, context)
+        val compiler = Backend.active?.compiler(mainModule,context,granularity,mode)
+            ?: delegate.createCompiler(mainModule, irBuiltIns, configuration, context)
         return IrCompilerICInterface { modules, dirty ->
             val collect = object : IrVisitorVoid() {
                 private var path: String? = null
@@ -248,8 +251,9 @@ internal class Resident(
                     restored.add(param)
                 }
             }
-            JsIrCompilerWithIC(module, backend, granularity)
-                .compile(listOf(module), files).map { it() }
+            val compiler = Backend.active?.compiler(module,backend,granularity,"update")
+                ?: JsIrCompilerWithIC(module, backend, granularity)
+            compiler.compile(listOf(module),files).map { it() }
         } finally {
             restored.forEach { it.defaultValue = null }
         }
