@@ -7,6 +7,7 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     version: { type: "boolean", short: "v" },
+    explain: { type:"boolean" },
     port: { type: "string" }, host: { type: "string" }, env: { type: "string", short: "e" },
     "kotlin-version": { type: "string" }, platform: { type: "string", multiple: true },
     prepare: { type: "boolean" }, offline: { type: "boolean" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" },
@@ -31,9 +32,10 @@ const { projectRoot } = await import("../tool/config.mjs")
 try {
   if (values.help || cmd === "help") {
     console.log("kjs --version")
-    console.log("kjs <init|deps|env|setup|idea|types|check|compile|dev|build|preview|vite> [root] [--env NAME] [--offline] [--force] [--host HOST] [--port PORT]")
+    console.log("kjs <init|deps|env|why|setup|idea|types|check|compile|dev|build|preview|vite> [root] [--env NAME] [--offline] [--force] [--host HOST] [--port PORT]")
     console.log("kjs init [root] [--platform NAME]... [--kotlin-version VERSION]")
-    console.log("kjs env [root] [--env NAME]  Show resolved settings, inputs, platforms and dependencies")
+    console.log("kjs env|deps [root] [--env NAME] [--explain]  Show settings, inputs and dependency origins")
+    console.log("kjs why <package|package#export|module|provider> [root] [--env NAME]  Explain selection without loading plugins")
     console.log("New project: kotlin + es. Omitted platform in kotlin.json: none.")
     console.log("Defaults: app, src/**/*.kt, library, managed runtime, ES2015 ESM, declarations on, source maps off")
     console.log("kjs check    Check Kotlin and TypeScript without publishing output.dir")
@@ -50,21 +52,25 @@ try {
       platform: values.platform?.length === 1 ? values.platform[0] : values.platform ?? process.env.KJS_PLATFORM }
     console.log(initialize(resolve(dir), config) ? "[kjs] Created kotlin.json" : "[kjs] Keeping existing kotlin.json")
   } else {
-    const root = projectRoot(dir)
+    const query=cmd==="why" ? positionals[1] : undefined
+    if (cmd==="why" && !query) throw Error("Usage: kjs why <package|package#export|module|provider> [root] [--env NAME]")
+    const root = projectRoot(query ? positionals[2] ?? "." : dir)
     const { environmentsAt, selectProject, sources, environmentSettings } = await import("../tool/project.mjs")
     const env = values.env
     const opts = { env, force: values.force, all: !env }
-    if (cmd === "deps" && !existsSync(join(root, "kotlin.json"))) {
+    if (cmd === "deps" && !values.explain && !existsSync(join(root, "kotlin.json"))) {
       const { inspectKotlinPackages } = await import("../lib/packages.js")
       console.log(JSON.stringify(inspectKotlinPackages(root), null, 2))
-    } else if (cmd === "deps" || cmd === "env") {
+    } else if (cmd === "deps" || cmd === "env" || cmd === "why") {
       const {runtimeVersions} = await import("../lib/toolchain.js")
       const {nativeVersion} = await import("../lib/native-stdlib.js")
       const {packageManager} = await import("../lib/runtime-packages.js")
       const manager = cmd === "env" ? packageManager(root).id : undefined
-      const graph = environmentsAt(root, { inspect: true })
+      const explain=values.explain || !!query
+      const graph = environmentsAt(root, { inspect: true, explain })
       const chosen = env ? [selectProject(graph, env)] : graph
-      const data = chosen.map(p => cmd === "deps" ? { name: p.name, packages: p.tools.packages } : {
+      const {explainEnvironment} = explain ? await import("../tool/explain.mjs") : {}
+      const data = chosen.map(p => cmd !== "env" ? { name: p.name, packages: p.tools.packages } : {
         ...environmentSettings(p), ...sources(p, { allowEmpty: true }), packageManager:manager,
         runtimeLibraries: {
           ...(p.tools.platforms.includes("kotlin") ? {stdlib: {
@@ -75,7 +81,11 @@ try {
         },
         inputs: p.watches, types: p.platform.types,
         libraries: p.tools.platformLibraries, packages: p.tools.packages })
-      console.log(JSON.stringify(cmd === "deps" && chosen.length === 1 ? data[0].packages : data, null, 2))
+      const result = query ? chosen.map(p=>explainEnvironment(p,query)) :
+        explain ? data.map((item,i)=>({...item,explanation:explainEnvironment(chosen[i])})) :
+        cmd === "deps" && chosen.length === 1 ? data[0].packages : data
+      console.log(JSON.stringify(result, null, 2))
+      if (query && !result.some(item=>item.matched)) process.exitCode=1
     } else if (cmd === "types") {
       const { prepareTypes } = await import("../tool/prepare-types.mjs")
       await prepareTypes(root,opts)

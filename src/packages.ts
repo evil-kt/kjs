@@ -208,7 +208,12 @@ export function uniqueLibraries(items: Artifact[]) {
   return [...modules.values()]
 }
 
-function discover(root: string, project: PackageJson, selection?: Selection) {
+type ExplainPackage = (item: {
+  name:string, from:string, via:string[], manifest?:string, version?:string,
+  missingPlatforms?:string[], roles:Record<string,string>
+}) => void
+
+function discover(root: string, project: PackageJson, selection?: Selection, explain?: ExplainPackage) {
   const trusted = selection ? selection.trustedPlugins : (project.kjs?.trustedPlugins ?? [])
   if (trusted !== undefined && (!Array.isArray(trusted) || trusted.some(v => typeof v !== "string"))) throw new Error("Expected kjs.trustedPlugins to be an array of package names")
   const requested = { libraries: selection?.dependencies, processors: selection?.ksp, compilerPlugins: selection?.compilerPlugins,
@@ -222,37 +227,59 @@ function discover(root: string, project: PackageJson, selection?: Selection) {
   const classpaths = { processors: new Set<string>(), compilerPlugins: new Set<string>() }
   let hmr: HmrAdapter | undefined
 
-  function visit(from: string, parent: PackageJson, app = false) {
+  function visit(from: string, parent: PackageJson, app = false, via:string[] = []) {
     const deps = { ...parent.dependencies, ...parent.optionalDependencies, ...(app ? parent.devDependencies : parent.peerDependencies) }
     for (const name of Object.keys(deps).sort()) {
       const dir = locate(from, name)
       if (!dir) {
-        if (parent.optionalDependencies?.[name] || parent.peerDependenciesMeta?.[name]?.optional) continue
+        if (parent.optionalDependencies?.[name] || parent.peerDependenciesMeta?.[name]?.optional) {
+          explain?.({name,from,via,roles:{package:"optional-missing"}})
+          continue
+        }
         throw new Error(`Missing npm dependency ${name} from ${from}. Run npm install.`)
       }
-      if (seen.has(dir)) continue
+      if (seen.has(dir)) {
+        explain?.({name,from,via,manifest:join(dir,"package.json"),roles:{package:"already-visited"}})
+        continue
+      }
       seen.add(dir)
       const path = join(dir, "package.json")
       const pkg = JSON.parse(readFileSync(path, "utf8"))
       const spec = pkg.kjs
+      const enabled = (role: typeof roles[number]) => requested[role]?.includes(name) ?? true
       if (spec?.format === undefined) {
+        explain?.({name,from,via,manifest:path,version:pkg.version,
+          roles:{typescript:enabled("libraries")?"available":"excluded"}})
         // Ordinary JS packages can also provide explicitly requested TS bindings.
         missing.libraries.delete(name)
         continue
       }
-      const enabled = (role: typeof roles[number]) => requested[role]?.includes(name) ?? true
+      const report = (missingPlatforms:string[]=[]) => {
+        if (!explain) return
+        const decisions:Record<string,string> = {}
+        for (const role of roles) {
+          if (!spec[role]?.length) continue
+          const key = role==="libraries" ? "dependencies" : role==="processors" ? "ksp" : role
+          decisions[key] = missingPlatforms.length ? "missing-platform" : !enabled(role) ? "excluded" :
+            role!=="libraries" && trusted && !trusted.includes(name) ? "untrusted" :
+            requested[role] ? "selected" : "discovered"
+        }
+        explain({name,version:pkg.version,from,via,manifest:path,roles:decisions,missingPlatforms})
+      }
       if (selection && spec.requires !== undefined) {
         if (!Array.isArray(spec.requires) || spec.requires.some((v: unknown) => typeof v !== "string")) {
           throw new Error("Invalid kjs.requires in " + path)
         }
         const needs = spec.requires.filter((v: string) => !selection.platforms.includes(v))
         if (needs.length) {
+          report(needs)
           if (roles.some(k => requested[k]?.includes(name))) throw new Error(`${name} requires platform ${needs.join(", ")}`)
           continue
         }
       }
+      report()
       if (!roles.some(k => enabled(k) && spec[k]?.length)) {
-        visit(dir, pkg)
+        visit(dir, pkg, false, explain ? [...via,name] : via)
         continue
       }
       if (spec.format !== 1 || pkg.name !== name) throw new Error("Unsupported kjs package format or alias in " + path)
@@ -321,7 +348,7 @@ function discover(root: string, project: PackageJson, selection?: Selection) {
         entry.hmr = hmr = adapter(spec.hmr, name)
       }
       packages.push(entry)
-      visit(dir, pkg)
+      visit(dir, pkg, false, explain ? [...via,name] : via)
     }
   }
   visit(realpathSync(root), project, true)
@@ -337,8 +364,9 @@ export function inspectKotlinPackages(root: string) {
   return discover(root, JSON.parse(readFileSync(join(root, "package.json"), "utf8")))
 }
 
-export function resolveKotlinPackages(root: string, project: PackageJson, selection?: Selection, inspect = false) {
-  const packages = discover(root, project, selection)
+export function resolveKotlinPackages(root: string, project: PackageJson, selection?: Selection, inspect = false,
+    explain?: ExplainPackage) {
+  const packages = discover(root, project, selection, explain)
   const blocked = packages.filter(pkg => pkg.trustedPlugins === false).map(pkg => {
     const roles = [pkg.processors.length && "ksp", pkg.compilerPlugins.length && "compilerPlugins",
       pkg.plugins?.length && "plugins"].filter(Boolean)

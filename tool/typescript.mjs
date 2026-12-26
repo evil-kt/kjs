@@ -72,12 +72,14 @@ export function typeContext(p) {
     if (isAbsolute(name)) {
       if (!existsSync(name)) throw new Error("Missing declaration " + name)
       roots.add(name)
+      p.trace?.types.push({name,path:name})
       continue
     }
     const resolveType = dir => ts.resolveTypeReferenceDirective(name, join(dir, "__kjs.ts"), options, ts.sys).resolvedTypeReferenceDirective
     const type = resolveType(p.root) ?? resolveType(import.meta.dirname)
     if (!type) throw new Error(`Cannot resolve TypeScript type '${name}' in ${p.name}`)
     roots.add(type.resolvedFileName)
+    p.trace?.types.push({name,path:type.resolvedFileName})
   }
   options = { ...options, types: [], declaration: true, noEmit: false, noEmitOnError: true,
     composite: false, incremental: false, emitDeclarationOnly: false }

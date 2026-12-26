@@ -40,6 +40,10 @@ import { current } from "./Book.kt"
 export const title: string = current().title
 ```
 
+## 排查工程配置
+
+运行 `npx kjs env --explain` 查看平台和配置来源，`npx kjs deps --explain` 查看包及插件筛选。`npx kjs why @evil-kt/stdlib` 解释运行时选择。在已声明 Vue 依赖的工程中，`npx kjs why 'vue#Ref'` 定位实际声明。以上命令不执行第三方插件。
+
 ## 标准库与协程
 
 在 `kotlin.json` 的每个环境内单独配置。使用 Vite 的浏览器应用可以这样写。

@@ -236,6 +236,20 @@ node bin/kjs.mjs check examples/environments --env web
 
 `dependencies`、`ksp`、`compilerPlugins` 各自独立。省略时扫描全部适用的包，`[]` 禁用该类，非空数组只选列出的包。`compilerPlugins: []` 也关闭内置 TS 调用投影和组件级 HMR。禁用某个库不会自动关闭独立选择的处理器，需自行确保类路径兼容。
 
+### 查看依赖来源
+
+```sh
+npx kjs env --explain
+npx kjs deps --env shelf --explain
+npx kjs why @icecreamqaq/kvue
+npx kjs why 'vue#Ref'
+npx kjs why com.IceCreamQAQ.KVUE.ksp.ComponentProcessorProvider
+```
+
+`env --explain` 和 `deps --explain` 按环境输出 JSON。`explanation.settings` 按生效顺序列出每个配置字段的来源，最后一项生效。`platforms`、`types`、`modules` 和 `runtimes` 分别记录平台、声明、环境依赖和标准库或协程的来源。查询只读包清单、声明和已选构件，不执行 npm 入口或插件。
+
+`why` 接受包名、`包名#导出名`、环境依赖名、KLIB 模块名、构件文件名或 JVM 服务类名。可在名称后给出工程目录，用 `--env` 指定环境。`via` 从当前工程开始列出中间包。`roles` 按角色说明自动发现（`discovered`）、显式选择（`selected`）、筛选排除（`excluded`）、平台不匹配（`missing-platform`）或未获信任（`untrusted`）。普通 JS 包的 `available` 表示允许按需导入。`symbol.declarations` 可以定位 TS 的具名导出及重导出。查询没有匹配项时返回非零退出码。
+
 ### 自定义平台
 
 需要 `Job`、`Flow` 或可取消的任务时，在环境中加 `"coroutines": true`。kjs 会通过[项目的包管理器](npm-release.md#项目如何取包)获取 `@evil-kt/coroutines`，校验 KLIB 并合入编译依赖。`dependsOn` 下游自动继承，其他环境独立选择。`kjs env` 的 `runtimeLibraries` 列出各自选定的版本。`dependencies: []` 控制 npm 包的发现，不会取消显式选择的运行时库。
