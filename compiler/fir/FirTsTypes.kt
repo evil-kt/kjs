@@ -1,6 +1,7 @@
 package dev.kjs.query
 
 import org.jetbrains.kotlin.fir.FirSession
+import org.jetbrains.kotlin.fir.symbols.impl.FirRegularClassSymbol
 import org.jetbrains.kotlin.fir.extensions.FirDeclarationGenerationExtension
 import org.jetbrains.kotlin.fir.extensions.extensionService
 import org.jetbrains.kotlin.fir.extensions.declarationGenerators
@@ -63,16 +64,21 @@ internal fun FirSession.tsTypes() = extensionService.declarationGenerators.filte
 // Fields and methods are created only when the receiver scope is queried.
 internal class FirTsTypes(session: FirSession, private val registrar: QueryRegistrar) : FirDeclarationGenerationExtension(session) {
     val projection get() = registrar.client(session)?.projection
+    private val views by lazy { registrar.viewFactory(session) }
 
     fun restore(ref: FirTypeRef): ConeKotlinType? {
         val t = (ref as? FirResolvedTypeRef)?.coneType as? ConeClassLikeType ?: return null
-        if (t.classId != inferId || t.attributes[TsView::class] != null) return null
+        if (t.classId != inferId || (views==null && t.attributes[TsView::class] != null)) return null
         val key = t.viewKey() ?: return null
         val registry = projection ?: return null
+        if (views!=null) {
+            val restored=type(TsType("shape",key),registry)
+            return if (t.isMarkedNullable) restored.withNullability(true,session.typeContext) else restored
+        }
         return t.withAttributes(t.attributes.add(TsView(key,registry)))
     }
 
-    fun type(t: TsType, registry: TypeProjection): ConeKotlinType = when (t.kind) {
+    fun type(t: TsType, registry: TypeProjection, owner:FirRegularClassSymbol?=null): ConeKotlinType = when (t.kind) {
         "string" -> session.builtinTypes.stringType.coneType
         "boolean" -> session.builtinTypes.booleanType.coneType
         "number" -> session.builtinTypes.doubleType.coneType
@@ -85,10 +91,10 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
         "undefined" -> session.builtinTypes.nullableNothingType.coneType.undefined(false)
         "null" -> session.builtinTypes.nullableNothingType.coneType
         "dynamic" -> ConeDynamicType.create(session)
-        "promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator" -> t.containerClass().constructClassLikeType(arrayOf(type(t.only,registry)),false)
-        "jsMap","readonlyMap","jsSet","readonlySet" -> t.collectionType { type(it,registry) }
+        "promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator" -> t.containerClass().constructClassLikeType(arrayOf(type(t.only,registry,owner)),false)
+        "jsMap","readonlyMap","jsSet","readonlySet" -> t.collectionType { type(it,registry,owner) }
         "array", "readonlyArray" -> {
-            val item = type(t[0],registry)
+            val item = type(t[0],registry,owner)
             val arg = if (t.kind == "readonlyArray" && !t.fixedArray) ConeKotlinTypeProjectionOut(item) else item
             val container = when (t.text) {
                 "ArrayList" -> ClassId.topLevel(FqName("kotlin.collections.ArrayList"))
@@ -99,13 +105,16 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
             if (container==arrayId && t.kind=="array") array = array.withAttributes(array.attributes.add(JsResizable))
             t.evidence?.let { array.withAttributes(array.attributes.add(JsEvidence(it))) } ?: array
         }
-        "nullable" -> type(t.only, registry).nullableView(t.text, session)
+        "nullable" -> type(t.only, registry,owner).nullableView(t.text, session)
         "function" -> ClassId.topLevel(FqName("kotlin.Function" + (t.parts.size - 1)))
-            .constructClassLikeType(t.parts.map { type(it, registry) }.toTypedArray(), false)
-        "kotlin" -> ClassId.topLevel(FqName(t.text)).constructClassLikeType(emptyArray(),false)
+            .constructClassLikeType(t.parts.map { type(it, registry,owner) }.toTypedArray(), false)
+        "kotlin" -> if (owner!=null && t.text.startsWith("dev.kjs.editor.param.T"))
+            owner.typeParameterSymbols[t.text.substringAfterLast('T').toInt()].constructType(emptyArray(),false)
+            else ClassId.topLevel(FqName(t.text)).constructClassLikeType(emptyArray(),false)
         "shape" -> {
-            val base = inferId.constructClassLikeType(emptyArray(),false)
-            val attrs = base.attributes.add(TsView(t.text,registry))
+            val view=TsView(t.text,registry)
+            val base = views?.invoke(view,owner) ?: inferId.constructClassLikeType(emptyArray(),false)
+            val attrs = base.attributes.add(view)
             base.withAttributes(t.initializer?.let { attrs.add(JsEvidence(it)) } ?: attrs)
         }
         else -> error("Unexpected TS projection: " + t.kind)

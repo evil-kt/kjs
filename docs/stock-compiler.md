@@ -1,0 +1,51 @@
+# 用原版 Kotlin/JS 编译 native-store
+
+在这个开发分支，`--stock` 为包含 kjs 投影插件的 Kotlin 2.5.0 工程启用实验编译路径。`native-store` 可从 Kotlin/TS 源码直接编译到 KLIB 和 ES 模块。独立编译器与 IDEA 复用同一组 FIR 视图。命令行仍默认使用兼容路径。
+
+## 复现
+
+在仓库根目录执行
+
+```sh
+npm run build:cli
+node bin/kjs.mjs check examples/native-store --stock --force
+node bin/kjs.mjs compile examples/native-store --stock --force
+node examples/native-store/run.mjs
+```
+
+运行结果应为 `[{"id":4,"title":"KJS"}]`。[Main.kt](../examples/native-store/src/Main.kt) 同时检查列表、行对象及构造器的实际行为。[consumer.ts](../examples/native-store/src/consumer.ts) 让 TS 6 校验生成的声明是否拒绝写入 `id`、遗漏 `title` 和读取 `email`。
+
+`kjs dev --stock`、`kjs build --stock` 与 `kjs types --stock` 使用同一开关。直接运行 Vite 或通过 Node API 启动时，在进程启动前设置 `KJS_STOCK_COMPILER=1`。这个选项改变编译过程和缓存键。发生错误时不会自动改用兼容编译器。`kjs idea` 仍使用原版 IDEA，若要连同其生成反向声明的 CLI 一起切换，使用环境变量。
+
+## 验收
+
+```sh
+npm run test:store:stock
+KJS_STOCK_COMPILER=1 npm run test:idea:store
+```
+
+- [产物对照](../integration/stock-compiler.test.mjs)在两个新进程里先跑兼容编译器，再强制用 `--stock` 编译同一份源码。比较业务模块 `Main.mjs`、完整的 `Main.export.d.mts` 和 KLIB 内的 `default/resources/kjs/projections.json`。KLIB 包含导入桥接及内部符号，整个归档可以不同。
+- 从 JVM 类加载日志核对类型检查、作用域、KLIB 写入和 JS 代码生成的实现来自官方 compiler-embeddable JAR。单独检查产物中没有临时视图包。对照测试本身需要兼容编译器，单独使用 `--stock` 的工程可以移除 `compiler/overlay`。
+- [外部类与赋值](../integration/native-store.test.mjs)覆盖构造器作为值、重导出、继承、默认泛型、不同 getter/setter 类型和只读属性。`is Store<*>` 使用真实构造器。对纯接口、仅导出的类型及 `Store<Book>` 的运行时检查由 K2 拒绝。
+- [跨包测试](../integration/named-klib.test.mjs)移除生产方源码、声明文件及生成的 Kotlin 模块 JS 后，再让消费方通过 KLIB 取得类型、调用和构造信息。原始 JS 模型包与标准库仍提供运行时代码。
+- [Vite 验证](../integration/store-vite.test.mjs)复用示例源码，在临时工程选择 `platform: "browser"` 和 `output: { "type": "library" }`，由 Vite 直接导入 `Main.kt`。引入错误键后，上次可运行的模块仍在。修复时复用 FIR 和 IR，只替换 `Main.mjs`，与冷编译对照。原始示例的 `kotlin.json` 会输出到 `dist` 并保留 KLIB，按[现有工程规则](../tool/project.mjs)不会进入浏览器常驻模式。
+
+## 编译链路
+
+1. [绑定生成](../tool/api.mjs)保留 KSP 所用的原始声明。独立编译阶段为具名类型提供真正的 Kotlin 类型别名，为有值的类型额外保留带 `@JsName` 的内部 JS 导入。IDEA 只需要视图符号。
+2. [输入阶段](../compiler/cli/ImportPhase.kt)通过 Kotlin 2.5.0 的 LightTree 和 FIR API 构造会话。在解析类型之前处理文件别名、能在本地展开的默认类型参数和 Kotlin 可表达的容器、可空与函数别名。保留原始源文件和位置。
+3. [声明](../compiler/fir/EditorDeclarations.kt)、[作用域](../compiler/fir/EditorViews.kt)与[结构兼容性](../compiler/fir/EditorSupertypes.kt)在 FIR Session 内生效。普通数据类仅按明确可见的读写属性参与匹配。`Store` 的伴生对象持有静态操作，实例按具体类型参数推断。对外部变量，[ImportViews](../compiler/fir/ImportViews.kt)在解析函数体之前恢复其视图。
+4. [独立入口](../compiler/cli/Standalone.kt)使用原版 K2 的编译阶段，过滤 kjs 自有的临时声明文件，保留其他插件的输入。[IR 转换](../compiler/fir/LowerJsMembers.kt)从选中的 FIR 声明恢复操作和插件重载，将构造、属性、调用及 `is` 降到真实 JS 引用。[类型擦除](../compiler/fir/EraseViews.kt)清理临时父类型和覆盖关系，公开的 KLIB 保留 `jsinfer` 与 `@JsView`，供下游通过投影索引恢复类型。
+5. JS 链接直接运行原版 `K2JSCompiler`。开发服务器通过 [Frontend](../compiler/cli/Frontend.kt) 在常驻进程里复用相同的解析与文件选择规则，保留下一轮需要的 FIR。验证用源码仓库从 [锁文件](../scripts/stock-stdlib.lock.json) 获取已发布的 `@evil-kt/stdlib`，npm 安装的 CLI 沿用包内运行时锁。
+
+## 切换默认路径前
+
+当前只验证 Kotlin 2.5.0。kjs 仍然依赖版本相关的编译器 API。Kotlin 2.4.21、其他编译器版本及所有第三方 KLIB 的兼容性均不在本次结论内。
+
+| 范围 | 目前的边界 |
+| --- | --- |
+| 协程与 JS 导出 | 原版链接器在部分 `suspend fun …: Unit` 上产生 Kotlin `Unit`。JS 挂起回调约定、依赖的自动导出隔离仍需单独移植。 |
+| 原生集合 | 嵌套泛型与空值合流可能丢失集合的原生存储标记，影响 `MutableSet` 等入参的检查。 |
+| 跨模块类型 | 已验证函数返回值和构造器。读取其他 KLIB 的普通类属性时仍可能只得到 `jsinfer`，例如 `Service().state`。 |
+| 结构与别名 | 复用 IDEA 的有界结构视图，泛型默认值限于能用 Kotlin 类型表达的形式。复杂别名、继承和可选属性仍需扩大覆盖。 |
+| JS 优化与运行时生产 | 普通对象字面量可能保留帮助函数调用。标准库生产流程已经通过[虚拟消费模块](shared-stdlib.md#构建原理)移除编译器覆盖层，应用端的协程和自动导出仍待迁移。 |

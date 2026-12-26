@@ -78,9 +78,13 @@ internal fun FirExpression.propertySymbol(): FirPropertySymbol? =
 
 internal fun FirExpression.isUndefined() = propertySymbol()?.callableId?.asSingleFqName()?.asString() == "kotlin.js.undefined"
 
-internal fun TypeProjection.member(arg: FirExpression): TsType? {
+internal fun TypeProjection.member(arg: FirExpression,session:FirSession?=null): TsType? {
     val symbol = arg.propertySymbol() ?: return null
-    val name = symbol.rowKeyOrNull() ?: return null
+    val receiver = (arg as? FirPropertyAccessExpression)?.dispatchReceiver?.coneTypeOrNull
+    // K2 substitutes the getter for a generic receiver. The setter may
+    // depend on another parameter of the same concrete application.
+    val applied = if (symbol.callableId?.classId?.editorRow()!=null) receiver?.editorKey(this,session) else null
+    val name = applied ?: symbol.rowKeyOrNull() ?: return null
     if (!contains(name)) return null
     return member(name, symbol.name.asString())
 }
@@ -202,7 +206,8 @@ internal fun plainData(type: ConeKotlinType, session: FirSession): TsType? {
                     declaration.classKind != org.jetbrains.kotlin.descriptors.ClassKind.CLASS) return null
                 // Never trigger a declaration generator during call resolution.
                 if (declaration.superTypeRefs.any {
-                    (it as? FirResolvedTypeRef)?.coneType?.classId?.asSingleFqName()?.asString() != "kotlin.Any"
+                    val parent=(it as? FirResolvedTypeRef)?.coneType?.classId
+                    parent?.editorRow()==null && parent?.asSingleFqName()?.asString() != "kotlin.Any"
                 }) return null
                 val fields = declaration.declarations.filterIsInstance<FirProperty>().mapNotNull { property ->
                     val key = property.publicJsName(session) ?: return@mapNotNull null
@@ -241,7 +246,9 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
     val name = id?.asSingleFqName()?.asString()
     val undefined = type?.attributes?.get(JsUndefined::class)
     val collection = type?.nativeCollectionName(session)
-    val value = if (collection != null) type.collectionArgument(collection) { typed(it,session) } else when (name) {
+    val editor=if (id?.editorRow()!=null) session?.tsTypesOrNull()?.projection?.let { type.editorKey(it,session) } else null
+    val value = if (editor!=null) TsType("shape",editor)
+        else if (collection != null) type.collectionArgument(collection) { typed(it,session) } else when (name) {
         "kotlin.js.Promise","kotlin.js.JsPromiseLike","kotlin.js.JsAsyncIterable","kotlin.js.JsIterable","kotlin.js.JsIterator","kotlin.js.JsIterableIterator" -> {
             val item = type.typeArguments.singleOrNull()?.type ?: throw UnmappedType(type)
             val kind = when (id) {
@@ -272,6 +279,7 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
         "kotlin.Nothing" -> TsType(if (!type.isMarkedNullable) "never" else if (undefined != null) "undefined" else "null")
         "kotlin.Any" -> TsType("unknown")
         else -> when {
+            type?.attributes?.get(TsView::class)!=null -> TsType("shape",checkNotNull(type.viewKey()))
             id?.packageFqName?.asString() == LEGACY_PROJECTIONS -> TsType("shape", id.shortClassName.asString())
             name!=null && suspendCallableName.matches(name) -> {
                 val args = type.typeArguments.map { typed(it.type,session) }
@@ -286,7 +294,7 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
             else -> throw UnmappedType(type)
         }
     }
-    if (!type.isMarkedNullable || value.kind in setOf("null", "undefined", "unknown")) return value
+    if (type?.isMarkedNullable != true || value.kind in setOf("null", "undefined", "unknown")) return value
     val tag = if (undefined == null) "" else if (undefined.alsoNull) "both" else "undefined"
     return TsType("nullable", tag, listOf(value))
 }
@@ -295,18 +303,24 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
 // never FIR nodes, PSI objects or symbols.
 internal class Inference(private val endpoint: String?,
                          private val compare: Boolean = System.getenv("KJS_INFERENCE_MODE") == "checker",
+                         val packages:Set<String> = emptySet(),
+                         private val editorNames:Map<String,String> = emptyMap(),
                          checkCancelled: () -> Unit = {}) {
     private val transport = TypeTransport(endpoint, checkCancelled)
     companion object {
+        private val info by lazy { System.getenv("KJS_FIR_BINDINGS")?.let { java.io.File(it).readLines() }.orEmpty() }
+        val paths by lazy { info.filter { it.startsWith("a ") }.associate { it.split(" ").let { it[1] to it[2] } } }
         val cli by lazy {
-            Inference(System.getenv("KJS_SOCKET") ?: System.getProperty("kjs.socket"))
+            Inference(System.getenv("KJS_SOCKET") ?: System.getProperty("kjs.socket"),
+                packages=info.filter { it.startsWith("p ") }.map { it.drop(2) }.toSet(),
+                editorNames=info.filter { it.startsWith("t ") }.associate { it.split(" ").let { it[1] to it[2] } })
         }
     }
 
     val classTests = java.util.concurrent.ConcurrentHashMap<CallSite,String>()
     val projection by lazy {
         if (endpoint == null) TypeProjection(::expand)
-        else TypeProjection(::expand,snapshot.module,snapshot.projections,snapshot.views,snapshot.lowerings,snapshot.plan)
+        else TypeProjection(::expand,snapshot.module,snapshot.projections,snapshot.views,snapshot.lowerings,snapshot.plan,editorNames, System.getenv("KJS_FIR_BINDINGS")!=null)
     }
 
     // Export the parsed rule, never a particular call's instantiation. The

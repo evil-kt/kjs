@@ -1,4 +1,7 @@
-// Source checkout bootstrap. The published CLI has its own pinned lock.
-// Use the same package layout and content-addressed cache in both cases.
-import { packRuntimes } from "./runtime-release.mjs"
-export const { stdlib } = await packRuntimes({only:"stdlib"})
+// The experimental compiler must not invoke the release-only stdlib
+// exporter, even on a fresh source checkout. Pin the same runtime as the
+// published CLI. The installed CLI already has its own runtime lock.
+import { readFileSync } from "node:fs"
+export const stdlib = process.env.KJS_STOCK_COMPILER==="1"
+  ? JSON.parse(readFileSync(new URL("./stock-stdlib.lock.json",import.meta.url),"utf8"))
+  : (await (await import("./runtime-release.mjs")).packRuntimes({only:"stdlib"})).stdlib

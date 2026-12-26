@@ -33,11 +33,15 @@ internal suspend fun verifyProjectionDiagnostics(project:Project,root:File) {
         analyze(file) {
             file.collectDiagnostics(KaDiagnosticCheckerFilter.EXTENDED_AND_COMMON_CHECKERS)
                 .filter { it.severity==KaSeverity.ERROR }
-                .map { d -> Triple(d.factoryName,d.textRanges.map { doc.getText(it) },d.defaultMessage) }
+                .map { d -> Triple(d.factoryName,d.textRanges.map { doc.getText(it) },d.projectionHint() ?: d.defaultMessage) }
         }
     }
     val good = errors()
     check(good.isEmpty()) { good }
+    withContext(Dispatchers.EDT) {
+        checkNotNull(com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project)
+            .openTextEditor(com.intellij.openapi.fileEditor.OpenFileDescriptor(project,vf),true))
+    }
     try {
         edit(clean.replace("// edits",bad))
         val issues = errors()
@@ -55,6 +59,20 @@ internal suspend fun verifyProjectionDiagnostics(project:Project,root:File) {
         check(issues.any { "held" in it.second && "TS2345" in it.third && "fixed length" in it.third })
         check(issues.any { "normal" in it.second && "String" in it.third && "[" !in it.third })
         check(issues.any { "zip: expected String, actual Double" in it.third && "destination ← incoming" in it.third })
+        kotlinx.coroutines.withTimeout(15000) {
+            while (true) {
+                val messages=readAction {
+                    com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl.getHighlights(doc,
+                        com.intellij.lang.annotation.HighlightSeverity.INFORMATION,project)
+                        .mapNotNull { it.description }.filter { it.startsWith("TypeScript ·") }
+                }
+                if (messages.any { "user.address.postal.email" in it } && messages.any { "destination ← incoming" in it }) {
+                    println("[diagnostics] editor markup: "+messages.size)
+                    break
+                }
+                kotlinx.coroutines.delay(80)
+            }
+        }
     } finally { edit(clean) }
     check(errors().isEmpty() && input.readText()==clean)
 }

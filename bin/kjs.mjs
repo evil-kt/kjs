@@ -10,7 +10,7 @@ const { positionals, values } = parseArgs({
     explain: { type:"boolean" },
     port: { type: "string" }, host: { type: "string" }, env: { type: "string", short: "e" },
     "kotlin-version": { type: "string" }, platform: { type: "string", multiple: true },
-    prepare: { type: "boolean" }, offline: { type: "boolean" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" },
+    stock: { type: "boolean" }, prepare: { type: "boolean" }, offline: { type: "boolean" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" },
   },
 })
 if (values.version) {
@@ -28,6 +28,7 @@ if (major<22 || major===22 && minor<14) {
   process.exit(1)
 }
 if (values.offline) process.env.KJS_OFFLINE = "1"
+if (values.stock && cmd!=="idea") process.env.KJS_STOCK_COMPILER = "1"
 const { projectRoot } = await import("../tool/config.mjs")
 try {
   if (values.help || cmd === "help") {
@@ -41,8 +42,9 @@ try {
     console.log("kjs check    Check Kotlin and TypeScript without publishing output.dir")
     console.log("kjs compile  Emit selected modules to cache and configured output.dir")
     console.log("kjs build    Build with Vite when configured, otherwise run compile")
+    console.log("--stock      Experimental unmodified Kotlin 2.5.0 compiler for check, compile, types, dev and build")
     console.log("kjs types [root] [--env NAME]  Prepare declarations and print tsconfig mappings for tsc")
-    console.log("kjs idea [root] [--prepare]  Launch IDEA 2026.3 with isolated kjs FIR support")
+    console.log("kjs idea [root] [--prepare]  Launch stock IDEA 2026.3 with the kjs plugin")
   } else if (cmd === "idea") {
     process.argv = [...process.argv.slice(0,2), "idea", resolve(dir), ...(values.prepare ? ["--prepare"] : [])]
     await import("../tool/idea-launch.mjs")

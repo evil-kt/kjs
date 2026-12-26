@@ -11,17 +11,21 @@ const info = JSON.parse(readFileSync(join(installedHome, mac ? "Resources/produc
 if (!info.buildNumber.startsWith("263.")) throw new Error("Set IDEA_HOME to the IDEA 2026.3 installation")
 const command = process.argv[2] ?? "build"
 const mode = ({"test-fir-klib":"test", "run-fir-klib":"run-klib"})[command] ?? command
-const arg = process.argv[3]
+// Keep the earlier archive location for pack:idea:stock. Every launch
+// uses the installed Kotlin plugin without adapting its compiler JARs.
+const stock = process.argv.includes("--stock")
+const arg = process.argv[3] === "--stock" ? undefined : process.argv[3]
 const prepareOnly = arg === "--prepare" || process.argv.includes("--prepare")
 const path = arg === "--prepare" ? undefined : arg
-const { sandboxHome } = await import("./idea-home.mjs")
 const { cacheRoot } = await import("../lib/toolchain.js")
-const home = mode === "build" ? installedHome : await sandboxHome(resolve(installedHome),info.buildNumber)
+const home = resolve(installedHome)
+console.log("[idea] stock IDEA and bundled Kotlin",home)
 const javaHome = join(home, "jbr", mac ? "Contents/Home" : "")
 const java = join(javaHome, "bin/java")
 const kotlinHome = join(home, "plugins/Kotlin/kotlinc")
 if (!["idea", "build", "run", "run-jso", "run-types", "run-klib", "test"].includes(mode)) throw new Error("Invalid IDEA mode " + mode)
 const test = mode === "test"
+const editorDemo = test && process.env.KJS_TEST_EDITOR==="1"
 const overlay = test && process.env.KJS_TEST_OVERLAY === "1"
 const bindings = test && process.env.KJS_TEST_BINDINGS === "1"
 const store = test && process.env.KJS_TEST_STORE === "1"
@@ -37,11 +41,12 @@ const typeSystem = mode === "run-types" || mode === "test" && process.env.KJS_TE
 const klib = command === "test-fir-klib" || mode === "run-klib" || test && process.env.KJS_TEST_KLIB === "1"
 const pkg = JSON.parse(readFileSync(join(root, "package.json")))
 const workspace = query ? mode+"-"+query : test && klib ? "klib" : test && typeSystem ? "types" : jso ? "jso" : environments ? "environments" : mode
-const work = mode === "idea" ? join(cacheRoot,"idea","workspace-"+info.buildNumber+"-"+pkg.version) : join(root, ".kjs/idea-" + workspace)
+const variant = "-stock"
+const work = mode === "idea" ? join(cacheRoot,"idea","workspace-"+info.buildNumber+"-"+pkg.version+variant) : join(root, ".kjs/idea-" + workspace+variant)
 const sandbox = join(work, "sandbox")
 const classes = join(work, "classes")
 const plugin = join(sandbox, "plugins/kjs")
-const release = join(root, "release", "kjs-idea-" + pkg.version + ".zip")
+const release = join(root, "release", stock ? (process.argv.includes("--store") ? "native-idea" : "stock-idea") : "", "kjs-idea-" + pkg.version + ".zip")
 const read = f => readFileSync(f, "utf8")
 function invoke(exe, args, options = {}) {
   const result = spawnSync(exe, args, { cwd: root, stdio: "inherit", ...options })
@@ -178,7 +183,7 @@ if (mode === "build") {
       if (!diagnostics && !store && !collections && !coroutines && !references && !bindings && !jso && !typeSystem && !environments)
         writeFileSync(join(project,"src/extra.js"),"export function additional() { return 1 }\n")
       if (store) {
-        writeFileSync(join(project,"src/reexport.ts"),'export { default as Catalog } from "./store.js"; export type { Book as Reading } from "./store.js"\n')
+        writeFileSync(join(project,"src/reexport.ts"),'export { default as Catalog } from "./store.js"; export type { Book as Reading, default as ReadCatalog } from "./store.js"\n')
         writeFileSync(join(project,"src/extra.ts"),'export interface More { readonly isbn: string }\nexport interface Book { readonly edition: string }\n')
       }
       if (typeSystem) {
@@ -207,6 +212,10 @@ fun invalid() = choose(false)
       if (candidate) cpSync(resolve(candidate),join(temp,pkg.name.slice(1).replace("/", "-")+"-"+pkg.version+".tgz"))
       else invoke("npm", ["pack", "--silent", "--pack-destination", temp])
       const sample = JSON.parse(read(join(demo, "package.json")))
+      if (editorDemo) {
+        cpSync(join(root,"examples/kvue-editor"),join(project,"editor"),{recursive:true})
+        sample.devDependencies["@kjs-example/kvue-editor"]="file:./editor"
+      }
       if (references && !live) {
         const {navigationFixture,navigationKotlin}=await import("../scripts/navigation-fixture.mjs")
         const library=join(temp,"catalog")

@@ -19,6 +19,8 @@ import { startInference } from "./service.mjs"
 import { startNavigation } from "./idea-navigation.mjs"
 import { documentAdapters, sourceProvider } from "./idea-references.mjs"
 import { referenceChannel } from "./idea-queries.mjs"
+import { editorPlugins, editorChannel } from "./editor-plugins.mjs"
+import { packageName } from "../lib/bindings.js"
 
 // A file with no exports has no exporter in K2JS's manifest. Give it an
 // empty IDE-only module on initial sync so a first unsaved public declaration has
@@ -86,6 +88,8 @@ export async function openIdeaProject(root, send, additions, messages) {
   const generation = randomUUID()
   const services = [], models = [], declarations = []
   const providers = []
+  const editors = new Map()
+  if (messages) services.push(editorChannel(messages,send,editors))
   const cache = join(root, ".kjs")
   mkdirSync(cache, { recursive: true })
   const work = mkdtempSync(join(cache, "idea-"))
@@ -112,6 +116,25 @@ export async function openIdeaProject(root, send, additions, messages) {
       const generated = join(next, sub, "kotlin")
       mkdirSync(generated, { recursive: true })
       cpSync(join(scratch, "bindings"), join(generated, "bindings"), { recursive: true })
+      const typeNames=api.typeNames ?? {}
+      for (const [file,text] of api.editorBindings ?? []) writeFileSync(join(generated,"bindings",file),text)
+      // A stock K2 session refines return types at calls, but cannot
+      // intercept member lookup on a binary-annotated external val. Route
+      // only the IDE copy through a private getter. Keep real KSP, IR and
+      // reverse declaration inputs untouched in scratch.
+      if (api.bindings?.length) {
+        for (const route of p.imports.entries.filter(e=>e.loader)) {
+          const symbols=api.bindings.filter(s=>s.alias===route.alias)
+          if (!symbols.length) continue
+          const lines=["package "+route.kotlin,""]
+          for (const [index,symbol] of symbols.entries()) {
+            const ref="__kjsView_"+route.alias+"_"+index
+            lines.push('private external fun '+ref+'(): @dev.kjs.JsView("'+symbol.view+'") dev.kjs.jsinfer',
+              "val "+packageName(symbol.export)+" get() = "+ref+"()")
+          }
+          writeFileSync(join(generated,"bindings/Npm_"+route.alias+".kt"),lines.join("\n")+"\n")
+        }
+      }
       if (components.length) cpSync(join(scratch, "generated"), join(generated, "components"), { recursive: true })
       const types = join(sub, basename(p.types))
       const routes = new Map(p.imports.entries.map(e=>[e.alias,e]))
@@ -135,7 +158,9 @@ export async function openIdeaProject(root, send, additions, messages) {
         followSymbolicLinks: false
       })))].filter(file => !included.has(file) && !active.some(other =>
         other !== p && other.roots.some(source => file.startsWith(source + sep))))
-      models.push({ advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
+      const editor=messages && editorPlugins(p,tools,process.env.KJS_EDITOR_BRIDGE)
+      if (editor) editors.set(p.name,editor)
+      models.push({ typeNames, editor:editor?.config, advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
         excluded, consumers, bridges, reverse,
         generated: join(output, sub, "kotlin"), libraries: tools.classpath.filter(lib => !modules.some(dep => dep.klib === lib)),
         options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},

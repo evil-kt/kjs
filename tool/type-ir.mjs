@@ -588,10 +588,12 @@ export function declarationPlan(program, file, { npm, contract, fixed, apiSymbol
       const parameters=generics(decl)
       const ref=nominalRef(symbol,parameters.slice(2).map(p=>node("param",p[1])))
       const meta=identity("type")
+      if (info.type.baseClass) meta.push(node("baseClass",info.type.baseClass))
+      if (info.value?.view && info.type.kind!=="class") meta.push(node("valueImport",info.module+"."+info.export))
       // Re-exports share their declaration, but an export type must never
       // acquire a constructor by sharing an ID with a value import.
       const previous=named.get(info.type.view)?.[2]
-      if (previous) meta.push(...previous.slice(2).filter(t=>t[0]==="constructor"))
+      if (previous) meta.push(...previous.slice(2).filter(t=>t[0]==="constructor" || t[0]==="valueImport"))
       named.set(info.type.view,node("named",info.type.view,meta,parameters,ref))
     }
     if (info.value?.view) {

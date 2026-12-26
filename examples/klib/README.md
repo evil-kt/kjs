@@ -44,6 +44,6 @@ npm ci
 npm run demo
 ```
 
-在消费端目录运行 `npx kjs idea`，由工具包准备 IDEA 2026.3 所需的 K2 副本和插件，再按[消费端说明](consumer/README.md)验证补全与读写。
+在消费端目录运行 `npx kjs idea`，由工具包为原版 IDEA 2026.3 准备插件与独立配置，再按[消费端说明](consumer/README.md)验证补全与读写。
 
 实现说明见 [TS 导出](../../docs/typescript-exports.md)和 [KLIB 投影索引](../../docs/klib-projections.md)。

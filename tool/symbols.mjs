@@ -66,6 +66,15 @@ export function tsSymbol(checker,entry,exported,root,owner) {
   const typeInfo = type ? {kind:isEnum?"enum":definition && ts.isClassDeclaration(definition)?"class":
     definition && ts.isTypeAliasDeclaration(definition)?"alias":"interface",
     params,view:shape("type"),primitive:isEnum ? undefined : primitive(checker.getDeclaredTypeOfSymbol(symbol))} : null
+  if (typeInfo?.kind==="class") {
+    const base=checker.getDeclaredTypeOfSymbol(symbol).getBaseTypes()?.[0]?.symbol
+    const source=base?.valueDeclaration
+    if (source && ts.isClassDeclaration(source) && !source.typeParameters?.length) {
+      const lib=relative(root,source.getSourceFile().fileName).split(sep).includes("node_modules")
+      const declarationId="decl_"+digest(lib?"npm":owner,declarationOrigin(source,root,base.name))
+      typeInfo.baseClass="row_"+digest(owner,declarationId,"type")
+    }
+  }
   let valueInfo = null
   if (value) {
     let t=checker.getTypeOfSymbolAtLocation(symbol,decl ?? file)
@@ -95,6 +104,23 @@ export function tsSymbol(checker,entry,exported,root,owner) {
       view:kind==="constructor" || kind==="object"?shape("value"):undefined}
   }
   return {...record,type:typeInfo,value:valueInfo,bindings:[]}
+}
+
+// A stock FIR session has a real classifier and, for a paired value,
+// its companion object. The CLI expands defaults before type resolution.
+// Kotlin reads the alias from source. FIR supplies all of its members.
+export function editorAlias(record,names,full=false) {
+  const type=record.type
+  if (!type || type.primitive || record.value && !record.value.view) return
+  const label=record.origin.split("#").at(-1).split(".").at(-1)
+  const token=identifier.test(label) ? label : "JsType"
+  const paired=!!record.value?.view
+  const args=type.params.map((_,i)=>"T"+i)
+  const arity=full?args.length:Math.min(args.length,Math.max(1,type.params.findLastIndex(p=>!p.optional)+1))
+  const parameters=arity ? "<"+args.slice(0,arity).join(", ")+">" : ""
+  names[type.view]=token
+  const pkg="dev.kjs.editor.named."+(paired?"runtime.":"")+type.view
+  return "typealias "+packageName(record.export)+parameters+" = "+pkg+"."+packageName(token)+parameters
 }
 
 export function symbolLines(record, ordinary) {

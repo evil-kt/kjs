@@ -115,7 +115,6 @@ class ProjectCompletion : CompletionContributor() {
             return
         }
         val choices = analyze(receiver) {
-            fun KaClassType.carrier() = classId.asSingleFqName().asString() == "dev.kjs.jsinfer"
             fun KaClassType.fields() = scope?.getCallableSignatures { true }
                 ?.filter { it.symbol is KaPropertySymbol }?.toList().orEmpty()
             val file = parameters.originalFile
@@ -138,7 +137,7 @@ class ProjectCompletion : CompletionContributor() {
                 val fields = callbackFields(receiver,registry) ?: return@analyze null
                 return@analyze outline(fields)
             }
-            if (type == null || !type.carrier()) return@analyze null
+            if (type == null) return@analyze null
             val id = type.key() ?: return@analyze null
             val row = registry.row(id)
             registry.invocation(id)?.let { candidates ->
@@ -151,14 +150,14 @@ class ProjectCompletion : CompletionContributor() {
             }
             // Asking K2 to build the 501 signatures of a wide record would
             // fetch unrelated deferred members. Read just the available outline.
-            if (row.parts.any { it.kind in setOf("pending","operator","operation","remoteMethod") })
+            if (type.classId.editorRow()!=null || row.parts.any { it.kind in setOf("pending","operator","operation","remoteMethod") })
                 return@analyze outline(row.parts)
             type.fields().map { member ->
                 val prop = member.symbol as KaPropertySymbol
                 val field = member.returnType as? KaClassType
                 val label = when {
                     field == null -> "TS"
-                    field.carrier() -> {
+                    field.key()!=null -> {
                         val child = field.key()?.let { registry.rows[it] }
                         field.key()?.let(registry.named::label) ?: if (child == null || child.parts.any { it.kind == "pending" }) "TS object"
                         else child.parts.map { it.text }.sorted().joinToString(", ","{ "," }",limit=4)

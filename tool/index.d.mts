@@ -49,9 +49,70 @@ export interface BindingContext {
   project(checker: ts.TypeChecker, type: ts.Type): TsType
   watchFile(path: string): void
 }
-/** Synchronous default export of a package's kjs.plugins entry. */
+export type EditorAnnotations = Readonly<Record<string,Readonly<Record<string,unknown>>>>
+export interface EditorType {
+  kind: "class"|"function"|"variable"|"dynamic"|"unresolved"|"star"
+  nullable?: boolean
+  package?: string
+  names?: string[]
+  name?: string
+  arguments?: EditorType[]
+  returns?: EditorType
+  receiver?: EditorType
+  suspend?: boolean
+}
+export interface EditorClass {
+  anchor:number
+  name:string
+  package:string
+  visibility:string
+  parameters:string[]
+  annotations:EditorAnnotations
+  properties:ReadonlyArray<{
+    name:string, anchor:number, annotations:EditorAnnotations, type:EditorType, mutable:boolean,
+    delegate?:{id?:string,parameters?:number,arguments:number,anchor:number}
+  }>
+}
+export interface EditorCall {
+  name:string
+  package:string
+  id?:string
+  declaration?:string
+  anchor:number
+  annotations:EditorAnnotations
+  parameters:string[]
+  arguments:ReadonlyArray<{
+    name?:string,anchor:number,nameAnchor?:number,annotations?:EditorAnnotations,
+    reference:boolean,variable?:string,isVal?:boolean
+  }>
+  ownerAnnotations:EditorAnnotations
+  direct:boolean
+  capturesLocal:boolean
+  parentResolved?:boolean
+  parentParameter?:string
+  parentResult?:string
+}
+/** Anchor numbers are opaque handles valid only in this request. */
+export interface EditorResult {
+  files?:ReadonlyArray<{owner:number,package:string,file:string,source:string,
+    classifiers:string[],callables:string[],origins?:Record<string,number>}>
+  diagnostics?:ReadonlyArray<{anchor:number,code:string,message:string,severity?:"ERROR"|"WARNING"}>
+  links?:ReadonlyArray<{from:number,to:number}>
+}
+export interface EditorPlugin {
+  version:1
+  annotations:string[]
+  callAnnotations?:string[]
+  project(snapshot:{classes:readonly EditorClass[],calls:readonly EditorCall[]},ctx:{
+    signal:AbortSignal
+    /** Static Map method on a version 1 bridge in the enabled processor classpath. */
+    invoke(owner:string, method:string, data:Record<string,unknown>):Promise<unknown>
+  }):EditorResult|Promise<EditorResult>
+}
+/** Synchronous binding hooks. Only editor.project can be asynchronous. */
 export interface BindingPlugin {
   name: string
+  editor?:EditorPlugin
   resolveId?(request: {specifier:string,root:string,roots:readonly string[],environment:string,resolved?:string}):
     string | {file:string, runtime?: `virtual:${string}`} | undefined
   load?(ctx: BindingContext): {exports: Record<string, Pick<TsSymbol,"valueType"|"metadata">>}

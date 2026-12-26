@@ -84,7 +84,7 @@ internal fun formatLabel(text: String, suffix: String = "!"): String =
 
 ## 用 IntelliJ IDEA 编辑
 
-安装 npm 依赖后运行 `npx kjs idea`。工具包用 IDEA 2026.3 的独立副本打开工程并加载配套 Kotlin 插件。请只信任你认可的工程，确认后等待首次导入和 KSP 完成。无需先启动 Vite。
+安装 npm 依赖后运行 `npx kjs idea`。工具包用 IDEA 2026.3 的原始安装打开工程，并在独立配置中加载 kjs 插件。请只信任你认可的工程，确认后等待首次导入和 KSP 完成。无需先启动 Vite。
 
 在 `BookCard.kt` 中输入 `book.` 可补全图书的六个属性。在 `Shelf.kt` 的 `select` 回调中，`book.` 只会提示已选择的字段。把 `arrayOf("key")` 改成 `arrayOf("key", "title")` 后可直接使用 `book.title`。`reading(bookKey).` 应提示 `current`、`progress`、`save`。
 

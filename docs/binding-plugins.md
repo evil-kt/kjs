@@ -27,6 +27,8 @@ holder.value(
 
 Vue 的 Props 要求 `book: Book`，可选 `disabled: boolean`。事件 `select: [book: Book]` 投影成可选的 `onSelect: (Book) -> Unit`。`Book` 来自 [catalog.ts](../examples/vue-bindings/src/catalog.ts)，其 `number` 类型的 `id` 在 Kotlin 中为 `Double`。
 
+同一个 npm 插件还可以通过 `editor.project` 为 IDEA 的 Kotlin 源码贡献声明、诊断和导航，详见[原版 IDEA 书架实验](stock-idea.md)。
+
 ## 插件注册
 
 [示例适配包](../examples/vue-bindings/adapter/package.json) 通过 `package.json` 中的 `kjs` 元数据注册两个入口。

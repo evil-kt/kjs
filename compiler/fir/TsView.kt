@@ -106,7 +106,7 @@ internal data class TsView(val id: String, val registry: TypeProjection) : ConeA
 
 // A source class can be mentioned in a return type before its properties
 // have resolved. Retain its Kotlin identity without guessing a JS shape.
-private fun ConeTypeProjection.viewArgument(session: FirSession?): TsType? {
+internal fun ConeTypeProjection.viewArgument(session: FirSession?): TsType? {
     val value = type ?: return TsType("unknown")
     return try { typed(value,session) }
     catch (_: IllegalArgumentException) {
@@ -118,11 +118,30 @@ private fun ConeTypeProjection.viewArgument(session: FirSession?): TsType? {
 }
 
 internal fun ConeKotlinType.effectiveView(registry: TypeProjection? = null, session: FirSession? = null): TsView? {
+    if (registry!=null) editorKey(registry,session)?.let { return TsView(it,registry) }
     val view = attributes[TsView::class] ?: registry?.let { r -> rawViewKey()?.let { TsView(it,r) } } ?: return null
     val args = abbreviatedType?.typeArguments ?: return view
     if (args.isEmpty() || !view.registry.named.generic(view.id)) return view
     val types = args.map { it.viewArgument(session) ?: TsType("unknown") }
     return TsView(view.registry.named.specialize(view.id,types),view.registry)
+}
+
+internal const val EDITOR_TYPES = "dev.kjs.editor.named."
+internal fun ClassId.editorRow():String? {
+    val pkg=packageFqName.asString()
+    if (!pkg.startsWith(EDITOR_TYPES)) return null
+    return pkg.substringAfterLast('.').takeIf(rowKey::matches)
+}
+
+internal fun ConeKotlinType.editorKey(registry:TypeProjection,session:FirSession?=null):String? {
+    val id=classId ?: return null
+    val key=id.editorRow() ?: return null
+    if (id.isNestedClass) return registry.named.valueFor(key)
+    if (!registry.named.generic(key)) return key
+    val args=typeArguments.map { arg->
+        arg.type?.editorKey(registry,session)?.let { TsType("shape",it) } ?: arg.viewArgument(session) ?: TsType("unknown")
+    }
+    return registry.named.specialize(key,args+registry.named.arguments(key,args).orEmpty())
 }
 
 internal fun ConeKotlinType.viewKey(registry: TypeProjection? = null): String? =
@@ -135,6 +154,8 @@ private fun FirAnnotation.sourceRow(): String? = source?.text?.toString()?.let {
 
 private fun ConeKotlinType.rawViewKey(): String? {
     val id = classId ?: return null
+    if (!id.packageFqName.isRoot && id.packageFqName.parent().asString()=="dev.kjs.editor" && id.shortClassName==inferId.shortClassName)
+        return id.packageFqName.shortName().asString().takeIf(rowKey::matches)
     if (id.packageFqName.asString() == LEGACY_PROJECTIONS) return id.shortClassName.asString()
     if (id != inferId) return null
     // IDEA library sessions may retain only the binary type annotation.
@@ -230,15 +251,16 @@ fun nullableUnion(original: List<ConeAttribute<*>>, types: List<KotlinTypeMarker
 
 internal data class MemberKey(val id: String, val action: String = "") : GeneratedDeclarationKey()
 internal fun FirCallableSymbol<*>.rowKeyOrNull(): String? {
-    val cls = callableId?.classId ?: return null
+    val cls = callableId?.classId ?: return ((fir.origin as? FirDeclarationOrigin.Plugin)?.key as? MemberKey)?.id
     if (cls.packageFqName.asString() == LEGACY_PROJECTIONS) return cls.shortClassName.asString()
-    if (cls != inferId) return null
+    if (cls != inferId && cls.editorRow()==null) return null
     return ((fir.origin as? FirDeclarationOrigin.Plugin)?.key as? MemberKey)?.id
 }
 
 private object ScopeKey : ScopeSessionKey<Pair<FirTypeScope,TsView>,RowScope>()
-private class RowScope(private val base: FirTypeScope, private val session: FirSession, val view: TsView) : FirDelegatingTypeScope(base) {
-    private val owner by lazy { session.symbolProvider.getClassLikeSymbolByClassId(inferId) as FirRegularClassSymbol }
+internal class RowScope(private val base: FirTypeScope, private val session: FirSession, val view: TsView,
+                        private val declaredOwner:FirRegularClassSymbol?=null) : FirDelegatingTypeScope(base) {
+    private val owner by lazy { declaredOwner ?: session.symbolProvider.getClassLikeSymbolByClassId(inferId) as FirRegularClassSymbol }
     private val types = session.tsTypes()
     private val registry = view.registry
     private val fields by lazy { registry.row(view.id).parts.associateBy { Name.identifier(it.text) } }
@@ -260,7 +282,7 @@ private class RowScope(private val base: FirTypeScope, private val session: FirS
         if (f.kind in setOf("operator","operation","remoteMethod")) return
         processor(props.computeIfAbsent(name) {
             with(types) {
-                createMemberProperty(owner,key,name,type(f.readType(),registry).asProjectedMember(),
+                createMemberProperty(owner,key,name,type(f.readType(),registry,declaredOwner).asProjectedMember(),
                     isVal = !f.writable,hasBackingField = false) {
                     modality = Modality.ABSTRACT
                     status { isExternal = true }

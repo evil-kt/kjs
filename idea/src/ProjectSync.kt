@@ -56,11 +56,8 @@ import com.intellij.ide.util.PropertiesComponent
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-class ProjectRegistrar : QueryRegistrar() {
-    private val enabled = IdeaHooks.install()
-
+class ProjectRegistrar : QueryRegistrar(true) {
     internal override fun client(session: FirSession): Inference? {
-        if (!enabled) return null
         val source = session as? LLFirSession ?: return null
         val project = source.project
         if (project.isDisposed) return null
@@ -116,6 +113,7 @@ class SyncAction : AnAction() {
 @Service(Service.Level.PROJECT)
 internal class ProjectSync(private val project: Project, private val scope: CoroutineScope) : Disposable {
     val references = SourceReferences(project,scope)
+    val projections = EditorProjections(project,scope)
     val live = LiveDeclarations(project,scope,references)
     private val lock = Mutex()
     private val log = logger<ProjectSync>()
@@ -143,6 +141,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         schedule(root,0)
     }
     @Volatile private var models: List<IdeaModel> = emptyList()
+    fun hasProjections(path:String)=clients.values.any { it!=null } && models.any { model->model.kotlinFiles.any { it.path==path } }
     @Volatile private var clients: Map<String, Inference?> = emptyMap()
     @Volatile private var hints = emptyMap<String,Map<String,List<CallHint>>>()
     fun hintsFor(module:String?):Map<String,List<CallHint>> {
@@ -206,6 +205,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 override fun documentChanged(event: DocumentEvent) {
                     val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
                     references.edited(file.path)
+                    projections.edited(file.path)
                     if (file.extension != "kt" || models.none { model -> model.kotlinFiles.any { it.path == file.path } }) return
                     live.edited(file.path)
                     schedule(root, 650, editorOnly = true)
@@ -338,7 +338,6 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
         val pkg = manifest(root)
         if (!isProject(root)) return
-        check(IdeaHooks.install()) { "This kjs version requires the FIR runtime. Launch the project with npx kjs idea." }
         val tool = "@evil-kt/kjs"
         val dependencies = listOf("dependencies","devDependencies","optionalDependencies")
             .mapNotNull { pkg.getAsJsonObject(it) }
@@ -361,6 +360,9 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             environment()["KJS_OFFLINE"] = "1"
             environment()["KJS_IDEA_NAVIGATION"] = "1"
             environment()["KJS_IDEA_REFERENCES"] = "1"
+            environment()["KJS_EDITOR_JAVA"] = File(System.getProperty("java.home"),"bin/java").absolutePath
+            environment()["KJS_EDITOR_BRIDGE"] = listOf(EditorBridge::class.java,JsonObject::class.java)
+                .joinToString(File.pathSeparator) { com.intellij.util.PathUtil.getJarPathForClass(it) }
             environment().remove("KJS_IDEA_IMPORTS")
             if (extra.isNotEmpty()) environment()["KJS_IDEA_IMPORTS"] = "1"
             (requestedEnvironment ?: PropertiesComponent.getInstance(project).getValue(ENV_KEY))
@@ -428,6 +430,13 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     item.getAsJsonArray("modules")?.map { it.asString }.orEmpty(), files("excluded"),
                     item.get("outputDir")?.let { File(it.asString) })
             }
+            val packages=nextModels.map { item->
+                val sources=item.kotlinFiles.mapNotNull { fs.refreshAndFindFileByIoFile(it) }
+                readAction {
+                    val manager=com.intellij.psi.PsiManager.getInstance(project)
+                    sources.mapNotNull { (manager.findFile(it) as? org.jetbrains.kotlin.psi.KtFile)?.packageFqName?.asString() }.toSet()
+                }
+            }
             val tips=records.map(::readHints)
             val exports=records.map { record ->
                 record.getAsJsonArray("npmValues")?.map { item ->
@@ -454,7 +463,9 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         val module = current.install(project, index == 0, previous)
                         installed[current.name] = module
                         mappings[module.name] = records[index]["socket"]?.let {
-                            Inference(it.asString, checkCancelled = { com.intellij.openapi.progress.ProgressManager.checkCanceled() })
+                            Inference(it.asString, packages=packages[index],
+                                editorNames=records[index].getAsJsonObject("typeNames")?.entrySet()?.associate { e->e.key to e.value.asString }.orEmpty(),
+                                checkCancelled = { com.intellij.openapi.progress.ProgressManager.checkCanceled() })
                         }
                     }
                     for ((index,current) in nextModels.withIndex()) {
@@ -467,6 +478,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     clients = mappings
                     models = nextModels
                     references.install(child,records)
+                    projections.install(child,records)
                     live.reset(child,records.filter { it["reverse"]?.asBoolean==true }.flatMapTo(linkedSetOf()) { r ->
                         listOf("files","consumers").flatMap { key -> r.getAsJsonArray(key).map { it.asString } }
                     })
@@ -494,6 +506,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         when (event["event"].asString) {
                             "referencesReady" -> references.start(child)
                             "references" -> references.accept(child,event)
+                            "editor" -> projections.accept(child,event)
                             "navigate" -> {
                                 try { navigate(child,event) }
                                 catch (e: CancellationException) { throw e }
@@ -570,6 +583,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         notice?.expire()
         notice=null
         live.reset()
+        projections.clear()
         references.reset()
         editorImports = emptyMap()
         hints = emptyMap()
