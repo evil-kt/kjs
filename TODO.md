@@ -186,7 +186,7 @@
 - [x] **TYPE-07 · P1** 扩展 KL-02、KL-03 的 KLIB 类型契约，跨进程恢复命名声明、依赖引用、实参与调用能力。
 - [x] **TYPE-08 · P1** 在 `.d.mts` 中恢复可公开引用的原始 TS 类型、泛型和别名。用独立 TS 6 消费端验证推导、错误检查和无内部标记泄漏。
 
-[独立原版编译器实验](docs/stock-compiler.md)已在 Kotlin 2.5.0 上用 `native-store` 验证 FIR 视图、JS 链接、KLIB 消费与增量更新。[#63](https://github.com/evil-kt/kjs/issues/63) 已经移除标准库制包的编译器覆盖层。[#64](https://github.com/evil-kt/kjs/issues/64) 覆盖跨 KLIB 类属性、嵌套集合存储和数组扩容边界。[#65](https://github.com/evil-kt/kjs/issues/65) 统一 JS 后端阶段。[#66](https://github.com/evil-kt/kjs/issues/66) 统一按入口模块隔离自动导出。[#67](https://github.com/evil-kt/kjs/issues/67) 将协程互操作迁入共用 IR 转换。[#68](https://github.com/evil-kt/kjs/issues/68) 通过 IR 和原生 JS AST 内联生成对象字面量。全局切换前仍需完成 [#69](https://github.com/evil-kt/kjs/issues/69) 的全量回归与前端覆盖层清理。
+[原版编译器](docs/stock-compiler.md)已成为默认路径，在 Kotlin 2.5.0 上用 `native-store` 验证 FIR 视图、JS 链接、KLIB 消费与增量更新。[#63](https://github.com/evil-kt/kjs/issues/63) 已经移除标准库制包的编译器覆盖层。[#64](https://github.com/evil-kt/kjs/issues/64) 覆盖跨 KLIB 类属性、嵌套集合存储和数组扩容边界。[#65](https://github.com/evil-kt/kjs/issues/65) 统一 JS 后端阶段。[#66](https://github.com/evil-kt/kjs/issues/66) 统一按入口模块隔离自动导出。[#67](https://github.com/evil-kt/kjs/issues/67) 将协程互操作迁入共用 IR 转换。[#68](https://github.com/evil-kt/kjs/issues/68) 通过 IR 和原生 JS AST 内联生成对象字面量。[#69](https://github.com/evil-kt/kjs/issues/69) 删除前端覆盖层，统一 CLI、Vite 和 IDEA 的 FIR 视图，保留 2.4.21 独立编译和 2.5.0 常驻编译的版本适配。
 
 ### 阶段五 JavaScript class 完整投影
 
