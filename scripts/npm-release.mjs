@@ -140,7 +140,8 @@ async function verify() {
     const installed=join(app,"node_modules",pkg.name)
     assert.ok(!lstatSync(installed).isSymbolicLink())
     assert.equal(json(join(installed,"package.json")).version,pkg.version)
-    const schema=json(join(app,"kotlin.json")).$schema
+    const {$schema:schema,platform}=json(join(app,"kotlin.json"))
+    assert.deepEqual(platform,["kotlin","es"])
     assert.equal(schema,"./node_modules/@evil-kt/kjs/schemas/kotlin.schema.json")
     const run=(file,...args)=>execFileSync(file,args,{cwd:app,encoding:"utf8",stdio:["ignore","pipe","inherit"],
       env:{...process.env,NODE_PATH:""}})
