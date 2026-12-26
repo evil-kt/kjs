@@ -18,7 +18,7 @@ npm run pack:idea:stock
 
 ## 原版 K2 的类型能力
 
-[EditorViews](../idea/src/EditorViews.kt) 按 FIR Session 和 `TsView` 建立按需使用的匿名视图符号，用自有作用域交给原有成员查询逻辑。它们不注册成公开 Kotlin 类，也不进入 KLIB、JS 或 TypeScript 声明。对于直接导入的组件值，[IDEA 导入器](../tool/idea.mjs)只在 IDE 的绑定副本中使用私有函数返回值触发 K2 的调用细化，真实构建和 KSP 输入保持原样。
+这组符号和作用域也用于[独立编译器实验](stock-compiler.md)。[EditorViews](../compiler/fir/EditorViews.kt) 按 FIR Session 和 `TsView` 建立按需使用的匿名视图符号，用自有作用域交给原有成员查询逻辑。它们不注册成公开 Kotlin 类，也不进入 KLIB、JS 或 TypeScript 声明。对于直接导入的组件值，[IDEA 导入器](../tool/idea.mjs)只在 IDE 的绑定副本中使用私有函数返回值触发 K2 的调用细化，真实构建和 KSP 输入保持原样。
 
 书架中的 `findBook`、`reading`、`select`、TS 回调和成员补全，`jso` 嵌套读写、Vue SFC 组件在变量和泛型容器中的调用都可以单独验证。
 

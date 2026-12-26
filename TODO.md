@@ -186,6 +186,8 @@
 - [x] **TYPE-07 · P1** 扩展 KL-02、KL-03 的 KLIB 类型契约，跨进程恢复命名声明、依赖引用、实参与调用能力。
 - [x] **TYPE-08 · P1** 在 `.d.mts` 中恢复可公开引用的原始 TS 类型、泛型和别名。用独立 TS 6 消费端验证推导、错误检查和无内部标记泄漏。
 
+[独立原版编译器实验](docs/stock-compiler.md)已在 Kotlin 2.5.0 上用 `native-store` 验证 FIR 视图、JS 链接、KLIB 消费与增量更新。全局切换前仍需处理跨 KLIB 属性、集合存储标记、协程边界、依赖导出隔离和标准库的独立打包流程。
+
 ### 阶段五 JavaScript class 完整投影
 
 **用户导入的 JS / TS class 全部走 `TsType`。** 不按复杂度分流到 `external class`。ARR-01 使用的 `JsArray` 属于标准库的平台实现。运行时保留真实构造器和实例，IR 无需维护独立 TS 类型身份。

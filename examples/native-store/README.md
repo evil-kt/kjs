@@ -19,4 +19,6 @@ check(books[0].title == "FIR")
 - [consumer.ts](src/consumer.ts) 从生成的声明检查 `edit` 的输入和返回值。[run.mjs](run.mjs) 验证实际 JS 引用与原型。
 - 补全 `page.current.`、`store.`、`Store.` 和 `typed.` 时，接收者决定候选。仓库根目录的 `npm run test:idea:store` 会在临时工程额外验证未保存的导入和重导出导航。
 
+在包含原版编译器实验的开发分支，使用 `npx kjs compile --stock --force && node run.mjs` 验证 Kotlin 2.5.0 的无补丁路径。在仓库根目录执行 `npm run test:store:stock` 可同时对照默认编译器、负例、Vite 增量更新和仅有 KLIB 的下游工程。范围与限制见 `docs/stock-compiler.md`。
+
 详见 kjs 仓库的 `docs/named-types.md` 与 `docs/native-interop.md`。

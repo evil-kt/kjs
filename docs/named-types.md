@@ -26,7 +26,7 @@ fun selected(book: JsBook): String = Store.create(book).get("title")
 | [KotlinBinding](../compiler/fir/KotlinBinding.kt) | 给接收者增加插件指定的 Kotlin 调用形式。符号和运行时对象仍各自独立，两个同形组件可以复用一份调用契约 |
 | [IR 降低](../compiler/fir/LowerJsMembers.kt) | 保留真实 JS 接收者，区分 `new`、普通调用、方法调用、属性读写和 `instanceof`。构造器与参数只求值一次 |
 
-同一个 class 同时提供命名类型和构造器值。独立编译器为类型生成指向带有 `@JsView` 的共享 `jsinfer` 的 typealias，为值生成外部引用。IDEA 使用 FIR 类型符号和伴生对象表达这两个空间。类型专用的导出没有运行时引用。命名空间值可以访问 `Catalog.load()`，星号导入则在当前 Kotlin 文件内引入模块的候选。
+同一个 class 同时提供命名类型和构造器值。默认 CLI 路径为类型生成指向带有 `@JsView` 的共享 `jsinfer` 的 typealias，为值生成外部引用。IDEA 和 [原版 Kotlin 2.5.0 编译实验](stock-compiler.md)使用 FIR 类型符号和伴生对象表达这两个空间。类型专用的导出没有运行时引用。命名空间值可以访问 `Catalog.load()`，星号导入则在当前 Kotlin 文件内引入模块的候选。
 
 ## 检查规则
 
@@ -43,15 +43,17 @@ fun selected(book: JsBook): String = Store.create(book).get("title")
 
 ### 编辑器
 
-- [IDEA 绑定](../tool/symbols.mjs)将具名别名指向由 [FIR 声明生成扩展](../idea/src/EditorDeclarations.kt)提供的符号。`Store<T>` 的类型参数参与 K2 替换。伴生对象提供构造、静态方法和构造器值，实例作用域按接收者的实际参数推断 `get`。同源的 `export type` 不能凭空获得构造器。原生 K2 仍会拒绝对纯接口和已擦除的具体泛型实参做运行时判断。
-- [结构兼容检查](../idea/src/EditorSupertypes.kt)只为满足 TS 读写契约的普通 Kotlin 类建立编辑期类型关系。简单接口的字段由使用方包内的 FIR 扩展属性提供，原 Kotlin 数据类无需添加 `override` 或可选属性。可写属性还要通过反向写入检查。`@JsName` 字符串、`@JsIgnore`、可见性和 setter 参与匹配。
-- [匿名视图](../idea/src/EditorViews.kt)通过会话内的符号和作用域提供成员，保留可空访问及小记录的单字段公共视图。[编辑器提示](../idea/src/ProjectionHints.kt)在原生 K2 诊断以外附加 TS 字段路径和可读差异。原始诊断和修复仍由 Kotlin 插件提供。
+- [IDEA 绑定](../tool/symbols.mjs)将具名别名指向由 [FIR 声明生成扩展](../compiler/fir/EditorDeclarations.kt)提供的符号。`Store<T>` 的类型参数参与 K2 替换。伴生对象提供构造、静态方法和构造器值，实例作用域按接收者的实际参数推断 `get`。同源的 `export type` 不能凭空获得构造器。原生 K2 仍会拒绝对纯接口和已擦除的具体泛型实参做运行时判断。
+- [结构兼容检查](../compiler/fir/EditorSupertypes.kt)只为满足 TS 读写契约的普通 Kotlin 类建立编辑期类型关系。简单接口的字段由使用方包内的 FIR 扩展属性提供，原 Kotlin 数据类无需添加 `override` 或可选属性。可写属性还要通过反向写入检查。`@JsName` 字符串、`@JsIgnore`、可见性和 setter 参与匹配。
+- [匿名视图](../compiler/fir/EditorViews.kt)通过会话内的符号和作用域提供成员，保留可空访问及小记录的单字段公共视图。[编辑器提示](../idea/src/ProjectionHints.kt)在原生 K2 诊断以外附加 TS 字段路径和可读差异。原始诊断和修复仍由 Kotlin 插件提供。
 - 结构匹配限于非泛型、无额外父类、具有可解析显式属性类型的本地类和已知的有限记录。匿名公共视图只为至多 32 个字段的普通记录建立，未实现任意字段子集的结构格。TS 默认类型参数使用固定的常用参数个数，支持 `Ref<T, S = T>` 的单参数形式，并未覆盖同一别名同时使用所有可选参数个数的情况。复杂条件别名、特殊类型运算和跨模块赋值仍应通过 `kjs check` 复核。
 - 当前依赖 Kotlin FIR 版本相关的声明生成 API 和伴生对象归属信息。测试针对 IDEA 2026.3（263 系列），升级宿主时需重新验收。
 
 ### 独立编译器
 
-[覆盖层](../compiler/overlay/Overlay.kt)只在独立 Kotlin 编译器的工作目录生成匹配现有 K2 方法签名的类。它不读取或重写 IDE 内置 Kotlin JAR。下表描述 CLI 编译路径。
+`kjs compile --stock` 在独立 JVM 内复用上述符号和作用域。`npm run test:store:stock` 对照两条路径的业务 JS、声明文件和 KLIB 投影索引，并检查编译器类的实际加载来源。范围与限制见[原版编译器实验](stock-compiler.md)。
+
+默认路径的[覆盖层](../compiler/overlay/Overlay.kt)只在独立 Kotlin 编译器的工作目录生成匹配现有 K2 方法签名的类。它不读取或重写 IDE 内置 Kotlin JAR。下表描述 CLI 编译路径。
 
 | 适配位置 | 目的 |
 | --- | --- |

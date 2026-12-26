@@ -95,7 +95,9 @@ val id: Double = read(row, SummaryKey.id)
 
 ## 独立实验 · FIR 结构类型与编译器补丁
 
-[FIR 结构类型实验](experiments/fir-types/README.md)比较共享 `jsinfer` 加类型属性和新增 Cone 类型分支。用 `node experiments/fir-types/run.mjs --matrix` 运行结构赋值、泛型、成员查找、可空合并、KLIB 和 JS 链接对照。这些补丁已由正式编译器和 IDE 启动器加载。
+[FIR 结构类型实验](experiments/fir-types/README.md)比较共享 `jsinfer` 加类型属性和新增 Cone 类型分支。用 `node experiments/fir-types/run.mjs --matrix` 运行结构赋值、泛型、成员查找、可空合并、KLIB 和 JS 链接对照。默认 CLI 使用兼容覆盖层。IDEA 直接使用原版 K2。
+
+[独立编译器与原版 K2](docs/stock-compiler.md)复用 IDEA 的 FIR 自有符号和作用域。执行 `npm run test:store:stock` 对照 `native-store` 的 Kotlin 类型检查、业务 JS、TS 声明、KLIB 投影、JVM 类加载来源和 Vite 增量更新。
 
 [IDEA 双 npm 包实验](experiments/fir-types/idea/README.md)用 `npm run idea:fir-klib` 启动隔离的交互工程。`npm run test:idea:fir-klib` 在全新安装中移开 TS 声明，检查 18 处补全、结构赋值、判空和诊断。日常 IDEA 安装保持不变。
 

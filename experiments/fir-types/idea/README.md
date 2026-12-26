@@ -50,7 +50,7 @@ npm run pack:fir-klib
 ## 原版 K2 接入
 
 - [启动器](../../../tool/idea-launch.mjs)使用安装目录中的原始 IDEA 和 Kotlin 插件，仅隔离配置、索引和 kjs 插件。
-- [EditorViews](../../../idea/src/EditorViews.kt)根据接收者创建匿名视图。[EditorDeclarations](../../../idea/src/EditorDeclarations.kt)提供具名类型符号与静态调用入口。
+- [EditorViews](../../../compiler/fir/EditorViews.kt)根据接收者创建匿名视图。[EditorDeclarations](../../../compiler/fir/EditorDeclarations.kt)提供具名类型符号与静态调用入口。
 - CLI 与 IDEA 共用 [TsType](../../../compiler/fir/TypeModel.kt)、[TsView](../../../compiler/fir/TsView.kt) 和 [KLIB v2](../../../docs/klib-projections.md)。二进制注解关联当前模块或依赖的结构记录。
 - IDEA 的库会话可能只携带类型注解。使用方从 [类型注解](../../../compiler/fir/TsView.kt) 和依赖索引中恢复接收者的视图，无需生产模块的项目服务或源码。
 - [补全贡献器](../../../idea/src/ProjectCompletion.kt)从实际接收者的作用域取得字段。对于宽对象、方法和运算符，它先读取现有类型表中的概要，避免补全强制展开无关字段。
