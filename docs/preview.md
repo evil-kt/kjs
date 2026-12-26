@@ -69,3 +69,9 @@ KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno node --test integration/registr
 npm 11.21.3、pnpm 10.34.10、Yarn 4.19.0、Bun 1.3.6、Deno 2.9.10 五项通过。CLI 均由 Node 执行。每个管理器使用隔离的主目录、空运行时缓存和独立的本机认证镜像，复用编译器与 JRE。先按工程配置只获取标准库，再显式指定管理器并启用协程。精确版本和每个文件的 SHA-256 均与 CLI 内的锁一致。
 
 五组都验证了离线恢复链接、损坏文件报错、离线零新增请求和清单、锁文件、镜像配置原样保留。npm 还覆盖了错误认证被拒与恢复，输出不包含测试令牌和镜像 URL。
+
+## PRE-06 IDEA 原生工程
+
+在已设置 `IDEA_HOME` 的环境执行 `node --test integration/preview/idea.test.mjs`。使用 IntelliJ IDEA 2026.3（263.7307.200）、自带的 Kotlin K2 与 TypeScript 服务。在仓库外安装候选包，逐文件对照插件、FIR 和开发编译器输入。运行候选 CLI 的 `kjs idea --prepare` 后，隔离的无头 IDEA 实例加载同一插件源码和测试入口，禁用 Gradle 插件。书架、引用示例与实时编辑分别从新的临时目录导入，不启动 Vite。
+
+三组场景全部通过。关闭缺 Vue 的通知后未自动安装，手动恢复并同步后，`ref` 自动导入、参数信息和快速文档就绪。`Book.title` 在 Kotlin、JS、TS 和 Vue 间的跳转、重命名、撤销和重做通过，提交给 CLI 的重命名结果同样通过检查。同步编辑 Kotlin 和 TS 时，迟到的成功与错误响应均被丢弃。连续 20 次编辑、属性与函数增删、改类型、撤销和保存后的 CLI 诊断均符合预期。
