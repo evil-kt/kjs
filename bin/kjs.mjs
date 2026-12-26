@@ -29,6 +29,9 @@ try {
     console.log("kjs --version")
     console.log("kjs <init|deps|env|setup|idea|types|check|compile|dev|build|preview|vite> [root] [--env NAME] [--offline] [--force] [--host HOST] [--port PORT]")
     console.log("kjs init [root] [--platform NAME]... [--kotlin-version VERSION]")
+    console.log("kjs env [root] [--env NAME]  Show resolved settings, inputs, platforms and dependencies")
+    console.log("New project: kotlin + es. Omitted platform in kotlin.json: none.")
+    console.log("Defaults: app, src/**/*.kt, library, managed runtime, ES2015 ESM, declarations on, source maps off")
     console.log("kjs check    Check Kotlin and TypeScript without publishing output.dir")
     console.log("kjs compile  Emit selected modules to cache and configured output.dir")
     console.log("kjs build    Build with Vite when configured, otherwise run compile")
@@ -44,7 +47,7 @@ try {
     console.log(initialize(resolve(dir), config) ? "[kjs] Created kotlin.json" : "[kjs] Keeping existing kotlin.json")
   } else {
     const root = projectRoot(dir)
-    const { environmentsAt, selectProject, sources } = await import("../tool/project.mjs")
+    const { environmentsAt, selectProject, sources, environmentSettings } = await import("../tool/project.mjs")
     const env = values.env
     const opts = { env, force: values.force, all: !env }
     if (cmd === "deps" && !existsSync(join(root, "kotlin.json"))) {
@@ -58,9 +61,7 @@ try {
       const graph = environmentsAt(root, { inspect: true })
       const chosen = env ? [selectProject(graph, env)] : graph
       const data = chosen.map(p => cmd === "deps" ? { name: p.name, packages: p.tools.packages } : {
-        name: p.name, platforms: p.platform.names, ...sources(p, { allowEmpty: true }),
-        dependsOn: p.dependsOn, friends: p.friends, output: p.outputDir ?? p.output, kind: p.kind,
-        packageManager:manager, perFile:p.perFile,
+        ...environmentSettings(p), ...sources(p, { allowEmpty: true }), packageManager:manager,
         runtimeLibraries: {
           ...(p.tools.platforms.includes("kotlin") ? {stdlib: {
             ...(p.tools.sharedStdlib ? {package:p.tools.sharedStdlib.name} : {}), version:p.tools.sharedStdlib?.version ??
@@ -68,7 +69,7 @@ try {
           }} : {}),
           ...(p.tools.coroutines ? {coroutines:runtimeVersions.coroutines} : {})
         },
-        inputs: p.watches, types: p.platform.types, typescript: { fallback: p.fallback }, options: p.tools.compilerOptions,
+        inputs: p.watches, types: p.platform.types,
         libraries: p.tools.platformLibraries, packages: p.tools.packages })
       console.log(JSON.stringify(cmd === "deps" && chosen.length === 1 ? data[0].packages : data, null, 2))
     } else if (cmd === "types") {

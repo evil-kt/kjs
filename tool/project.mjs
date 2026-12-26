@@ -210,6 +210,17 @@ export function environmentsAt(path, { dev = false, inspect = false, aliases, ty
   return ordered
 }
 
+// Shared serializable settings for CLI inspection and IDE import.
+export function environmentSettings(p) {
+  return {
+    name:p.name, module:p.module, include:p.include, exclude:p.exclude, platforms:p.platform.names,
+    kind:p.kind, output:p.outputDir ?? p.output, perFile:p.perFile, runtime:p.tools.runtime,
+    kotlinVersion:p.tools.kotlin, coroutines:!!p.tools.coroutines, projection:p.tools.projection,
+    options:p.tools.compilerOptions, typescript:{ fallback:p.fallback, config:p.tsconfig },
+    dependsOn:p.dependsOn, friends:p.friends
+  }
+}
+
 export function selectProject(projects, name) {
   const p = name ? projects.find(p => p.name === name) : projects.find(p => p.name === "app") ??
     projects.find(p => p.kind === "library" && p.tools.platforms.includes("browser")) ??
