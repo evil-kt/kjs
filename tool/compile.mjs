@@ -93,7 +93,8 @@ export function fingerprint(project, kotlin, api) {
   }
   for (const file of ["toolchain.lock.json", "package.json", "lib/kotlin.js", "lib/toolchain.js", "lib/packages.js", "tool/compiler.mjs",
     "tool/infer.mjs", "tool/service.mjs", "tool/snapshots.mjs", "tool/type-ir.mjs", "tool/declaration-facts.mjs", "tool/type-wire.mjs", "tool/ksp.mjs", "tool/api.mjs", "tool/compile.mjs",
-    "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/Promise.kt", "tool/Interop.kt", "compiler/overlay/Overlay.kt", "compiler/overlay/CoroutineBoundary.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
+    "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/Promise.kt", "tool/Interop.kt", "compiler/overlay/Overlay.kt", "compiler/overlay/CoroutineBoundary.kt",
+    "compiler/backend/CoroutineInterop.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
     ...readdirSync(new URL("../compiler/fir/", import.meta.url)).filter(f => f.endsWith(".kt")).sort().map(f => "compiler/fir/" + f),
     "lib/runtime-packages.js",
     ...(runtimeLock ? ["lib/runtime.lock.json"] : project.tools.coroutines ? ["packages/coroutines/artifacts.lock.json","packages/coroutines/src/Streams.kt","packages/coroutines/src/Tasks.kt"] : []),

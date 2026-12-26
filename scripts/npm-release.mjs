@@ -100,6 +100,7 @@ async function verify() {
     const paths=[manifest.bin.kjs,manifest.types,"LICENSE","THIRD_PARTY_NOTICES.md","packages/stdlib/NOTICE",
       "packages/coroutines/NOTICE","packages/coroutines/artifacts.lock.json","lib/runtime.lock.json",
       "bin/install.mjs","compiler/fir/PublicInterop.kt","compiler/overlay/CoroutineBoundary.kt",
+      "compiler/backend/CoroutineInterop.kt",
       "tool/Interop.kt","tool/idea.mjs","idea/src/ProjectSync.kt","idea/resources/META-INF/plugin.xml",
       "toolchain.lock.json","lib/toolchain.js",...Object.values(manifest.exports).flatMap(entry=>
         typeof entry==="string" ? entry : Object.values(entry))]
