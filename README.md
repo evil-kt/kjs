@@ -6,7 +6,7 @@
 
 Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引用 `@evil-kt/stdlib`，最终由 Vite、Bun 或其他打包器进行 Tree Shaking。旧工程请移除 `output.stdlib`。详见[输出规则和书架实测](benchmarks/kvue-esm/README.md)。
 
-开发分支的 CLI、Vite 和标准库制包默认使用[原版 Kotlin 编译器](docs/stock-compiler.md)，旧脚本可以移除 `--stock`。在 IDEA 2026.3 中可通过内置 Kotlin 插件与 kjs 插件运行 [native-store 实验](docs/named-types.md#cli-和-idea-的适配边界)。`npm run pack:idea:store` 生成相互匹配的本地 CLI、示例与 IDEA 插件。此项改动尚未随公开 npm 构件发布。
+当前源码为 0.0.4 候选版。CLI、Vite 和标准库制包使用[原版 Kotlin 编译器](docs/stock-compiler.md)。IDEA 2026.3（263 系列）可[从磁盘安装独立插件](idea/README.md#安装和使用)，直接打开包含 `package.json` 和 `kotlin.json` 的工程目录。使用 `npm run pack:idea:installed` 生成插件 ZIP 和配套的 KVUE 书架。下面的 npm 安装示例使用已发布的 0.0.3。
 
 ## 从 npm 安装
 
@@ -36,7 +36,7 @@ npm run dev
 
 打开终端显示的地址即可体验 [KVUE 书架](examples/kvue-vite)。试着在书卡里输入阅读进度，再修改 [ShelfHeader.kt](examples/kvue-vite/src/ShelfHeader.kt) 的标题。Vite 会更新页头，保留书卡的编辑状态。
 
-开发时，Kotlin 编译失败会在 [Vite 原生错误浮层](docs/vite-diagnostics.md) 中显示源码和出错位置。使用 `npx kjs idea` 打开同一工程后，点击位置即可跳到 IDEA 中对应的字符。
+开发时，Kotlin 编译失败会在 [Vite 原生错误浮层](docs/vite-diagnostics.md) 中显示源码和出错位置。在安装 kjs 插件的 IDEA 中打开同一工程后，点击位置即可跳到 IDEA 中对应的字符。
 
 ## JS 和 TypeScript 直接使用 Kotlin
 

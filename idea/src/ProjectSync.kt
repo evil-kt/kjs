@@ -7,7 +7,6 @@ import com.google.gson.JsonParser
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.ide.trustedProjects.TrustedProjectsListener
-import com.intellij.execution.configurations.PathEnvironmentVariableUtil
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.notification.Notification
@@ -68,12 +67,17 @@ class ProjectLibraryViews: LLFirSessionConfigurator {
 }
 
 class ProjectRegistrar : QueryRegistrar() {
-    internal override fun client(session: FirSession): Inference? {
+    private fun importer(session: FirSession): ProjectSync? {
         val source = session as? LLFirSession ?: return null
         val project = source.project
         if (project.isDisposed) return null
-        return project.getServiceIfCreated(ProjectSync::class.java)?.clientFor((source.ktModule as? KaSourceModule)?.name)
+        val sync = project.getServiceIfCreated(ProjectSync::class.java) ?: return null
+        return sync.takeIf { source.ktModule.targetPlatform == JsPlatforms.defaultJsPlatform }
     }
+
+    internal override fun enabled(session:FirSession) = importer(session)!=null
+    internal override fun client(session: FirSession): Inference? =
+        importer(session)?.clientFor(((session as LLFirSession).ktModule as? KaSourceModule)?.name)
 }
 
 internal fun Project.appRoot(): File? = basePath?.let(::File)?.takeIf { File(it, "package.json").isFile }
@@ -88,8 +92,6 @@ class PackageActivity : ProjectActivity {
         }
     }
 }
-
-private fun manifest(root: File) = File(root, "package.json").reader().use { JsonParser.parseReader(it).asJsonObject }
 
 private fun isProject(root: File) = File(root, "kotlin.json").isFile ||
     manifest(root).getAsJsonObject("kjs")?.let { !it.has("format") && (!it.has("platforms") || it.has("module")) } == true
@@ -114,6 +116,9 @@ class EnvironmentAction : AnAction() {
 
 class SyncAction : AnAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun update(e:AnActionEvent) {
+        e.presentation.isEnabledAndVisible=e.project?.getServiceIfCreated(ProjectSync::class.java)!=null
+    }
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
         if (!TrustedProjects.isProjectTrusted(project)) return
@@ -195,9 +200,12 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     @Volatile var skippedSyncs: Int = 0
         private set
     @Volatile private var process: Process? = null
+    @Volatile private var cliInputs = emptySet<File>()
     private var listening = false
     private var delayed: Job? = null
     private var editorRefresh: Job? = null
+    val syncing: Boolean
+        @Synchronized get() = lock.isLocked || delayed?.isActive==true || editorRefresh?.isActive==true
     private var editorImports: Map<String,String> = emptyMap()
     private var lastInputs: ByteArray? = null
 
@@ -235,7 +243,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     if (events.any {
                         if (isOutput(it.path)) return@any false
                         val relative = it.path.removePrefix(root.path + "/")
-                        relative in configFiles || (it.path.startsWith(root.path + "/") &&
+                        relative in configFiles ||
+                            cliInputs.any { input -> input.path == it.path || input.parent == it.path } || (it.path.startsWith(root.path + "/") &&
                             (relative.substringAfterLast('.') in sourceKinds || failure != null && relative.endsWith(".json")) && relative.split('/').none { dir -> dir in ignored }) ||
                             models.any { m -> (m.npmFiles + m.inputs).any { f -> f.path == it.path } }
                     }) schedule(root, 750)
@@ -295,10 +304,27 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         skippedSyncs++
                         return@withLock
                     }
+                    // Node publishes .kjs-idea before it emits reverse types. Cancelling
+                    // it after publication would strand the previous worker on a stale
+                    // generation. Only coalesce requests still waiting to start.
+                    val job=coroutineContext.job
+                    synchronized(this@ProjectSync) {
+                        if (editorOnly) {
+                            if (editorRefresh!==job) return@withLock
+                            editorRefresh=null
+                        } else {
+                            if (delayed!==job) return@withLock
+                            delayed=null
+                        }
+                    }
                     failure = null
                     sync(root, extra, revision)
                     editorImports = extra
-                    if (!editorOnly) lastInputs = inputs(root)
+                    if (!editorOnly) {
+                        val snapshot=inputs(root)
+                        // Do not mark changes arriving during this import as handled.
+                        synchronized(this@ProjectSync) { lastInputs=if (delayed==null) snapshot else null }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -321,7 +347,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
 
     private suspend fun inputs(root: File): ByteArray {
         val hash = MessageDigest.getInstance("SHA-256")
-        for (file in models.flatMap { it.npmFiles + it.inputs }.distinct()) {
+        for (file in (models.flatMap { it.npmFiles + it.inputs } + cliInputs).distinct()) {
             // An editor can replace a declaration or lock file and retain
             // both its mtime and its size. Observe the VFS revision too.
             val version = LocalFileSystem.getInstance().findFileByIoFile(file)?.modificationStamp
@@ -349,24 +375,18 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
         val pkg = manifest(root)
         if (!isProject(root)) return
-        val tool = "@evil-kt/kjs"
-        val dependencies = listOf("dependencies","devDependencies","optionalDependencies")
-            .mapNotNull { pkg.getAsJsonObject(it) }
-        // Older kjs starters installed the local CLI under the unscoped name.
-        // Never run a different package from the public unscoped namespace.
-        val name = listOf(tool,"kjs").firstOrNull { id -> dependencies.any { it.has(id) } }
-            ?: error("Declare $tool in package.json and run npm ci.")
-        val home = generateSequence(root) { it.parentFile }.map { File(it, "node_modules/$name") }
-            .firstOrNull { File(it, "package.json").isFile }
-        val installed = home?.let(::manifest)
-        val bridge = home?.resolve("tool/idea.mjs")
-        check(bridge != null && bridge.isFile && (installed?.get("name")?.asString == tool ||
-            name == "kjs" && installed?.getAsJsonObject("repository")?.get("url")?.asString ==
-                "git+https://github.com/evil-kt/kjs.git")) {
-            "Install $tool with npm ci, then use Tools → Sync kjs Project."
+        val runtime = try {
+            val candidates=cliCandidates(root,pkg)
+            cliInputs=candidates.mapTo(linkedSetOf()) { File(it,"package.json") }
+            resolveRuntime(candidates,project::kjsNode)
+        } catch (e:Exception) {
+            if (e !is CancellationException && imported!=null) disconnect()
+            throw e
         }
-        val node = System.getenv("KJS_NODE") ?: PathEnvironmentVariableUtil.findInPath("node")?.absolutePath ?: "node"
-        val builder = ProcessBuilder(node, bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
+        cliInputs=cliInputs + File(runtime.home,"package.json") + runtime.bridge
+        if (imported?.runtime?.let { it.version!=runtime.version || it.home!=runtime.home }==true) disconnect()
+        check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
+        val builder = ProcessBuilder(runtime.node, runtime.bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
             // Opening a project never authorizes downloading an absent runtime.
             environment()["KJS_OFFLINE"] = "1"
             environment()["KJS_IDEA_NAVIGATION"] = "1"
@@ -402,9 +422,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             val data = next() ?: error("Node exited without a project model. " + tail.joinToString("\n"))
             if (data["event"].asString != "model")
                 throw ImportFailure(data["message"].asString,data.getAsJsonObject("advice")?.get("command")?.asString)
-            check(data["projection"]?.asString == "ts-view-2") {
-                "Incompatible kjs type model. Launch with this project's npx kjs idea after upgrading kjs."
-            }
+            val activeRuntime = runtime.verify(data)
             val fs = LocalFileSystem.getInstance()
             val base = checkNotNull(fs.refreshAndFindFileByIoFile(root))
             // The Node bridge replaces the entire model tree. Refresh removed
@@ -434,7 +452,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 val hmr = item.getAsJsonObject("hmr")
                 val options = item.getAsJsonObject("options")?.entrySet()?.filter { it.value.isJsonPrimitive }
                     ?.associate { it.key to it.value.asString }.orEmpty()
-                IdeaModel(base, item["module"].asString, folders, libraries,
+                IdeaModel(base, activeRuntime, item["module"].asString, folders, libraries,
                     files("processors"), files("compilerPlugins"), files("packages"),
                     hmr?.get("bodyProperty")?.asString, hmr?.get("bodyFactory")?.asString,
                     files("watch"), files("files"), options, item.getAsJsonArray("friends")?.map { it.asString }.orEmpty(),
@@ -508,7 +526,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 updateEnvironmentWidget(project)
             }
             old?.let { stop(it) }
-            log.info("kjs imported ${nextModels.map { it.name }}, ${nextModels.sumOf { it.libraries.size }} Kotlin/JS libraries")
+            log.info("kjs ${activeRuntime.version} from ${activeRuntime.home} via ${activeRuntime.node} imported ${nextModels.map { it.name }}, ${nextModels.sumOf { it.libraries.size }} Kotlin/JS libraries")
             scope.launch(Dispatchers.IO) {
                 try {
                     while (isActive) {

@@ -34,15 +34,32 @@ class EnvironmentWidgetFactory : StatusBarWidgetFactory {
     override fun getId() = WIDGET_ID
     override fun getDisplayName() = "Kotlin/JS Environment"
     override fun isAvailable(project:Project) =
-        (project.getServiceIfCreated(ProjectSync::class.java)?.variants?.size ?: 0) > 1
+        project.getServiceIfCreated(ProjectSync::class.java)?.imported != null
     override fun createWidget(project:Project):StatusBarWidget = EnvironmentWidget(project)
 }
 
 private class EnvironmentWidget(private val project:Project) : StatusBarWidget, StatusBarWidget.TextPresentation {
     override fun ID() = WIDGET_ID
     override fun getPresentation() = this
-    override fun getText() = "Kotlin/JS · " + (project.service<ProjectSync>().selectedEnvironment ?: "…")
-    override fun getTooltipText() = "Select kjs analysis environment for overlapping source roots"
+    override fun getText():String {
+        val sync=project.service<ProjectSync>()
+        val model=sync.imported ?: return "kjs"
+        return "kjs ${model.runtime.version} · ${sync.selectedEnvironment ?: model.name}"
+    }
+    override fun getTooltipText():String {
+        val sync=project.service<ProjectSync>()
+        if (sync.syncing) return "Synchronizing kjs project…"
+        val model=sync.imported ?: return "Kotlin/JS"
+        return "Kotlin ${model.options["version"]} · ${model.libraries.size} KLIBs · ${model.processors.size} KSP · ${model.compilerPlugins.size} compiler plugin entries"
+    }
     override fun getAlignment() = 0.5f
-    override fun getClickConsumer() = Consumer<MouseEvent> { chooseEnvironment(project) }
+    override fun getClickConsumer() = Consumer<MouseEvent> {
+        val sync=project.service<ProjectSync>()
+        if (sync.variants.size>1) chooseEnvironment(project)
+        else sync.imported?.let { model ->
+            val runtime=model.runtime
+            Messages.showInfoMessage(project,listOf(getTooltipText(),runtime.home.path,
+                "Node.js ${runtime.nodeVersion.orEmpty()} ${runtime.node}").joinToString("\n"),getText())
+        }
+    }
 }

@@ -24,6 +24,7 @@ internal const val OWNED_MODULE = "kjs.createdEnvironment"
 
 internal data class IdeaModel(
     val root: VirtualFile,
+    val runtime: ProjectRuntime,
     val name: String,
     val sources: List<VirtualFile>,
     val libraries: List<File>,

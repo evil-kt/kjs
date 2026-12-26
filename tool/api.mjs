@@ -6,7 +6,7 @@ import { typeContext, valueBinding, runtimeTargets, kotlinResolution } from "./t
 import { importSources } from "./project.mjs"
 import { importError, runtimeExport, kotlinClasses } from "./imports.mjs"
 import { importable, tsSymbol, symbolLines, symbolSpaces, symbolLabel, editorAlias } from "./symbols.mjs"
-import { exportLocations } from "./export-locations.mjs"
+import { exportLocations, isolatedLocations } from "./export-locations.mjs"
 import { callHints } from "./call-hints.mjs"
 import { bindModules } from "./bindings.mjs"
 
@@ -126,19 +126,22 @@ function localSpecifier(base, path) {
   return specifier.startsWith("../") ? specifier : "./" + specifier
 }
 
-function isolated(path, input, options) {
+function isolated(path, input, options, mappings) {
   if (!ts.preProcessFile(input).importedFiles.some(f => /^virtual:kotlin(\/|$)|\.kt$/.test(f.fileName))) return
   const result = ts.transpileDeclaration(input, {fileName:path,
-    compilerOptions:{...options, allowJs:false, checkJs:false},reportDiagnostics:true})
+    compilerOptions:{...options, allowJs:false, checkJs:false, ...(mappings && {declarationMap:true})},reportDiagnostics:true})
   checkDiagnostics("Cannot isolate TS exports in the Kotlin cycle: "+path,result.diagnostics ?? [])
-  return result.outputText
+  if (!mappings) return result.outputText
+  const header=result.outputText.replace(/\/\/# sourceMappingURL=[^\r\n]*$/,"")
+  mappings.set(path,isolatedLocations(path,input,header,result.sourceMapText))
+  return header
 }
 
 // Preserve class identity for a named type import even before K2 links the
 // first .d.mts. Binding a synthetic declaration is local to this TS Program.
 // Only its Kotlin ClassId travels to FIR. The final check uses the original
 // TS source and actual, newly emitted Kotlin declaration.
-function cycleHeader(text,path,boundary,files,aliases,refs) {
+function cycleHeader(text,path,boundary,files,aliases,refs,locations) {
   const src=ts.createSourceFile(path,text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TS)
   for (const stmt of [...src.statements].reverse()) {
     if (!ts.isImportDeclaration(stmt)) continue
@@ -158,7 +161,9 @@ function cycleHeader(text,path,boundary,files,aliases,refs) {
       refs.push({...target,source:path,id})
       fields.push("interface "+item.name.text+" { readonly __kjs_class: unique symbol }")
     }
-    text=text.slice(0,stmt.getStart(src))+fields.join("\n")+text.slice(stmt.end)
+    const replacement=fields.join("\n")
+    locations?.replaced(stmt.getStart(src),stmt.end,replacement.length)
+    text=text.slice(0,stmt.getStart(src))+replacement+text.slice(stmt.end)
   }
   return text
 }
@@ -186,6 +191,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
   const entries = new Map(modules.map(m=>[m.alias,m]))
   const cycles = new Map(), declarations = {}, completions = {}, importLabels = {}
   const localFiles = new Set()
+  const mappings = idea ? new Map() : undefined
   let classes
   const classNames=()=>classes ??= kotlinClasses(ktFiles)
   const aliases={}, refs=[], staged=new Map()
@@ -198,10 +204,10 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     const expose = specifier => "import * as "+alias+" from "+JSON.stringify(specifier)+"; export { "+alias+" }"
     if (path) {
       localFiles.add(path)
-      const header = isolated(path,readFileSync(path,"utf8"),options)
+      const header = isolated(path,readFileSync(path,"utf8"),options,mappings)
       if (header !== undefined) {
         cycles.set(path,header)
-        staged.set(path,cycleHeader(header,path,join(dirname(path),alias+".d.ts"),classNames,aliases,refs))
+        staged.set(path,cycleHeader(header,path,join(dirname(path),alias+".d.ts"),classNames,aliases,refs,mappings?.get(path)))
       }
       imports.push(expose(localSpecifier(base,path)))
       // Use a sibling declaration per source so relative type references,
@@ -295,7 +301,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     return render(id,pkg,label,lines)
   }
   const navigation=new Map(), navigationInputs=new Set()
-  const locations=idea && exportLocations(navigationInputs)
+  const locations=idea && exportLocations(navigationInputs,mappings)
   function useNamedBinding(s,selected=false) {
     if (!projection || !owner || !importable(checker,s)) return false
     const {symbol,type,value}=symbolSpaces(checker,s)
@@ -364,11 +370,9 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
       const route = imported ?? {pkg:"dev.kjs.npm."+alias,alias,module:entry.package}
       function withHints(kotlin) {
         if (idea && kotlin) {
-          if (!imported?.source) {
-            const targets=locations(checker,symbol)
-            if (!navigation.has(alias)) navigation.set(alias,[])
-            for (const target of targets) navigation.get(alias).push({name,...target})
-          }
+          const targets=locations(checker,symbol)
+          if (!navigation.has(alias)) navigation.set(alias,[])
+          for (const target of targets) navigation.get(alias).push({name,...target})
           const items=callHints(checker,symbol,kotlin)
           if (items.length) hints[route.pkg+"."+name]=items
         }

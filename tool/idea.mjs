@@ -22,6 +22,10 @@ import { referenceChannel } from "./idea-queries.mjs"
 import { editorPlugins, editorChannel } from "./editor-plugins.mjs"
 import { packageName } from "../lib/bindings.js"
 
+// The installed CLI identifies itself, even when npm hoists it or uses a symlink.
+const cliPackage = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
+const cli = { version: cliPackage.version, protocol: cliPackage.kjsIdea.protocol, node: process.versions.node }
+
 // A file with no exports has no exporter in K2JS's manifest. Give it an
 // empty IDE-only module on initial sync so a first unsaved public declaration has
 // a stable TS document and both import routes. The CLI and Vite graphs
@@ -204,7 +208,7 @@ export async function openIdeaProject(root, send, additions, messages) {
       services.push(await startNavigation(next,new Set(models.flatMap(m=>m.files)),send))
     }
     publish(next, output, work)
-    send({ event: "model", projection: "ts-view-2", ...models[0], models, selected: selected.name,
+    send({ event: "model", cli, projection: "ts-view-2", ...models[0], models, selected: selected.name,
       variants: variants.map(p=>p.name), environments: graph.map(p => p.name) })
     for (const emit of declarations) {
       try { await emit() } catch (error) { send({ event: "diagnostic", message: error.message }) }

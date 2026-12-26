@@ -70,8 +70,36 @@ function declarationMap(file,inputs) {
   }
 }
 
+// TS files that import Kotlin are initially checked against a synthetic
+// declaration at the same path. Map its identifier back to the actual source
+// before IDEA's live reference service has a linked program.
+export function isolatedLocations(path,input,header,sourceMap) {
+  const map=sourceMap && new SourceMap(JSON.parse(sourceMap))
+  const source=normalize(input), starts=lineStarts(source)
+  const file=ts.createSourceFile(path,header,ts.ScriptTarget.Latest)
+  const edits=[]
+  return {
+    replaced(start,end,length) { edits.unshift({start,end,length}) },
+    locate(offset,identifier) {
+      if (!map || !identifier) return
+      // Undo the Kotlin import replacements in the reverse order of edits.
+      for (const edit of edits) {
+        if (offset<edit.start) continue
+        if (offset<edit.start+edit.length) return
+        offset+=edit.end-edit.start-edit.length
+      }
+      const {line,character}=file.getLineAndCharacterOfPosition(offset)
+      const entry=map.findEntry(line,character)
+      if (entry.generatedLine!==line || entry.generatedColumn!==character) return
+      const start=starts[entry.originalLine]+entry.originalColumn
+      if (!Number.isSafeInteger(start) || !source.startsWith(identifier,start)) return
+      return {file:path,offset:start,line:entry.originalLine+1,column:entry.originalColumn+1,identifier}
+    }
+  }
+}
+
 // One cache per TS analysis. Preserve separate overloads and merged declarations.
-export function exportLocations(inputs=new Set()) {
+export function exportLocations(inputs=new Set(),isolated) {
   const maps=new Map(), lines=new Map()
   return (checker,exported)=>{
     const target=exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported
@@ -81,6 +109,8 @@ export function exportLocations(inputs=new Set()) {
       const start=token.getStart(file)
       const {line,character}=file.getLineAndCharacterOfPosition(start)
       const name=declaration.name?.getText(file)
+      const mapping=isolated?.get(file.fileName)
+      if (mapping) return mapping.locate(start,name)
       if (!lines.has(file)) lines.set(file,file.text.includes("\r") ? lineStarts(normalize(file.text)) : null)
       const offset=lines.get(file)?.[line]
       const point={file:file.fileName,offset:offset===undefined ? start : offset+character,
@@ -97,6 +127,6 @@ export function exportLocations(inputs=new Set()) {
         }
       }
       return point
-    })
+    }).filter(Boolean)
   }
 }

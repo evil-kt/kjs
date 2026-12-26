@@ -28,9 +28,9 @@ internal inline fun ConeKotlinType.mapViewArguments(transform:(ConeKotlinType)->
 // A JS import can be a value without a callable declaration to refine.
 // Resolve the binding after the @JsView key has been read and before the
 // first body is checked. Keep the external getter and module identity.
-internal class ImportViews(session:FirSession):FirStatusTransformerExtension(session) {
+internal class ImportViews(session:FirSession,private val enabled:Boolean):FirStatusTransformerExtension(session) {
     override fun needTransformStatus(declaration:FirDeclaration) =
-        declaration.origin.fromSource && when (declaration) {
+        enabled && declaration.origin.fromSource && when (declaration) {
             is FirProperty -> declaration.status.isExternal && declaration.symbol.callableId?.classId==null
             is FirNamedFunction -> !declaration.status.isExternal
             else -> false

@@ -242,12 +242,22 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         val source = bridges[path] ?: return null
         val name = target.name ?: return null
         val data = current
-        val results = data?.definitions?.get(source to name)?.let { listOf(it) } ?: destinations[path to name]
+        val resolved = data?.definitions?.get(source to name)
+        val results = resolved?.let { listOf(it) } ?: destinations[path to name]
             ?: return if (name=="default") project.psi(source)?.let { arrayOf(it) } else null
         fun locate(point:SourceTarget):PsiElement? {
             val dest = project.psi(point.file) ?: return null
             val known = data?.digests?.get(point.file)
             if (known!=null && digest(dest.text)!=known) return null
+            // Earlier CLIs sent offsets into a temporary .d.ts under the
+            // source filename. Until the linked TS program is ready, accept
+            // only a matching identifier or a unique top-level declaration.
+            if (resolved==null && point.identifier==null && point.file==source && name!="default") {
+                val token=dest.findElementAt(point.offset)
+                if (token?.text==name) return token
+                return dest.children.filterIsInstance<PsiNameIdentifierOwner>()
+                    .singleOrNull { it.name==name }?.nameIdentifier
+            }
             val element=dest.findElementAt(point.offset) ?: return null
             if (point.identifier!=null && element.text!=point.identifier) return null
             return element

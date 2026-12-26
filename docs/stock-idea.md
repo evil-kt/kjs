@@ -2,19 +2,20 @@
 
 这份实验针对 IntelliJ IDEA 2026.3 和自带的 Kotlin K2 插件。测试使用原始安装目录、隔离的用户配置和一个 kjs 插件。无需 KVUE 的 IntelliJ 插件，也无需 Gradle。项目继续使用 KVUE 0.0.2 原有的 npm 构件。CLI 和构建使用 kjs 自己的工具链。
 
-## 复现
+## 直接打开目录
 
-在仓库根目录运行以下命令。需要 Node.js 22.14+、npm 和 IDEA 2026.3。必要时设置 `IDEA_HOME` 指向安装目录，macOS 上为应用的 `Contents`。
+需要 Node.js 22.14+、npm 和 IntelliJ IDEA 2026.3。构建插件时可用 `IDEA_HOME` 指向本机 IDEA 安装目录，macOS 上为应用的 `Contents`。
 
 ```sh
 npm ci
-npm run test:idea:stock
-npm run pack:idea:stock
+npm run test:idea:installed
 ```
 
-在 `release/stock-idea/` 解压 `kvue-stock-idea-starter.tar.gz`，进入 `kvue-stock-idea`，执行 `npm ci --ignore-scripts`、`npm run setup` 和 `npm run idea`。后者执行 `kjs idea`，可另加 `--prepare` 只准备启动文件。也可以在普通 IDEA 里从磁盘安装同目录的插件 ZIP，再打开书架的 `kotlin.json`。示例中的本地 CLI 和插件匹配，版本号沿用开发分支的基础版本，不要用公开的同版本包替换。
+只制包可运行 `npm run pack:idea:installed`。从磁盘安装 `release/kjs-idea-0.0.4.zip`，解压 `release/kvue-idea-starter.tar.gz`，在 `kvue-idea` 目录执行 `npm ci`，通过 **File → Open** 打开目录。安装及版本选择见[插件说明](../idea/README.md)。书架中的未保存编辑见[验证示例](../examples/kvue-editor/README.md)。仍可用 `npx kjs idea` 在隔离的 IDEA 中打开工程。
 
-[书架实验说明](../examples/kvue-editor/README.md)列出了具体编辑步骤。当前开发分支的 `kjs idea` 只加载原版 K2。历史参数 `--stock` 可继续使用。
+[安装测试](../scripts/idea-installed.mjs)把 ZIP 的原始 JAR 放进隔离的用户插件目录。另一个只用于验收的插件通过依赖加载生产插件，调用 IDEA 的目录打开入口。启动环境不设置 `KJS_NODE`、推断套接字或 CLI 安装路径。测试不会手动启动导入器。书架初次导入前没有 `.idea`、生成源码或 Vite 服务。对照项包括独立 npm 包、声明跳转位置、补全、诊断、依赖清单变更和与普通项目的隔离。
+
+[声明定位](../tool/export-locations.mjs)使用 TS 6 生成的声明映射。若本地 TS 文件反向引用 Kotlin，首次导入时按逆序还原临时 Kotlin 类型导入替换，随后将临时声明坐标换算为原始文件内的 UTF-16 偏移。在 TS 引用服务就绪后使用活动文档的定义。旧 CLI 可能缺少声明映射，插件可按唯一顶层 PSI 声明定位。
 
 ## 原版 K2 的类型能力
 
@@ -44,7 +45,7 @@ KJS_TEST_TYPES=1 node scripts/idea.mjs test
 
 ## 书架验证记录
 
-在 macOS arm64、IntelliJ IDEA 2026.3（263.7307.200）的无界面实例中，对最终实验包运行以下检查。测试启动器额外注册了测试入口，原版安装的 Kotlin FIR 与 common JAR 在运行前后的 SHA-256 一致。生产 ZIP 不包含测试入口。启动器还检查了额外安装的 KVUE IDEA 插件和 Kotlin 补丁回调均不存在。
+在 macOS arm64、IntelliJ IDEA 2026.3（263.7307.200）的无界面实例中，对最终实验包运行以下检查。原有隔离启动验收核对了 Kotlin FIR 与 common JAR 在运行前后的 SHA-256。独立安装测试将测试入口放进另一份插件，生产 ZIP 不包含测试入口。启动器还检查了额外安装的 KVUE IDEA 插件和 Kotlin 补丁回调均不存在。
 
 | 场景 | 观察结果 |
 | --- | --- |

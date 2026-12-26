@@ -1,20 +1,19 @@
-# 原版 IDEA 中的 KVUE 书架
+# 在 IntelliJ IDEA 中直接打开 KVUE 书架
 
-这是 kjs 的本地实验版，适配 IntelliJ IDEA 2026.3 的 Kotlin K2。独立示例包含书架、kjs 与 KVUE 的本地 npm 归档和单独的 `@kjs-example/kvue-editor` 适配器。使用 Node.js 22.14+，无需 Gradle 或额外安装 KVUE IDEA 插件。
+适用于 IntelliJ IDEA 2026.3（263 系列）、Node.js 22.14+。工程使用 npm 中的 KVUE 和随示例提供的 `@kjs-example/kvue-editor` 适配器。启用 IDEA 自带的 Java、Kotlin 和 JavaScript 插件，停用提供相同组件声明的 KVUE IDEA 插件。
 
-## 运行
+## 安装
 
-在解压后的 `kvue-stock-idea` 目录中运行以下命令。
+1. 打开 **Settings → Plugins → ⚙ → Install Plugin from Disk**，选择 `kjs-idea-0.0.4.zip`，按 IDEA 提示重启。
+2. 在解压后的书架目录执行 `npm ci`。若安装脚本被禁用或缺少工具链缓存，再运行 `npm run setup`。首次准备可能需要联网。
+3. 在 **File → Open** 选择包含 `kotlin.json` 和 `package.json` 的目录。只信任认可的工程，导入时会执行项目的 Node 插件和 KSP 处理器。
+4. 索引完成后，状态栏显示 `kjs 0.0.4 · shelf`。点击查看项目实际使用的 CLI、Node 和依赖。若出现缺少依赖的提示，在安装完成后可通过 **Tools → Sync kjs Project** 重试。
 
-```sh
-npm ci --ignore-scripts
-npm run setup
-npm run idea
-```
+`kvue-idea` 候选示例在 `vendor/` 中附带本地 kjs、KVUE 和匹配的标准库，便于公开发版前验证。普通应用仍由 kjs 管理标准库。无需执行 `kjs idea` 或启动 Vite。旧的 `kvue-stock-idea` 示例保留隔离启动命令 `npm run idea`。
 
-首次运行需要获取编译器和运行时。`npm run idea` 执行 `kjs idea`，使用原版 IDEA 和自带 Kotlin 插件，单独存放配置和索引。支持用 `IDEA_HOME` 指定安装路径，macOS 上指向应用的 `Contents`。该方式不会安装插件到你平常使用的配置中。
+## 验证投影和导航
 
-也可以先运行 `npm run setup`，在原版 IDEA 中选择 **Settings → Plugins → Install Plugin from Disk** 安装配套的 kjs 插件 ZIP，重启后打开项目的 `kotlin.json`。需要内置 Kotlin 插件，TS 编辑体验还需要 JavaScript 插件。只信任认可的项目，导入时会执行项目选择的 Node 插件和 KSP 处理器。不要同时启用提供相同虚拟声明的 KVUE IDEA 插件。
+在 `Shelf.kt` 中找到 `select(arrayOf("key")) { book -> book.key }`，把选择字段改成 `"key", "title"`。输入 `book.` 可以补全 `key`、`title`。访问 `book.author` 会报错。用 **Go to Declaration** 检查 `findBook`、`statusLabel` 和 `BookCover.kt` 的 `capitalize`，分别进入实际的 TypeScript、JavaScript 和 Vue 声明。
 
 ## 试一下未保存的编辑
 
