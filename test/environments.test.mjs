@@ -30,7 +30,8 @@ test("initialization is idempotent and the implicit platform differs from genera
   assert.equal(initialize(root, { version: "2.5.0" }), false)
   const p = projectAt(root)
   assert.equal(p.tools.kotlin, "2.4.21")
-  assert.deepEqual(p.tools.platforms, ["kotlin"])
+  assert.deepEqual(p.tools.platforms, ["kotlin", "es"])
+  assert.deepEqual(typeContext(p).options.lib, ["lib.es2022.d.ts"])
   for (const value of [{}, {platform:"none"}, {platform:[]}]) {
     config(value)
     assert.deepEqual(projectAt(root).tools.platforms, [])

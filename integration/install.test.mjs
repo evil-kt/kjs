@@ -47,5 +47,5 @@ test("install hook initializes a direct app once, supports pinned versions and i
   npm(manual,["install",tar,"--ignore-scripts"])
   assert.ok(!existsSync(join(manual,"kotlin.json")))
   execFileSync(process.execPath,[join(manual,"node_modules/@evil-kt/kjs/bin/kjs.mjs"),"init"],{cwd:manual})
-  assert.equal(JSON.parse(readFileSync(join(manual,"kotlin.json"))).platform,"kotlin")
+  assert.deepEqual(JSON.parse(readFileSync(join(manual,"kotlin.json"))).platform,["kotlin","es"])
 })

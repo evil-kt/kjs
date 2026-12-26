@@ -15,7 +15,7 @@ export function initialize(root, options = {}) {
     $schema: existsSync(join(root, "node_modules/@evil-kt/kjs/schemas/kotlin.schema.json")) ?
       "./node_modules/@evil-kt/kjs/schemas/kotlin.schema.json" : relative(root, resolve(import.meta.dirname, "../schemas/kotlin.schema.json")),
     name: legacy?.module ?? "app",
-    platform: options.platform ?? (legacy ? "browser" : "kotlin"),
+    platform: options.platform ?? (legacy ? "browser" : ["kotlin", "es"]),
     compilerOptions: { version },
     ...(legacy ? { runtime: legacy.runtime, typescript: { api: legacy.api, npm: legacy.npm },
       libraries: legacy.libraries, trustedPlugins: legacy.trustedPlugins } : {})
