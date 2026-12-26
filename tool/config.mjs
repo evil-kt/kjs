@@ -109,7 +109,13 @@ export function resolvePlatforms(root, pkg, names) {
   const sources = new Set(), visiting = new Set(), complete = new Set()
   const capabilities = new Set(), libs = new Set(), types = new Set(), globals = new Set()
   const modules = [], libraries = [], defaults = {}
+  const origins = new Map(), defaultFiles = new Map(), notes = []
   const app = { dir: root, pkg }
+  function visitAll(refs, owner, dir, origin) {
+    if (refs.includes("none") && refs.length !== 1)
+      throw Error("Do not combine platform none with another platform in " + origin)
+    for (const ref of refs) visit(ref, owner, dir)
+  }
   function visit(ref, owner, dir) {
     if (ref === "none") return
     let file
@@ -137,17 +143,23 @@ export function resolvePlatforms(root, pkg, names) {
       file = packageFile(owner, owner.dir, relativePath)
     }
     if (visiting.has(file)) throw new Error("Circular platform extends: " + [...visiting, file].join(" -> "))
-    if (complete.has(file)) return
+    if (complete.has(file)) {
+      // Shared ancestors are expected in compositions such as browser + node.
+      if (!visiting.size) notes.push("Platform already included: " + ref + " (" + file + ")")
+      return
+    }
     visiting.add(file)
     sources.add(file)
     const platform = record(readJSON(file), file)
     validate("platform", platform, file)
     dir = dirname(file)
-    for (const base of strings(platform.extends, "platform.extends", true)) visit(base, owner, dir)
+    visitAll(strings(platform.extends, "platform.extends", true), owner, dir, file)
     const name = platform.name ?? basename(file, ".json")
-    if (typeof name !== "string" || !name || name === "none" || (builtInNames.has(name) && file !== join(builtins, name + ".json"))) {
-      throw new Error("Invalid or reserved platform name in " + file)
+    if (typeof name !== "string" || !name.trim() || name === "none" || name === "web" || (builtInNames.has(name) && file !== join(builtins, name + ".json"))) {
+      throw new Error("Invalid or reserved platform name '" + name + "' in " + file)
     }
+    if (origins.has(name)) throw Error("Conflicting platform '" + name + "' in " + origins.get(name) + " and " + file)
+    origins.set(name,file)
     capabilities.add(name)
     for (const v of strings(platform.libraries, "platform.libraries")) {
       const path = packageFile(owner, dir, v)
@@ -163,13 +175,17 @@ export function resolvePlatforms(root, pkg, names) {
     }
     for (const v of strings(platform.bindings?.globals, "bindings.globals")) globals.add(v)
     modules.push(...strings(platform.bindings?.modules, "bindings.modules"))
-    if (platform.compilerOptions) Object.assign(defaults, record(platform.compilerOptions, file))
+    for (const [key,value] of Object.entries(platform.compilerOptions ?? {})) {
+      if (defaultFiles.has(key) && JSON.stringify(defaults[key])!==JSON.stringify(value))
+        notes.push("compilerOptions."+key+" from "+file+" overrides "+defaultFiles.get(key))
+      defaultFiles.set(key,file)
+      defaults[key]=value
+    }
     if (platform.ksp || platform.compilerPlugins) throw new Error("Platforms cannot enable JVM plugins: " + file)
     visiting.delete(file)
     complete.add(file)
   }
-  if (names.includes("none") && names.length !== 1) throw new Error("Do not combine platform none with another platform")
-  for (const name of names) visit(name, app, root)
+  visitAll(names,app,root,join(root,"kotlin.json"))
   return { names: [...capabilities], sources: [...sources], libraries: uniqueLibraries(libraries), defaults,
-    lib: [...libs], types: [...types], globals: [...globals], modules: [...new Set(modules)] }
+    lib: [...libs], types: [...types], globals: [...globals], modules: [...new Set(modules)], notes }
 }
