@@ -48,7 +48,7 @@
     "idea:store": "npm run build:cli && node scripts/idea.mjs run examples/native-store/kotlin.json",
     "test:registry": "npm run pack:npm && node --test integration/registry.test.mjs",
     "test:integration": "npm run pack:npm && node --test --test-concurrency=1 integration/*.test.mjs",
-    "test:objects": "npm run build:cli && node --test integration/native-object.test.mjs",
+    "test:objects": "npm run build:cli && node --test integration/native-object.test.mjs integration/object-literals.test.mjs",
     "test:array": "npm run build:cli && node --test --test-concurrency=1 integration/native-array.test.mjs integration/array-boundary.test.mjs",
     "test:diagnostics": "npm run build:cli && node --test integration/diagnostics.test.mjs",
     "test:idea:diagnostics": "npm run build:cli && KJS_TEST_DIAGNOSTICS=1 node scripts/idea.mjs test",
