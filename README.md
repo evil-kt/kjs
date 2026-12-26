@@ -9,15 +9,15 @@ Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引
 ## 从 npm 安装
 
 ```sh
-npm install -D @evil-kt/kjs@0.0.2
+npm install -D @evil-kt/kjs@0.0.3
 npx kjs --version
 ```
 
-应用只需安装 `@evil-kt/kjs`。kjs 依据 `kotlin.json` 通过 npm、pnpm、Yarn、Bun 或 Deno 按需获取 `@evil-kt/stdlib@0.0.2-2.5.0` 和 `@evil-kt/coroutines@0.0.2-1.10.2`，沿用项目的镜像和认证配置。详见[取包与缓存](docs/npm-release.md#项目如何取包)。
+应用只需安装 `@evil-kt/kjs`。kjs 依据 `kotlin.json` 通过 npm、pnpm、Yarn、Bun 或 Deno 按需获取 `@evil-kt/stdlib@0.0.3-2.5.0` 和 `@evil-kt/coroutines@0.0.3-1.10.2`，沿用项目的镜像和认证配置。详见[取包与缓存](docs/npm-release.md#项目如何取包)。
 
 在 Vite 配置中通过 `import { kotlinJs } from "@evil-kt/kjs/vite"` 加载插件。`kotlin.json` 的 `compilerPlugins: ["kjs"]` 保持原样。
 
-0.0.2 增加了平台冲突诊断和依赖来源查询。用 `npx kjs env --explain` 查看配置来源，用 `npx kjs why vue#Ref` 追踪 Vue 类型的声明位置。多环境开发时，修改一个环境的配置可以复用其他环境的编译会话。
+0.0.3 支持在 pnpm 和 Bun 的隔离工作区共享运行时。IDEA 可在状态栏切换重叠源码的分析环境，从 Kotlin 导入或调用点跳到 npm 声明或包内映射源码。用 `npx kjs why 'vue#Ref'` 可在终端查看声明位置。详见[工作区](docs/shared-stdlib.md#工作区)和[IDEA 导航](idea/README.md#npm-声明导航)。
 
 [安装与最小项目](docs/npm.md) · [npm 构建和发布](docs/npm-release.md)
 

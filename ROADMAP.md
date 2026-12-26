@@ -2,7 +2,7 @@
 
 [evil-kt 公共核心的设计边界](docs/evil-kt-core.md)记录 kjs、kgo 与 KSharp 的长期分工。[跨模块互操作、标准库与运行时](docs/interop-round.md)已有验收记录。继续以 IntelliJ IDEA 的原生跨语言体验为目标。先在 kjs 内用实际用例验证来源、引用、版本与重构边界，公共库提取另行决策。
 
-当前原型 `0.0.2`。任务状态、[六档优先级](TODO.md#优先级)与依赖统一维护在 TODO。[首个 Preview 的三组工作](TODO.md#首个-preview-的三组工作)已完成，本轮 4 项 P0、18 项 P1 的结果见[候选构件验收](docs/preview.md)。本文记录设计方向和仍需决定的语义，实验边界见[互操作排查记录](docs/interop-findings.md)。
+当前原型 `0.0.3`。任务状态、[六档优先级](TODO.md#优先级)与依赖统一维护在 TODO。[首个 Preview 的三组工作](TODO.md#首个-preview-的三组工作)已完成，本轮 4 项 P0、18 项 P1 的结果见[候选构件验收](docs/preview.md)。本文记录设计方向和仍需决定的语义，实验边界见[互操作排查记录](docs/interop-findings.md)。
 
 **让 Kotlin 能自然地调用 JavaScript，也让 JavaScript 能直接使用 Kotlin 生成的值。** 前端统一类型检查，运行时优先消除对象和集合的额外转换。两条线可以并行推进。KVUE 和 ElTable 只用于评估。
 
