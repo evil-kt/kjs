@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, relative, sep } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics } from "../lib/bindings.js"
@@ -187,6 +187,34 @@ async function emitLocalApi(p, out) {
   } finally { await bundle.close() }
 }
 
+// Recompute from the tree instead of trusting paths read from a damaged index.
+// The destination marker belongs to publication, not to the compiler output.
+function inventory(dir, key) {
+  const files = []
+  function visit(base) {
+    for (const name of readdirSync(join(dir,base)).sort()) {
+      const path = join(base,name)
+      const file = join(dir,path)
+      const stat = lstatSync(file)
+      if (stat.isDirectory()) visit(path)
+      else if (!stat.isFile()) throw Error("Unexpected Kotlin cache entry: "+file)
+      else if (!["artifacts.json","output-dir","key"].includes(path))
+        files.push([path,createHash("sha256").update(readFileSync(file)).digest("hex")])
+    }
+  }
+  visit("")
+  return JSON.stringify({ key, files })+"\n"
+}
+
+function intact(dir, key) {
+  try {
+    return lstatSync(dir).isDirectory() && readFileSync(join(dir,"key"),"utf8") === key &&
+      inventory(dir,key) === readFileSync(join(dir,"artifacts.json"),"utf8")
+  } catch {
+    return false
+  }
+}
+
 function artifacts(p, changed, previous) {
   const linked = p.kind === "application" || p.kind === "library"
   const result = { name: p.name, changed, kind: p.kind, localModules:p.imports.locals, ...(p.kind === "check" ? {} : { klib: join(p.output, basename(p.klib)) }),
@@ -256,7 +284,7 @@ export async function compileEnvironment(p, force = false, watch) {
   const needed = [stamp, ...(p.kind === "check" ? [] : [join(p.output, basename(p.klib))]),
     ...(linked ? [p.js, ...(p.perFile ? [join(p.output,"kt-modules.json")] : []),
       ...sidecars.map(f=>join(p.output,f)), ...(p.tools.compilerOptions.generateDts ? [p.types] : [])] : [])]
-  if (!force && needed.every(file => existsSync(file)) && readFileSync(stamp, "utf8") === key) {
+  if (!force && needed.every(file => existsSync(file)) && intact(p.output,key)) {
     checkTS(p, scripts, p.types, api)
     console.log("[kjs] Kotlin cache hit, TS checked")
     return artifacts(p, false)
@@ -301,6 +329,11 @@ export async function compileEnvironment(p, force = false, watch) {
     renameSync(gen, join(out, "bindings"))
     if (components.length) renameSync(join(work, "generated"), join(out, "generated"))
     writeFileSync(join(out, "key"), key)
+    writeFileSync(join(out,"artifacts.json"),inventory(out,key))
+    for (const file of needed) {
+      if (!existsSync(join(out,relative(p.output,file)))) throw Error("Missing Kotlin output: "+file)
+    }
+    if (!intact(out,key)) throw Error("Kotlin output verification failed for "+p.name)
     publish(out, p.output, work)
     return artifacts(p,true,join(work,"previous"))
   } finally {
