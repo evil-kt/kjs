@@ -47,6 +47,8 @@ import kotlinx.coroutines.sync.withLock
 import org.jetbrains.kotlin.analysis.api.platform.modification.KotlinGlobalSourceOutOfBlockModificationEvent
 import org.jetbrains.kotlin.analysis.api.platform.modification.KotlinModificationEvent
 import org.jetbrains.kotlin.analysis.low.level.api.fir.sessions.LLFirSession
+import org.jetbrains.kotlin.analysis.low.level.api.fir.sessions.LLFirSessionConfigurator
+import org.jetbrains.kotlin.platform.js.JsPlatforms
 import org.jetbrains.kotlin.fir.FirSession
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import java.io.File
@@ -55,6 +57,15 @@ import org.jetbrains.kotlin.analysis.api.projectStructure.KaSourceModule
 import com.intellij.ide.util.PropertiesComponent
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+
+// Binary LL FIR sessions do not run the source module's plugin registrar.
+@OptIn(org.jetbrains.kotlin.analysis.low.level.api.fir.LLFirInternals::class)
+class ProjectLibraryViews: LLFirSessionConfigurator {
+    override fun configure(session: LLFirSession) {
+        if (session.kind == FirSession.Kind.Library && session.ktModule.targetPlatform == JsPlatforms.defaultJsPlatform &&
+            session.project.getServiceIfCreated(ProjectSync::class.java)!=null) session.installPropertyViews()
+    }
+}
 
 class ProjectRegistrar : QueryRegistrar(true) {
     internal override fun client(session: FirSession): Inference? {
