@@ -44,6 +44,7 @@ import kotlin.js.collections.JsReadonlyArray
 data class Book(val id:Int, var name:String)
 data class Bag(val items:Array<String>)
 fun <T> retain(value:T) = value
+fun acceptResizable(xs: Strings) = append(xs)
 `
   const source=header+`
 fun readonly(a:Array<out Book>,b:JsReadonlyArray<Book>,c:ArrayList<out Book>) = title(a)+title(b)+title(c)
@@ -94,6 +95,8 @@ fun fromJs(xs: JsArray<String>) = append(xs)
     ["previous = fixed",/TS2322.*fixed length/],
     ["append(heldNullable!!)",/TS2345.*fixed length/],
     ["val alias: Strings = held",/TS2322.*fixed length.*resizable JS/],
+    ["acceptResizable(held)",process.env.KJS_STOCK_COMPILER==="1" ? /TS2322.*fixed length.*resizable JS/ : /argument type mismatch/],
+    ["fun badReturn(): Strings = held",/TS2322.*fixed length.*resizable JS/],
     ["generic(held)",/TS2345.*fixed length/],
     ["constrained(held)",/TS2344.*fixed length/],
     ["box().items = held",/TS2322.*fixed length/],

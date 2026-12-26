@@ -172,7 +172,7 @@ private class WriteType(session: FirSession, private val registrar: QueryRegistr
 }
 
 private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAdditionalCheckersExtension(session) {
-    override val declarationCheckers = NativeNameChecks
+    override val declarationCheckers = NativeNameChecks(registrar.viewFactoryEnabled)
     override val typeCheckers = object : TypeCheckers() {
         override val resolvedTypeRefCheckers = setOf(object : FirTypeChecker<FirResolvedTypeRef>(MppCheckerKind.Common) {
             context(context: CheckerContext, reporter: DiagnosticReporter)
@@ -194,6 +194,14 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
         })
     }
     override val expressionCheckers = object : ExpressionCheckers() {
+        override val returnExpressionCheckers = if (!registrar.viewFactoryEnabled) emptySet() else setOf(
+            object : FirExpressionChecker<FirReturnExpression>(MppCheckerKind.Common) {
+                context(context: CheckerContext, reporter: DiagnosticReporter)
+                override fun check(expression: FirReturnExpression) {
+                    val target = expression.target.labeledElement.returnTypeRef as? FirResolvedTypeRef ?: return
+                    checkResize(target.coneType, expression.result, reporter, context)
+                }
+            })
         override val qualifiedAccessExpressionCheckers = setOf(object : FirExpressionChecker<FirQualifiedAccessExpression>(MppCheckerKind.Common) {
             context(context: CheckerContext, reporter: DiagnosticReporter)
             override fun check(expression: FirQualifiedAccessExpression) {
@@ -218,6 +226,7 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
             context(context: CheckerContext, reporter: DiagnosticReporter)
             override fun check(expression: FirVariableAssignment) {
                 val rhs = expression.rValue
+                if (registrar.viewFactoryEnabled) checkResize(expression.lValue.coneTypeOrNull, rhs, reporter, context)
                 if (expression.lValue.propertySymbol()==null) return
                 val client = registrar.client(session) ?: return
                 val property = client.projection.member(expression.lValue,session) ?: return
@@ -234,6 +243,12 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
             context(context: CheckerContext, reporter: DiagnosticReporter)
             override fun check(expression: FirFunctionCall) {
                 val ref = expression.calleeReference as? FirResolvedNamedReference ?: return
+                if (registrar.viewFactoryEnabled) {
+                    for ((arg,parameter) in (expression.argumentList as? FirResolvedArgumentList)?.mapping.orEmpty()) {
+                        val target = (parameter.returnTypeRef as? FirResolvedTypeRef)?.coneType ?: continue
+                        if (target.classId==arrayId) checkResize(target, arg, reporter, context)
+                    }
+                }
                 val symbol = ref.resolvedSymbol as? FirNamedFunctionSymbol ?: return
                 // A binary parameter has already been erased to @JsView jsinfer.
                 // Recheck its structural and private-brand contract in the consumer.
@@ -513,4 +528,12 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
     override fun ownsSymbol(symbol: FirRegularClassSymbol) = false
     override fun anchorElement(symbol: FirRegularClassSymbol): KtSourceElement = error("No local classes")
     override fun restoreSymbol(call: FirFunctionCall, name: Name): FirRegularClassSymbol? = null
+}
+
+internal fun checkResize(target:ConeKotlinType?,value:FirExpression,reporter:DiagnosticReporter,context:CheckerContext) {
+    if (target?.classId!=arrayId || target.attributes[JsResizable::class]==null) return
+    val source=value.coneTypeOrNull ?: return
+    if (source.classId==arrayId && source.attributes[JsResizable::class]==null)
+        with(context) { reporter.reportOn(value.source,FirErrors.UNSUPPORTED,
+            "TS2322 Kotlin Array has fixed length. Expected resizable JS ${target.diagnosticName()}.") }
 }

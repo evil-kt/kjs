@@ -47,6 +47,37 @@ function primitive(type) {
   if (type.flags & ts.TypeFlags.BooleanLike) return "Boolean"
   if (type.flags & ts.TypeFlags.Void) return "Unit"
 }
+// Both IDE and CLI can let K2 expand a direct alias of a native container.
+// Only refer to TS built-ins or the alias's own parameters here. Other
+// aliases retain the normal view and JVM evaluation path.
+function nativeAlias(checker,decl) {
+  if (!ts.isTypeAliasDeclaration(decl)) return
+  const params=new Map((decl.typeParameters ?? []).map((p,i)=>[checker.getSymbolAtLocation(p.name),"T"+i]))
+  function render(node) {
+    if (ts.isParenthesizedTypeNode(node)) return render(node.type)
+    if (ts.isArrayTypeNode(node)) {
+      const item=render(node.elementType)
+      return item && '@dev.kjs.JsView("kjs:resizable") kotlin.Array<'+item+'>'
+    }
+    if (!ts.isTypeReferenceNode(node)) {
+      if (node.kind===ts.SyntaxKind.StringKeyword) return "kotlin.String"
+      if (node.kind===ts.SyntaxKind.BooleanKeyword) return "kotlin.Boolean"
+      if (node.kind===ts.SyntaxKind.NumberKeyword) return "kotlin.Double"
+      return
+    }
+    const symbol=checker.getSymbolAtLocation(node.typeName)
+    if (params.has(symbol)) return params.get(symbol)
+    const kind=nativeCollection(symbol)
+    if (!kind) return
+    const args=node.typeArguments?.map(render)
+    if (!args || args.some(t=>!t)) return
+    const name={jsMap:"JsMap",readonlyMap:"JsReadonlyMap",jsSet:"JsSet",readonlySet:"JsReadonlySet"}[kind]
+    return "kotlin.js.collections."+name+"<"+args.join(", ")+">"
+  }
+  if(ts.isArrayTypeNode(decl.type) || ts.isTypeReferenceNode(decl.type) &&
+    nativeCollection(checker.getSymbolAtLocation(decl.type.typeName))) return render(decl.type)
+}
+
 export function tsSymbol(checker,entry,exported,root,owner) {
   const {symbol,type,value,namespace} = symbolSpaces(checker,exported)
   const decl = symbol.valueDeclaration ?? symbol.declarations?.[0]
@@ -66,6 +97,7 @@ export function tsSymbol(checker,entry,exported,root,owner) {
   const typeInfo = type ? {kind:isEnum?"enum":definition && ts.isClassDeclaration(definition)?"class":
     definition && ts.isTypeAliasDeclaration(definition)?"alias":"interface",
     params,view:shape("type"),primitive:isEnum ? undefined : primitive(checker.getDeclaredTypeOfSymbol(symbol))} : null
+  if (typeInfo?.kind==="alias") typeInfo.native=nativeAlias(checker,definition)
   if (typeInfo?.kind==="class") {
     const base=checker.getDeclaredTypeOfSymbol(symbol).getBaseTypes()?.[0]?.symbol
     const source=base?.valueDeclaration
@@ -118,6 +150,7 @@ export function editorAlias(record,names,full=false) {
   const args=type.params.map((_,i)=>"T"+i)
   const arity=full?args.length:Math.min(args.length,Math.max(1,type.params.findLastIndex(p=>!p.optional)+1))
   const parameters=arity ? "<"+args.slice(0,arity).join(", ")+">" : ""
+  if (type.native && !paired && arity===args.length) return "typealias "+packageName(record.export)+parameters+" = "+type.native
   names[type.view]=token
   const pkg="dev.kjs.editor.named."+(paired?"runtime.":"")+type.view
   return "typealias "+packageName(record.export)+parameters+" = "+pkg+"."+packageName(token)+parameters
