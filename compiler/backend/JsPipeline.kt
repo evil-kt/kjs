@@ -31,8 +31,12 @@ internal class JsPipeline(private val transforms: JsTransforms, private val mode
     private val continuation = anchor("AddContinuationToNonLocalSuspendFunctionsLowering")
 
     init {
-        check(phases.indexOf(exports)<phases.indexOf(bridge) && phases.indexOf(bridge)<phases.indexOf(continuation)) {
-            "Kotlin ${KotlinCompilerVersion.VERSION}: expected ${exports.name} before ${bridge.name} before ${continuation.name}"
+        // 2.4 marks implicit exports after generating suspend bridges.
+        // In both versions the entry filter runs before either phase.
+        val order = if (KotlinCompilerVersion.VERSION=="2.4.21") listOf(bridge,exports,continuation)
+            else listOf(exports,bridge,continuation)
+        check(order.zipWithNext().all { (a,b) -> phases.indexOf(a)<phases.indexOf(b) }) {
+            "Kotlin ${KotlinCompilerVersion.VERSION}: expected " + order.joinToString(" before ") { it.name }
         }
     }
 

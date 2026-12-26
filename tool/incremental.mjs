@@ -53,7 +53,7 @@ function daemon(s, files, runner, plugin) {
     ...(p.tools.packages.some(pkg=>pkg.processors.length && !pkg.hmr) ? ["-Dkjs.unknownProcessor=true"] : []),
     ...(p.perFile && process.env.KJS_RESIDENT_IR === "0" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
     ...(tools.sharedStdlib ? ["-Dkjs.stdlibLayout=" + tools.sharedStdlib.layout] : []),
-    "-Dkjs.linkModule="+p.module, ...jsBackendProperties(tools),
+    "-Dkjs.linkModule="+p.module, "-Dkjs.backendDriver="+(tools.kotlinVersion!=="2.4.21"), ...jsBackendProperties(tools),
     ...hmrProperties(tools.hmr),
     "-Dkjs.textSlots=" + join(work, "slots.tsv"), "-cp", classpath.join(delimiter),
     "dev.kjs.dev.IncrementalKt", work, p.module, tools.classpath.join(delimiter),

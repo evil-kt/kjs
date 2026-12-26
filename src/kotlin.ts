@@ -72,8 +72,9 @@ export function compilerClasspath(tools: Toolchain, plugin?: string) {
 export async function jsBackend(tools: Toolchain) {
   if (stockCompiler && tools.kotlinVersion!=="2.5.0")
     throw Error("The stock JS backend requires Kotlin 2.5.0, found "+tools.kotlinVersion)
-  const files = stockCompiler ? ["backend/Backend.kt","backend/JsPipeline.kt","backend/JsDriver.kt"] :
-    ["backend/CoroutineInterop.kt","overlay/CoroutineBoundary.kt"]
+  const files = ["backend/JsPipeline.kt","backend/JsEntry.kt","backend/CoroutineInterop.kt","backend/RuntimeCalls.kt",
+    ...(tools.kotlinVersion==="2.4.21" ? ["backend/JsDriver24.kt"] : ["backend/Backend.kt","backend/JsDriver.kt"]),
+    ...(stockCompiler ? [] : ["overlay/CoroutineBoundary.kt"])]
   const sources = files.map(file =>
     fileURLToPath(new URL("../compiler/" + file,import.meta.url)))
   const hash = createHash("sha256").update(tools.kotlinVersion)
@@ -85,10 +86,11 @@ export async function jsBackend(tools: Toolchain) {
   const work = mkdtempSync(join(cache,"backend-stage-"))
   try {
     await compilePlugin(sources,work,tools)
-    if (stockCompiler) {
+    if (tools.kotlinVersion!=="2.4.21") {
       mkdirSync(join(work,"META-INF/services"),{recursive:true})
       writeFileSync(join(work,"META-INF/services/dev.kjs.backend.Backend"),"dev.kjs.backend.JsDriver\n")
-    } else {
+    }
+    if (!stockCompiler) {
       execFileSync(tools.java,["-cp",[work,...tools.compiler].join(delimiter),
         "dev.kjs.backend.CoroutineBoundaryKt",work])
     }
@@ -121,7 +123,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
       ...(flags.perFile && pluginDir && phase === "frontend" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
       ...(extra.componentIndex && phase !== "link" ? ["-Dkjs.componentIndex=" + extra.componentIndex,
         ...hmrProperties(extra.tools?.hmr)] : []),
-      "-cp", cp, stockCompiler && phase==="link" ? "dev.kjs.backend.JsDriverKt" :
+      "-cp", cp, phase==="link" ? "dev.kjs.backend.JsEntryKt" :
         stockCompiler && phase==="frontend" && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
       ...(inputs ? ["-libraries", inputs] : []), ...flags.common,
       "-ir-output-name", name, ...args,
