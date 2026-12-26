@@ -377,12 +377,29 @@ class ShelfStarter : ModernApplicationStarter() {
                         pm.commitDocument(editor.document)
                     }
                 }
+                suspend fun snapshotAfter(revision:Long):ReferenceSnapshot = withTimeout(15000) {
+                    while ((sync.references.current?.revision ?: -1)<=revision) delay(20)
+                    checkNotNull(sync.references.current)
+                }
+                val old=snapshotAfter(-1)
+                val release=CompletableDeferred<Unit>()
+                val delayed=CoroutineScope(currentCoroutineContext()).launch(Dispatchers.IO) {
+                    release.await()
+                    sync.references.publish(old.revision,old,null)
+                    sync.references.publish(old.revision,null,"late error")
+                }
                 editTS(draftTS)
                 diagnostics("ts-draft") { d->d.any { "'unsavedTitle'" in it && "TS2339" in it } }
                 edit(added.replace("val edition","val unsavedTitle"))
                 awaitUpdate()
                 check("unsavedTitle" in complete("fromFile"))
                 diagnostics("both-drafts") { d->d.none { "'unsavedTitle'" in it } && d.any { "TS2322" in it } }
+                val latest=snapshotAfter(old.revision)
+                release.complete(Unit)
+                delayed.join()
+                check(sync.references.current===latest && sync.references.failure==null)
+                check("unsavedTitle" in complete("fromFile"))
+                println("[live] discarded late success and failure after editing both documents")
                 check(editor.document.text==draftTS && consumer.readText()==originalTS && path.readText()==original)
                 edit(original)
                 awaitUpdate()
