@@ -117,7 +117,7 @@ FIR 先按 TS 参数类型分析 Lambda。遇到已经解析到的挂起调用�
 }
 ```
 
-kjs 0.0.1 选择 `@evil-kt/coroutines@0.0.1-1.10.2`，支持 Kotlin 2.5.0 的原生集合 ABI 和 ES2015 及以上目标。制包时按[锁文件](../packages/coroutines/artifacts.lock.json)获取 kotlinx.coroutines 1.10.2、atomicfu 0.26.1 和 Kotlin DOM 兼容库 2.5.0，并编译[适配层](../packages/coroutines/src)。应用运行 `kjs setup`、编译或导入 IDEA 时，kjs 通过[包管理器](npm-release.md#项目如何取包)下载这个 npm 包，校验并合入四个 KLIB。DOM KLIB 不改变项目选择的 TS 全局环境。缓存齐备后可用 `kjs compile --offline`。
+kjs 0.0.2 选择 `@evil-kt/coroutines@0.0.2-1.10.2`，支持 Kotlin 2.5.0 的原生集合 ABI 和 ES2015 及以上目标。制包时按[锁文件](../packages/coroutines/artifacts.lock.json)获取 kotlinx.coroutines 1.10.2、atomicfu 0.26.1 和 Kotlin DOM 兼容库 2.5.0，并编译[适配层](../packages/coroutines/src)。应用运行 `kjs setup`、编译或导入 IDEA 时，kjs 通过[包管理器](npm-release.md#项目如何取包)下载这个 npm 包，校验并合入四个 KLIB。DOM KLIB 不改变项目选择的 TS 全局环境。缓存齐备后可用 `kjs compile --offline`。
 
 同一编译图按 KLIB 模块名和摘要去重，内容冲突会报错。通过 `dependsOn` 引用启用协程的环境会自动继承依赖，显式关闭会给出冲突提示。独立环境默认关闭。消费另一个 npm 包中的协程 KLIB 时，也要在最终应用启用 `coroutines`。`kjs env` 可以核对各环境的选择。
 

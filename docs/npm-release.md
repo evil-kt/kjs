@@ -1,12 +1,12 @@
 # kjs 的 npm 发布
 
-首版公开发布三个包。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
+每次发布包含三个包。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
 
-| npm 包 | 首版 | 内容 |
+| npm 包 | 当前版本 | 内容 |
 | --- | --- | --- |
-| `@evil-kt/stdlib` | `0.0.1-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
-| `@evil-kt/coroutines` | `0.0.1-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
-| `@evil-kt/kjs` | `0.0.1` | CLI、Vite 插件、IDEA 支持和两个运行时包的版本及校验清单 |
+| `@evil-kt/stdlib` | `0.0.2-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
+| `@evil-kt/coroutines` | `0.0.2-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
+| `@evil-kt/kjs` | `0.0.2` | CLI、Vite 插件、IDEA 支持和两个运行时包的版本及校验清单 |
 
 [制包脚本](../scripts/runtime-release.mjs)按 `kjs 版本-上游版本` 生成实际的 npm 版本。库版本在 SemVer 中属于预发布版本，发布时显式指定 `--tag latest`。CLI 使用精确版本，不依赖标签和范围解析。每个库的 tarball SHA-512 和文件 SHA-256 都写入 CLI 的 `lib/runtime.lock.json`。发布后如需更换任一库的内容，需要重新确定版本并生成对应的 CLI。
 
@@ -64,16 +64,12 @@ KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno npm run test:registry
 
 在默认分支合入[工作流](../.github/workflows/npm-release.yml)后，从 **Actions → npm release → Run workflow** 手动启动。普通 push 和 Git 标签不会触发发布。
 
-1. 关闭 `publish` 时只构建、验证、上传 GitHub Actions 构件。下载 `npm-release-0.0.1` 可取得三份归档及其校验文件。
+1. 关闭 `publish` 时只构建、验证、上传 GitHub Actions 构件。下载 `npm-release-0.0.2` 可取得三份归档及其校验文件。
 2. 在三个 npm 包上分别配置 [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。组织 `evil-kt`、仓库 `kjs`、文件 `npm-release.yml`、环境 `npm-release`。
 3. 正式发布时选择 `master`，勾选 `publish`，输入与根 `package.json` 一致的完整版本号。发布任务核对三个归档及 CLI 锁定的两个 SHA-512，按标准库、协程、CLI 的顺序发布。
 
-若首次发布尚无法设置受信任发布者，可以由有权限的账号在已验收的构件目录执行以下命令。**这些命令会公开发布，版本号不能重复上传。** 各发布步骤分别执行，若中途失败，请核对已发布版本的 `dist.integrity`，确认一致后仅发布余下的包。
+只有 `publish` 任务能申请 GitHub OIDC 身份令牌。该任务使用已验收的归档，显式要求 `--provenance`，无需在仓库配置 npm 令牌。三个包分别上传。若任务中断，先核对 npm 上已发布版本的 `dist.integrity` 与本次工作流的构件，避免重复上传已占用的版本。
 
-```sh
-npm publish ./evil-kt-stdlib-0.0.1-2.5.0.tgz --tag latest --access public --ignore-scripts --registry=https://registry.npmjs.org/
-npm publish ./evil-kt-coroutines-0.0.1-1.10.2.tgz --tag latest --access public --ignore-scripts --registry=https://registry.npmjs.org/
-npm publish ./evil-kt-kjs-0.0.1.tgz --tag latest --access public --ignore-scripts --registry=https://registry.npmjs.org/
-```
+发布后，在三个包的 npm 版本页核对来源仓库、工作流、提交和运行记录。可在临时项目安装三个精确版本后执行 `npm audit signatures`，并将从 npm 取回的归档与该次运行的 SHA-256 清单逐一比较。
 
 根版本更新时同步修改 `package.json`、`package-lock.json` 和 IDEA 插件描述符。制包时会检查三者一致。`packages/` 下的私有模板和旧版测试归档只用于开发，正式发布使用 `release/npm/` 的三份已校验文件。

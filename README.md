@@ -6,25 +6,18 @@
 
 Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引用 `@evil-kt/stdlib`，最终由 Vite、Bun 或其他打包器进行 Tree Shaking。旧工程请移除 `output.stdlib`。详见[输出规则和书架实测](benchmarks/kvue-esm/README.md)。
 
-## npm 发布
-
-首版在 npm 独立发布 `@evil-kt/kjs@0.0.1`、`@evil-kt/stdlib@0.0.1-2.5.0` 和 `@evil-kt/coroutines@0.0.1-1.10.2`。应用只需安装 `@evil-kt/kjs`。kjs 依据 `kotlin.json` 通过项目使用的 npm、pnpm、Yarn、Bun 或 Deno 获取精确版本的运行时，使用项目的镜像和认证配置。详见[取包与缓存](docs/npm-release.md#项目如何取包)。
-
-在仓库根目录执行以下命令即可构建并验证本地包，不会上传 npm。
+## 从 npm 安装
 
 ```sh
-npm ci
-npm run release:check
-```
-
-制包会预热本机的运行时缓存。在同一台机器上，将 `release/npm/evil-kt-kjs-0.0.1.tgz` 复制到应用目录后安装。
-
-```sh
-npm install -D ./evil-kt-kjs-0.0.1.tgz
+npm install -D @evil-kt/kjs@0.0.2
 npx kjs --version
 ```
 
-发布后可使用 `npm install -D @evil-kt/kjs`。原生 Vite 配置通过 `import { kotlinJs } from "@evil-kt/kjs/vite"` 加载插件。旧的本地工程请同时更新依赖和 Vite 导入路径。`kotlin.json` 的 `compilerPlugins: ["kjs"]` 保持原样。
+应用只需安装 `@evil-kt/kjs`。kjs 依据 `kotlin.json` 通过 npm、pnpm、Yarn、Bun 或 Deno 按需获取 `@evil-kt/stdlib@0.0.2-2.5.0` 和 `@evil-kt/coroutines@0.0.2-1.10.2`，沿用项目的镜像和认证配置。详见[取包与缓存](docs/npm-release.md#项目如何取包)。
+
+在 Vite 配置中通过 `import { kotlinJs } from "@evil-kt/kjs/vite"` 加载插件。`kotlin.json` 的 `compilerPlugins: ["kjs"]` 保持原样。
+
+0.0.2 增加了平台冲突诊断和依赖来源查询。用 `npx kjs env --explain` 查看配置来源，用 `npx kjs why vue#Ref` 追踪 Vue 类型的声明位置。多环境开发时，修改一个环境的配置可以复用其他环境的编译会话。
 
 [安装与最小项目](docs/npm.md) · [npm 构建和发布](docs/npm-release.md)
 
