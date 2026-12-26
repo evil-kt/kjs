@@ -70,6 +70,8 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
   const disk = new ScriptSnapshots().open()
   const host = {
     ...ts.sys,
+    // System exposes a boolean, LanguageServiceHost expects a callback.
+    useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
     getCompilationSettings:()=>options,
     getCurrentDirectory:()=>p.root,
     getDefaultLibFileName:ts.getDefaultLibFilePath,

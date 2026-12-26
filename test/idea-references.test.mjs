@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import ts from "typescript"
 import { EventEmitter, once } from "node:events"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
@@ -42,6 +43,18 @@ function fixture(t, direct=true) {
   t.after(()=>{for (const item of services) item.dispose();rmSync(root,{recursive:true,force:true})})
   return {root,make,service,entries,put}
 }
+
+test("reference host accepts both case-sensitive and case-insensitive TS systems", t => {
+  const native=ts.sys.useCaseSensitiveFileNames
+  t.after(()=>{ ts.sys.useCaseSensitiveFileNames=native })
+  for (const sensitive of [true,false]) {
+    ts.sys.useCaseSensitiveFileNames=sensitive
+    const {make,service}=fixture(t)
+    make("caller.ts",'import {current} from "./Book.kt"; current().title')
+    const result=service().index()
+    assert.equal(result.links.filter(link=>link.name==="title").length,1)
+  }
+})
 
 test("reference sessions coalesce edits, cancel stale queries and isolate failed modules",async () => {
   const messages = new EventEmitter()
