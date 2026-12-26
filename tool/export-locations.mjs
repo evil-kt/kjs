@@ -1,0 +1,102 @@
+import {existsSync,readFileSync,realpathSync,statSync} from "node:fs"
+import {SourceMap} from "node:module"
+import {dirname,isAbsolute,join,relative,resolve,sep} from "node:path"
+import ts from "typescript"
+
+// Keep offsets in the same LF-normalized UTF-16 coordinates as IDEA documents.
+// Source maps are package input. Do not follow URLs or paths outside the owner.
+function ownerOf(path) {
+  for (let dir=dirname(path);dirname(dir)!==dir;dir=dirname(dir)) {
+    if (existsSync(join(dir,"package.json"))) return dir
+    if (dir.endsWith(sep+"node_modules")) break
+  }
+}
+function local(root,base,ref,inputs) {
+  if (typeof ref!=="string" || !ref || /[\\?#:\0]/.test(ref) || isAbsolute(ref)) return
+  const file=resolve(base,decodeURIComponent(ref))
+  const inside=path=>{
+    const rel=relative(root,path)
+    return !isAbsolute(rel) && rel.split(sep)[0]!==".."
+  }
+  if (!inside(file)) return
+  const path=realpathSync(file)
+  if (!inside(path)) return
+  const stat=statSync(path)
+  if (!stat.isFile() || stat.size>8*1024*1024) return
+  inputs.add(path)
+  return path
+}
+const normalize=text=>text.replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n")
+const read=file=>normalize(readFileSync(file,"utf8"))
+const lineStarts=text=>[0,...Array.from(text.matchAll(/[\n\u2028\u2029]/g),m=>m.index+1)]
+function declarationMap(file,inputs) {
+  const path=realpathSync(file.fileName)
+  const root=ownerOf(path)
+  if (!root) return
+  const ref=/\/\/[#@]\s*sourceMappingURL=([^\r\n]+)\s*$/.exec(file.text)?.[1]?.trim()
+  if (!ref) return
+  let payload,base=dirname(path)
+  if (/^data:application\/json(?:;charset=[\w-]+)?;base64,/i.test(ref)) {
+    if (ref.length>8*1024*1024) return
+    payload=JSON.parse(Buffer.from(ref.slice(ref.indexOf(",")+1),"base64").toString())
+  } else {
+    if (!ref.endsWith(".map")) return
+    const map=local(root,base,ref,inputs)
+    if (!map) return
+    base=dirname(map)
+    payload=JSON.parse(read(map))
+  }
+  if (payload.version!==3 || !Array.isArray(payload.sources) || typeof payload.mappings!=="string") return
+  const sourceRoot=payload.sourceRoot || ""
+  const map=new SourceMap({...payload,sourceRoot:""})
+  const documents=new Map()
+  return (line,column,name)=>{
+    const entry=map.findEntry(line,column)
+    if (entry.generatedLine!==line || entry.generatedColumn!==column || !entry.originalSource) return
+    const ref=(sourceRoot ? sourceRoot.replace(/\/$/,"")+"/" : "")+entry.originalSource
+    if (!/\.[cm]?[jt]sx?$/.test(ref)) return
+    const source=local(root,base,ref,inputs)
+    if (!source) return
+    if (!documents.has(source)) {
+      const text=read(source)
+      documents.set(source,{text,lines:lineStarts(text)})
+    }
+    const {text,lines}=documents.get(source)
+    const row=entry.originalLine, col=entry.originalColumn
+    const offset=lines[row]+col
+    if (!Number.isSafeInteger(offset) || col<0 || offset>=(lines[row+1] ?? text.length) ||
+        !text.startsWith(name,offset) || /[\w$]/.test(text.charAt(offset+name.length))) return
+    return {file:source,offset,line:row+1,column:col+1}
+  }
+}
+
+// One cache per TS analysis. Preserve separate overloads and merged declarations.
+export function exportLocations(inputs=new Set()) {
+  const maps=new Map(), lines=new Map()
+  return (checker,exported)=>{
+    const target=exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported
+    return (target.declarations ?? []).map(declaration=>{
+      const file=declaration.getSourceFile()
+      const token=declaration.name ?? declaration
+      const start=token.getStart(file)
+      const {line,character}=file.getLineAndCharacterOfPosition(start)
+      const name=declaration.name?.getText(file)
+      if (!lines.has(file)) lines.set(file,file.text.includes("\r") ? lineStarts(normalize(file.text)) : null)
+      const offset=lines.get(file)?.[line]
+      const point={file:file.fileName,offset:offset===undefined ? start : offset+character,
+        line:line+1,column:character+1,identifier:name}
+      if (name && file.isDeclarationFile) {
+        try {
+          if (!maps.has(file)) {
+            maps.set(file,undefined)
+            maps.set(file,declarationMap(file,inputs))
+          }
+          point.source=maps.get(file)?.(line,character,name)
+        } catch {
+          // A missing or broken optional map must not break the import.
+        }
+      }
+      return point
+    })
+  }
+}

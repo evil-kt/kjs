@@ -6,6 +6,7 @@ import { typeContext, valueBinding, runtimeTargets, kotlinResolution } from "./t
 import { importSources } from "./project.mjs"
 import { importError, runtimeExport, kotlinClasses } from "./imports.mjs"
 import { importable, tsSymbol, symbolLines, symbolSpaces, symbolLabel } from "./symbols.mjs"
+import { exportLocations } from "./export-locations.mjs"
 import { callHints } from "./call-hints.mjs"
 import { bindModules } from "./bindings.mjs"
 
@@ -275,6 +276,8 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
   // Explicitly configured classes use the same frontend as import-driven
   // modules. Keep existing function contracts and ambient bindings stable.
   const apiSymbols=[], symbols=[], hints=Object.create(null)
+  const navigation=new Map(), navigationInputs=new Set()
+  const locations=idea && exportLocations(navigationInputs)
   function useNamedBinding(s,selected=false) {
     if (!projection || !owner || !importable(checker,s)) return false
     const {symbol,type,value}=symbolSpaces(checker,s)
@@ -343,6 +346,11 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
       const route = imported ?? {pkg:"dev.kjs.npm."+alias,alias,module:entry.package}
       function withHints(kotlin) {
         if (idea && kotlin) {
+          if (!imported?.source) {
+            const targets=locations(checker,symbol)
+            if (!navigation.has(alias)) navigation.set(alias,[])
+            for (const target of targets) navigation.get(alias).push({name,...target})
+          }
           const items=callHints(checker,symbol,kotlin)
           if (items.length) hints[route.pkg+"."+name]=items
         }
@@ -382,7 +390,8 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     checkDiagnostics("TS emit failed", emitted.diagnostics)
   }
   if (!header) throw new Error("Missing declaration file for " + source)
-  return { kotlin, ambient, hints, js: vite ? undefined : js, declaration: originalHeader ?? header, refs, header: [header,...globalHeader,...boundary].join("\n")+"\n",
+  return { kotlin, ambient, hints, ...(idea ? {navigation,navigationInputs} : {}),
+    js: vite ? undefined : js, declaration: originalHeader ?? header, refs, header: [header,...globalHeader,...boundary].join("\n")+"\n",
     npm, base, cycle, cycles, completions, symbols, context: { ...(context ?? {options:defaultOptions}), npm:namespaces, owner, aliases, apiSymbols, declarations, importLabels,
       imports:Object.fromEntries(modules.map(m=>[m.pkg,m.alias])) },
     inputs: [...new Set([...inputs,...manifests,...(context?.inputs ?? [])])] }
