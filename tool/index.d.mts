@@ -118,7 +118,7 @@ export interface ResolvedEnvironment {
   dependsOn: string[]
   friends: string[]
   dependencies: ResolvedEnvironment[]
-  platform: { names: string[], lib: string[], types: string[], sources: string[] }
+  platform: { names: string[], lib: string[], types: string[], sources: string[], notes: string[] }
   config: KotlinEnvironment
   tools: ToolchainOptions
   output: string

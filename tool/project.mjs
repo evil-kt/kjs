@@ -47,8 +47,15 @@ function stringMap(value, name) {
 function tsImports(env, pkg, platform) {
   const npm = Object.create(null)
   const auto = [...platform.modules, ...strings(env.bindings?.modules, "bindings.modules")]
-  const entries = { ...Object.fromEntries(auto.map(id => [id.replace(/^node:/, "").replace(/\W/g, "_"), { package: id }])),
-    ...env.npm, ...env.typescript?.npm }
+  const automatic = Object.create(null)
+  for (const id of auto) {
+    const key = id.replace(/^node:/, "").replace(/\W/g, "_")
+    if (automatic[key] && automatic[key].package !== id)
+      throw Error("Conflicting bindings.modules alias '"+key+"' for "+automatic[key].package+" and "+id+
+        ". Use distinct aliases in typescript.npm.")
+    automatic[key] = { package: id }
+  }
+  const entries = { ...automatic, ...env.npm, ...env.typescript?.npm }
   for (const [alias, value] of Object.entries(entries)) {
     const entry = Array.isArray(value) ? { package: alias, exports: value } : value
     const id = entry.package.split("/").slice(0, entry.package.startsWith("@") ? 2 : 1).join("/")
@@ -77,7 +84,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
   const perFile = linked && esm && !moduleOutput
   const sharedStdlib = linked && esm && platform.names.includes("kotlin")
     ? resolveStdlib(root, pkg, compiler, perFile) : undefined
-  if (kind === "application" && !config.compilerOptions?.main) compiler.main = "call"
+  if (kind === "application" && !config.compilerOptions?.main && !platform.defaults.main) compiler.main = "call"
   const lists = {}
   for (const k of ["dependencies", "ksp", "compilerPlugins", "plugins", "trustedPlugins", "dependsOn", "friends"]) {
     if (config[k] !== undefined && !(legacy && k === "ksp")) lists[k] = strings(config[k], k)
@@ -226,6 +233,7 @@ export function environmentsAt(path, { dev = false, inspect = false, aliases, ty
 export function environmentSettings(p) {
   return {
     name:p.name, module:p.module, include:p.include, exclude:p.exclude, platforms:p.platform.names,
+    platformNotes:p.platform.notes,
     kind:p.kind, output:p.outputDir ?? p.output, perFile:p.perFile, runtime:p.tools.runtime,
     kotlinVersion:p.tools.kotlin, coroutines:!!p.tools.coroutines, projection:p.tools.projection,
     selection:Object.fromEntries(["dependencies","ksp","compilerPlugins","plugins","trustedPlugins"].map(key=>
