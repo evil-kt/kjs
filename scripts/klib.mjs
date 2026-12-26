@@ -70,12 +70,19 @@ export function stageConsumer(project, { reference = false, standaloneRuntime = 
   mkdirSync(vendor, { recursive: true })
   // This harness already built the CLI, so it skips npm's prepack script.
   // Pin the same registry artifacts as the published CLI and prime the local cache.
-  execFileSync(process.execPath,[join(root,"scripts/runtime-release.mjs")],{cwd:root,stdio:"inherit"})
-  const tool = join(vendor, npm(root, "pack", "--silent", "--ignore-scripts", "--pack-destination", vendor).trim())
+  const candidate=process.env.KJS_TEST_CLI_ARCHIVE
+  if (!candidate) execFileSync(process.execPath,[join(root,"scripts/runtime-release.mjs")],{cwd:root,stdio:"inherit"})
+  const tool = join(vendor, candidate ? basename(candidate) : npm(root, "pack", "--silent", "--ignore-scripts", "--pack-destination", vendor).trim())
+  if (candidate) {
+    cpSync(candidate,tool)
+    console.log("[klib] candidate sha256",createHash("sha256").update(readFileSync(tool)).digest("hex"))
+  }
   if (standaloneRuntime) {
-    const lock=JSON.parse(readFileSync(join(root,"lib/runtime.lock.json")))
+    const lock=JSON.parse(candidate ? execFileSync("tar",["-xOf",tool,"package/lib/runtime.lock.json"]) :
+      readFileSync(join(root,"lib/runtime.lock.json")))
     const spec=lock.stdlib
-    npm(runtimeDir(cacheRoot,spec),"pack","--silent","--ignore-scripts","--pack-destination",vendor)
+    if (candidate) cpSync(resolve(candidate,"..",runtimeFile),join(vendor,runtimeFile))
+    else npm(runtimeDir(cacheRoot,spec),"pack","--silent","--ignore-scripts","--pack-destination",vendor)
     assert.equal(createHash("sha512").update(readFileSync(join(vendor,runtimeFile))).digest("hex"),spec.sha512)
     if (reference) execFileSync(process.execPath,[join(root,"packages/stdlib/pack.mjs"),vendor,"--reference"],{cwd:root,stdio:"inherit"})
   }

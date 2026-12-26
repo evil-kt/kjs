@@ -44,3 +44,17 @@ node --test integration/overlay.test.mjs
 | 直接导入 `.kt` | 56.9 | 84.3 | 84.5 | 291345 | 75703 |
 
 90 次均只改写目标组件模块。页面实例、在读筛选、海风搜索、草稿 197 和输入焦点保持。两种入口都通过错误后撤销与修改恢复。首次编译失败仍可访问 Vite，浏览器点击浮层后，真实 IDEA 编辑器选中 `HeaderTitle.kt` 第 3 行第 42 列。以上耗时和体积仅供对照。
+
+## PRE-04 两个独立库与协程
+
+```sh
+export KJS_TEST_CLI_ARCHIVE="$PWD/release/npm/evil-kt-kjs-0.0.1.tgz"
+node --test --test-concurrency=3 \
+  --test-name-pattern='the same two npm|two independent npm|PRE-04|real npm workspace' \
+  integration/preview/suspend.test.mjs integration/workspace.test.mjs \
+  integration/klib.test.mjs integration/dts.test.mjs
+```
+
+以相同 CLI 独立构建 `records` 和 `lookup`。Kotlin 侧移出业务 JS 和 702 个声明文件，只用业务 KLIB 推断嵌套字段，运行输出 `Ada/4 KJS/7`。错误键、错误赋值和只读字段均有诊断。纯 TS 侧移除 KLIB 后编译运行通过，去掉预期错误注释后得到 12 条预期诊断。普通安装与提升安装均在 Node 和 Vite 验证共享 `Pair` 构造器。
+
+候选包的协程用例验证 `Promise<void>`、JS 回调只收到两个业务实参、`await` 得到 `undefined`，以及 Kotlin 内部仍可判断结果为 `Unit`。
