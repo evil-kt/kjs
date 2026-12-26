@@ -49,12 +49,12 @@ internal class ImportPhase(private val messages:CompilerMessages?):PipelinePhase
             plugins,sources.isCommonSourceForLt,sources.fileBelongsToModuleForLt,null)
         val collector=config.diagnosticsCollector
         val outputs=sessions.map { (session,files)->
-            val fir=session.buildFirViaLightTree(files,collector,false,null)
+            val fir=session.readSourceFiles(files,collector)
             prepareAliases(fir,emptyList())
             resolveAndCheckFir(session,fir,collector)
         }
         outputs.runPlatformCheckers(collector)
-        if (collector.hasErrors) messages?.collect(collector)
+        if (collector.hasErrors) messages?.collect(collector,outputs.flatMap { it.fir })
         return WebFrontendPipelineArtifact(AllModulesFrontendOutput(outputs),config,libraries,
             config.hasMessageCollectorErrors() || collector.hasErrors)
     }

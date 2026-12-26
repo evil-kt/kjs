@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import ts from "typescript"
-import { compilerClasspath, compilerFlags, hmrProperties, jsBackend, jsBackendProperties, stockCompiler } from "../lib/kotlin.js"
+import { compilerClasspath, compilerFlags, hmrProperties, jsBackend, jsBackendProperties } from "../lib/kotlin.js"
 import { provision, provisionLibraries } from "../lib/toolchain.js"
 import { projectApi } from "./api.mjs"
 import { checkTS, compileEnvironment, dependencyProject, fingerprint, exportSources, prepareInputs, publish } from "./compile.mjs"
@@ -59,7 +59,7 @@ function daemon(s, files, runner, plugin) {
     "dev.kjs.dev.IncrementalKt", work, p.module, tools.classpath.join(delimiter),
     [plugin, ...tools.plugins].join(delimiter),
     ...[flags.common, flags.frontend, flags.link].flatMap(a => [String(a.length), ...a]), ...files],
-  { env: { ...process.env, KJS_SOCKET: service.endpoint, KJS_FIR_BINDINGS:stockCompiler ? join(work,"fir-bindings") : undefined, KJS_EXPORT_SOURCES: join(work,"export-sources"), KJS_PUBLIC_INDEX: join(work,"exports.json") }, stdio: "pipe" })
+  { env: { ...process.env, KJS_SOCKET: service.endpoint, KJS_FIR_BINDINGS:join(work,"fir-bindings"), KJS_EXPORT_SOURCES: join(work,"export-sources"), KJS_PUBLIC_INDEX: join(work,"exports.json") }, stdio: "pipe" })
   let stderr = ""
   child.stderr.on("data", buf => { stderr = (stderr + buf).slice(-16384) })
   child.on("error", err => { stderr += err.message })

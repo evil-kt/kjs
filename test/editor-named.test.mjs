@@ -32,9 +32,11 @@ test("the editor gives Store a paired identity and Page a real generic argument,
   assert.ok(hidden.includes(store.type.view))
 })
 
-test("the IDEA launcher only uses stock K2, independently of the CLI compiler overlay",()=>{
+test("IDEA and CLI share the original K2 without compiler overlays",()=>{
   for (const file of ["tool/idea-home.mjs","idea/src/IdeaHooks.kt"]) assert.equal(existsSync(resolve(root,file)),false)
   assert.doesNotMatch(read("tool/idea-launch.mjs"),/sandboxHome|idea-home\.mjs|overlay\/Overlay|kjs\.stock/)
-  assert.doesNotMatch(read("compiler/overlay/Overlay.kt"),/--idea|MethodHandle|WeakReference/)
+  assert.equal(existsSync(resolve(root,"compiler/overlay/Overlay.kt")),false)
+  assert.doesNotMatch(read("tool/compiler.mjs"),/OverlayKt|compiler\/overlay/)
+  assert.doesNotMatch(read("src/kotlin.ts"),/compiler\/overlay|js-backend-/)
   assert.doesNotMatch(read("idea/src/ProjectSync.kt"),/IdeaHooks|KJS_IDEA_STOCK/)
 })
