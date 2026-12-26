@@ -127,16 +127,17 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
                 return input
             }
         }
+        val diagnostics = views.messages(messages)
         val pipeline = object : AbstractCliPipeline<K2JSCompilerArguments>() {
             override val defaultPerformanceManager = js.defaultPerformanceManager
             override fun createCompoundPhase(arguments: K2JSCompilerArguments) =
-                JsConfigurationPhase then trace then views.frontend then capture then
+                JsConfigurationPhase then trace then views.frontend(diagnostics) then capture then
                     views.generated then WebFir2IrPipelinePhase then
                     WebKlibInliningPipelinePhase then WebKlibSerializationPipelinePhase
         }
         args.incrementalCompilation = true
         args.freeArgs = files.map { it.absolutePath }
-        val code = pipeline.executeAndReturnPipeLineArtifact(args, services, messages, disposable).exitCode
+        val code = pipeline.executeAndReturnPipeLineArtifact(args, services, diagnostics, disposable).exitCode
         check(code == ExitCode.OK && !messages.hasErrors()) { "Kotlin frontend failed: $code" }
         save(result)
         for (file in seed.fir) file.sourceFile?.path?.let {
@@ -183,10 +184,11 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
         if (dirty.isEmpty() && plan != null && plan.removed.isNotEmpty())
             return Round(emptyList(),emptyList(),listOf(0L,0L,0L,0L),SourceLookups(),emptyList())
         val result = IncrementalResultsConsumerImpl()
+        val diagnostics = views.messages(messages)
         val collector = DiagnosticsCollectorImpl()
         val tracker = SourceLookups()
         val config = base.configuration.copy().apply {
-            messageCollector = messages
+            messageCollector = diagnostics
             if (perFile) lookupTracker = tracker
             diagnosticsCollector = collector
             incrementalResultsConsumer = result
@@ -215,6 +217,7 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
             val output = resolveAndCheckFir(session, raw, collector)
             val outputs = listOf(output)
             outputs.runPlatformCheckers(collector)
+            if (collector.hasErrors) diagnostics.collect(collector,output.fir)
             check(!collector.hasErrors) { "Kotlin resolution failed" }
             if (perFile) for (file in output.fir) {
                 val path = file.sourceFile?.path?.let(::File) ?: continue

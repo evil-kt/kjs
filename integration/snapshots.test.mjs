@@ -46,6 +46,21 @@ fun maybe():String? = ambient()
   assert.ok([dep,settings,lock].every(path=>first.typeInputs.includes(path)))
   const js=join(root,".kjs/dev/kotlin_books/main/Main.mjs")
   const good=read(js)
+  // A Kotlin-only edit uses the retained session. The message sent to Vite
+  // must carry the projected path even without the terminal's source frame.
+  const edit=code.replace("= current().title","{ val book = current(); val name: Double = book.title; return name.toString() }")
+  put("src/Main.kt",edit)
+  await assert.rejects(session.build(),error=>{
+    assert.match(error.location?.message ?? "",/Double.*String.*book\.title/)
+    assert.equal(error.location.line,5)
+    return true
+  })
+  assert.equal(read(js),good)
+  put("src/Main.kt",edit.replace("name: Double","name: String"))
+  assert.equal((await session.build()).stats.fir,"resident")
+  put("src/Main.kt",code)
+  await session.build()
+  assert.equal(read(js),good)
   // Only the imported declaration changes. Its path is outside src and
   // neither the caller nor its emitted import declaration has changed.
   put("external/books.d.ts",original.replace("title","label"))

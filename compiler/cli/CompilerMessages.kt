@@ -1,5 +1,6 @@
 package dev.kjs.query
 
+import dev.kjs.cli.Frontend
 import org.jetbrains.kotlin.KtSourceElement
 import org.jetbrains.kotlin.fir.declarations.FirFile
 import org.jetbrains.kotlin.cli.common.fir.FirDiagnosticsCompilerResultsReporter
@@ -10,12 +11,12 @@ import org.jetbrains.kotlin.fir.types.*
 
 // Match the compiler's own rendered message and position. Forward every
 // diagnostic once with its original severity, source range and exit status.
-internal class CompilerMessages(private val output:MessageCollector):MessageCollector by output {
+internal class CompilerMessages(private val output:MessageCollector):Frontend.Messages(output) {
     private data class Key(val file:String,val line:Int,val column:Int,val message:String)
     private val replacements=mutableMapOf<Key,String>()
     private fun key(loc:CompilerMessageSourceLocation,text:String)=Key(loc.path,loc.line,loc.column,text)
 
-    fun collect(diagnostics:BaseDiagnosticsCollector,files:List<FirFile>) {
+    override fun collect(diagnostics:BaseDiagnosticsCollector,files:List<FirFile>) {
         val receivers=missingReceivers(files)
         val reporter=FirDiagnosticsCompilerResultsReporter
         reporter.reportByFile(diagnostics) { diagnostic,position ->
