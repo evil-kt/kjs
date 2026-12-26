@@ -11,6 +11,7 @@ import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.command.undo.UndoManager
 import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.ui.Messages
@@ -38,6 +39,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         checkNotNull(sync.references.current)
     }
     val initial = awaitIndex()
+    verifyNpmNavigation(project,root)
     println("[references] mapped ${initial.uses.groupingBy { it.key.owner+"."+it.key.name }.eachCount()} issues=${initial.problems}")
     check(initial.problems.isEmpty())
     val manager = PsiDocumentManager.getInstance(project)
@@ -324,4 +326,25 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     check("val stockId" in docs.getValue("Book.kt").text)
     check(ts.text==before.getValue("catalog.ts") && "book.code" in ts.text)
     println("[references] fixed JavaScript property name retained")
+}
+
+private suspend fun verifyNpmNavigation(project:Project, root:File) {
+    val file=checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(root.resolve("src/Navigation.kt")))
+    val doc=readAction { checkNotNull(FileDocumentManager.getInstance().getDocument(file)) }
+    withContext(Dispatchers.EDT) {
+        val editor=EditorFactory.getInstance().createEditor(doc,project)
+        try {
+            fun checkTargets(needle:String,destination:String,identifier:String,count:Int=1) {
+                val at=doc.text.indexOf(needle).also { check(it>=0) }+1
+                val targets=GotoDeclarationAction.findAllTargetElements(project,editor,at).orEmpty()
+                val found=targets.filter { it.containingFile.name==destination && it.text==identifier }
+                println("[references] $needle → "+targets.map { "${it.containingFile.name}@${it.textOffset}:${it.text.take(28)}" })
+                check(found.map { it.textOffset }.distinct().size==count) { "Expected $count × $destination#$identifier" }
+            }
+            checkTargets("caption as","author.ts","original")
+            checkTargets("bookTitle(\"Kotlin","author.ts","original")
+            checkTargets("version()","index.d.ts","version")
+            checkTargets("choice(\"sample","index.d.ts","choice",2)
+        } finally { EditorFactory.getInstance().releaseEditor(editor) }
+    }
 }
