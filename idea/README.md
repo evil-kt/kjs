@@ -4,7 +4,7 @@
 
 使用 IntelliJ IDEA 2026.3（263 系列）及自带的 Kotlin、Java 插件。TypeScript 编辑体验和项目 Node 解释器选择需要启用 JavaScript 插件。要求本地 Node.js 22.14+。
 
-1. 从 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `kjs-idea-0.0.4.zip`，按提示重启。开发者可以在仓库中运行 `npm run build:idea` 生成 ZIP。
+1. 从 [GitHub Releases](https://github.com/evil-kt/kjs/releases/tag/v0.0.4) 下载 ZIP 和同名的 `.sha256` 校验文件。在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `kjs-idea-0.0.4.zip`，按提示重启。开发者可以在仓库中运行 `npm run build:idea` 生成 ZIP。
 2. 在工程安装依赖。示例可执行 `npm ci`，若跳过安装脚本或没有工具链缓存，再执行 `npm run setup`。
 3. **File → Open** 直接选择包含 `package.json` 和 `kotlin.json` 的目录。仅信任你认可的工程。无需启动 Vite、Gradle 或 `kjs idea`。
 4. 检查状态栏的 `kjs 版本 · 环境`。悬停查看 Kotlin 版本、库和处理器数量。单环境工程点击可看 CLI 安装目录和 Node 路径。重叠环境点击可切换分析环境。
@@ -15,7 +15,7 @@
 
 0.0.4 开始，CLI 在包清单声明 `kjsIdea.protocol`。插件先核对协议，再核对导入程序实际报告的版本和 `ts-view-2` 模型。升级依赖时，插件会监听清单和锁文件，失配时提示更新。旧版 0.0.1–0.0.3 没有协议字段，仍需通过原有模型检查。已验证 0.0.3 的基本书架导入。KVUE 未保存的组件契约需要 0.0.4 和示例中的 npm 编辑器适配器。
 
-仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.4.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。候选示例额外携带本地标准库以便在 npm 发布前安装。
+仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.4.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。该示例额外携带匹配的本地标准库，方便离线验证。
 
 仍可运行 `npx kjs idea` 启动隔离实例。此方式默认读取 `~/Applications/IntelliJ IDEA.app/Contents`，可通过 `IDEA_HOME` 指定其他目录。旧参数 `--stock` 仍可用。独立 ZIP 安装无需指定 IDEA 路径。
 

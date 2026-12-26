@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified standard library, coroutines and kjs to npm
+        description: Publish the verified npm packages and release the IDEA plugin on GitHub
         type: boolean
         default: false
       version:
@@ -41,6 +41,7 @@ jobs:
           EXPECTED_VERSION: ${{ inputs.version }}
         run: |
           version="$(node -p "require('./package.json').version")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           if [[ "$PUBLISH" == "true" ]]; then
             [[ "$GITHUB_REPOSITORY" == "evil-kt/kjs" && "$GITHUB_REF" == "refs/heads/master" ]] || {
               echo "::error::Publish from evil-kt/kjs master only"
@@ -53,6 +54,38 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      # The Maven source archive omits several Kotlin source sets. Avoid
+      # depending on 40 individual raw.githubusercontent.com requests in CI.
+      - name: Check out the missing Kotlin stdlib sources
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: JetBrains/kotlin
+          ref: 9e595e8c8769c928d75875e38cf9daa27f10105e # v2.5.0
+          persist-credentials: false
+          path: .kjs/upstream
+          sparse-checkout: |
+            libraries/stdlib/common-js-wasmjs/src
+            libraries/stdlib/common-non-jvm/src
+            libraries/stdlib/js/builtins
+            libraries/stdlib/jvm/builtins
+      - name: Verify and cache only the locked source files
+        run: |
+          export KJS_CACHE="$RUNNER_TEMP/kjs-cache"
+          echo "KJS_CACHE=$KJS_CACHE" >> "$GITHUB_ENV"
+          node <<'NODE'
+          const fs = require("node:fs")
+          const path = require("node:path")
+          const {createHash} = require("node:crypto")
+          const {sources} = require("./compiler/stdlib/sources.json")
+          for (const [file,hash] of Object.entries(sources)) {
+            const content = fs.readFileSync(path.join(".kjs/upstream/libraries/stdlib",file))
+            if (createHash("sha256").update(content).digest("hex") !== hash) throw Error("Invalid source: "+file)
+            const dir = path.join(process.env.KJS_CACHE,"files",hash)
+            fs.mkdirSync(dir,{recursive:true})
+            fs.writeFileSync(path.join(dir,path.basename(file)),content)
+          }
+          console.log("Verified",Object.keys(sources).length,"Kotlin stdlib sources")
+          NODE
       - run: npm run release:check
       - name: Upload the three tested packages and checksums
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -68,8 +101,48 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  idea:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.plugin.outputs.version }}
+      sha256: ${{ steps.plugin.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Prepare IntelliJ IDEA 2026.3 and its bundled Kotlin compiler
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --silent --show-error --retry 3 --max-time 480 \
+            https://download.jetbrains.com/idea/idea-2026.3.tar.gz -o idea.tar.gz
+          echo '6a53ff71f4a06add4c97edc4efe86c83119ff82e5b5e9f1db62fc95995bd6b25  idea.tar.gz' | sha256sum --check
+          mkdir idea
+          tar -xzf idea.tar.gz --strip-components=1 -C idea
+          node -e "require('node:assert/strict').equal(require('./idea/product-info.json').buildNumber,'263.7307.200')"
+          echo "IDEA_HOME=$RUNNER_TEMP/idea" >> "$GITHUB_ENV"
+      - name: Build and verify the standalone IDEA plugin
+        id: plugin
+        run: |
+          npm run build:idea
+          node scripts/idea-release.mjs
+      - name: Upload the verified plugin and checksum
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: idea-plugin-${{ steps.plugin.outputs.version }}
+          path: |
+            release/kjs-idea-${{ steps.plugin.outputs.version }}.zip
+            release/kjs-idea-${{ steps.plugin.outputs.version }}.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
   publish:
-    needs: package
+    needs: [package, idea]
     if: inputs.publish && github.repository == 'evil-kt/kjs' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -85,6 +158,21 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: npm-release-${{ needs.package.outputs.version }}
+      - name: Check the plugin version and release target before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+          PLUGIN_VERSION: ${{ needs.idea.outputs.version }}
+          PLUGIN_SHA256: ${{ needs.idea.outputs.sha256 }}
+        run: |
+          [[ "$PLUGIN_VERSION" == "$VERSION" && "$PLUGIN_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
+          [[ "$head_sha" == "$GITHUB_SHA" ]] || { echo "::error::master changed during verification"; exit 1; }
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq '.[].ref')
+          if grep -Fxq "refs/tags/v$VERSION" <<< "$tags"; then
+            echo "::error::Release tag v$VERSION already exists"
+            exit 1
+          fi
       - name: Verify all artifacts and publish the runtimes before kjs
         env:
           VERSION: ${{ needs.package.outputs.version }}
@@ -114,3 +202,38 @@ jobs:
           for archive in "${runtimes[@]}" "$cli"; do
             npm publish "./$archive" --tag latest --provenance --ignore-scripts --registry=https://registry.npmjs.org/ --access public
           done
+
+  release:
+    needs: [package, idea, publish]
+    if: inputs.publish && github.repository == 'evil-kt/kjs' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: idea-plugin-${{ needs.package.outputs.version }}
+      - name: Publish the checked plugin ZIP on the npm release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+          PLUGIN_SHA256: ${{ needs.idea.outputs.sha256 }}
+        run: |
+          archive="kjs-idea-$VERSION.zip"
+          printf '%s  %s\n' "$PLUGIN_SHA256" "$archive" | cmp - "$archive.sha256"
+          sha256sum --check "$archive.sha256"
+          cat > notes.md <<EOF
+          ## Kotlin/JS
+
+          执行 \`npm install -D @evil-kt/kjs@$VERSION\` 安装 CLI。kjs 根据项目配置管理标准库和协程依赖。
+
+          ## IntelliJ IDEA 2026.3
+
+          下载下方的 \`$archive\`，在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 ZIP。重启后直接打开包含 \`package.json\` 和 \`kotlin.json\` 的工程目录。
+
+          [安装与版本兼容说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/v$VERSION/idea/README.md) · [本次构建]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+          EOF
+          gh release create "v$VERSION" "$archive" "$archive.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "kjs $VERSION" --notes-file notes.md --latest

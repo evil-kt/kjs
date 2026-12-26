@@ -32,7 +32,7 @@ npm run preview
 
 [跨包互操作和运行时说明](interop-round.md)涵盖双向引用、文件级导出、结构重载、同步迭代和共享运行时检查。
 
-0.0.4 候选版提供可独立安装的 IDEA 2026.3（263.*）插件。在仓库运行 `npm run pack:idea:installed` 会生成正式插件 ZIP 与打包书架。
+[0.0.4](https://github.com/evil-kt/kjs/releases/tag/v0.0.4) 提供可独立安装的 IDEA 2026.3（263.*）插件。在仓库运行 `npm run pack:idea:installed` 会生成正式插件 ZIP 与打包书架。
 
 1. 在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `release/kjs-idea-0.0.4.zip`，按提示重启。
 2. 解压 `release/kvue-idea-starter.tar.gz`，进入 `kvue-idea`，运行 `npm ci`。如果跳过了安装脚本或需要补充工具链缓存，执行 `npm run setup`。

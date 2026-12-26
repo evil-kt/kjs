@@ -3,11 +3,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { unzipSync } from "fflate"
 
-// Install the exact jar from the distribution. The test starter lives in a
-// separate plugin classloader and can only use the production plugin via its
-// dependency, as it would after Settings → Install Plugin from Disk.
-export function installPlugin(zip, jar, version) {
-  const entries=unzipSync(readFileSync(zip))
+// Validate the actual distribution rather than the build directory.
+export function verifyPlugin(archive, version, {requireJavaScript=false}={}) {
+  const entries=unzipSync(archive)
   assert.deepEqual(Object.keys(entries).filter(p=>!p.endsWith("/")),["kjs/lib/kjs.jar"])
   const bytes=entries["kjs/lib/kjs.jar"]
   const files=unzipSync(bytes)
@@ -15,6 +13,23 @@ export function installPlugin(zip, jar, version) {
   assert.ok(xml.includes("<id>dev.kjs.query</id>") && xml.includes("<version>"+version+"</version>"))
   assert.doesNotMatch(xml,/appStarter|kjsImportTest/)
   assert.ok(!Object.keys(files).some(path=>path.startsWith("org/jetbrains/kotlin/") || path.includes("ShelfStarter")))
+  const required=["PackageActivity","ProjectSync","ProjectRegistrar","EditorBridge"]
+  if (requireJavaScript) {
+    assert.ok(files["META-INF/kjs-typescript.xml"] && xml.includes('config-file="kjs-typescript.xml"'),
+      "Release plugin requires bundled JavaScript support")
+    required.push("IdeaTypeScript")
+  }
+  for (const name of required) {
+    const path="dev/kjs/query/"+name+".class"
+    assert.equal(Buffer.from(files[path] ?? []).subarray(0,4).toString("hex"),"cafebabe",path)
+  }
+  return bytes
+}
+
+// The test starter lives in a separate plugin classloader. It can only use
+// the production plugin via its dependency, as after Install Plugin from Disk.
+export function installPlugin(zip, jar, version) {
+  const bytes=verifyPlugin(readFileSync(zip),version)
   mkdirSync(dirname(jar),{recursive:true})
   writeFileSync(jar,bytes)
   return `<idea-plugin>

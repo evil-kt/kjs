@@ -11,6 +11,8 @@ npx kjs --version
 
 首次直接安装时，kjs 会尝试在项目根目录创建 `kotlin.json` 并预取工具链，已有配置会保留。若禁用了安装脚本，可以执行 `npx kjs init` 和 `npx kjs setup`。首次构建需要联网下载并验证 JRE 与 Kotlin 编译器，无需预装 Java 或 Gradle。
 
+使用 IntelliJ IDEA 2026.3 时，从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 下载对应版本的 `kjs-idea-<版本>.zip`。在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 ZIP，按提示重启，直接打开工程目录即可。详见[插件安装说明](https://github.com/evil-kt/kjs/blob/master/idea/README.md)。
+
 安装钩子和 `kjs init` 为新工程默认写入 `"platform": ["kotlin", "es"]`，提供 Kotlin 标准库和 ES2022 基础类型。如果原来只启用了 `"kotlin"`，可在加入 JS/TS 时把 `"es"` 加入平台列表。
 
 新建 `src/Book.kt`。

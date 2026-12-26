@@ -1,0 +1,40 @@
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+import test from "node:test"
+import {strToU8,zipSync} from "fflate"
+import {verifyPlugin} from "../scripts/idea-installed.mjs"
+
+const read=path=>readFileSync(new URL("../"+path,import.meta.url))
+const {version}=JSON.parse(read("package.json"))
+const xml=read("idea/resources/META-INF/plugin.xml")
+const js=read("idea/resources/META-INF/kjs-typescript.xml")
+const release={requireJavaScript:true}
+const main="dev/kjs/query/"
+
+function archive(edit=()=>{}) {
+  const files={"META-INF/plugin.xml":xml,"META-INF/kjs-typescript.xml":js}
+  for(const name of ["PackageActivity","ProjectSync","ProjectRegistrar","EditorBridge","IdeaTypeScript"])
+    files[main+name+".class"]=Buffer.from("cafebabe","hex")
+  edit(files)
+  return zipSync({"kjs/lib/kjs.jar":zipSync(files)})
+}
+
+test("the release plugin matches the CLI and contains JavaScript support",()=>{
+  assert.ok(verifyPlugin(archive(),version,release).length)
+  assert.throws(()=>verifyPlugin(archive(),version+"-wrong",release))
+  const noJavaScript=archive(files=>delete files["META-INF/kjs-typescript.xml"])
+  assert.throws(()=>verifyPlugin(noJavaScript,version,release),/JavaScript/)
+  const missingClass=archive(files=>delete files[main+"IdeaTypeScript.class"])
+  assert.throws(()=>verifyPlugin(missingClass,version,release),/IdeaTypeScript/)
+})
+
+test("a ZIP with a test starter, compiler classes or a broken importer cannot ship",()=>{
+  for (const name of [main+"ShelfStarter.class","org/jetbrains/kotlin/Foo.class"])
+    assert.throws(()=>verifyPlugin(archive(files=>{files[name]=new Uint8Array()}),version,release))
+  const injected=archive(files=>{
+    files["META-INF/plugin.xml"]=strToU8(xml.toString().replace("</idea-plugin>","<appStarter/></idea-plugin>"))
+  })
+  assert.throws(()=>verifyPlugin(injected,version,release))
+  const broken=archive(files=>{files[main+"ProjectSync.class"]=new Uint8Array()})
+  assert.throws(()=>verifyPlugin(broken,version,release),/ProjectSync/)
+})

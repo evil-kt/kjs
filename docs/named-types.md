@@ -39,7 +39,7 @@ fun selected(book: JsBook): String = Store.create(book).get("title")
 
 ## CLI 和 IDEA 的适配边界
 
-本开发分支的 IDEA 2026.3 插件只使用原版 K2。运行 `npm run pack:idea:store`，在 `release/native-idea/` 中取得插件 ZIP 和 `native-store-starter.tar.gz`。解压后在示例目录执行 `npm ci --ignore-scripts`、`npx kjs setup` 和 `npx kjs idea`。也可以安装同目录的插件 ZIP 后打开 `kotlin.json`。项目要用示例附带的本地 kjs，与已发布的 0.0.3 共用基础版本号。
+kjs 的 IDEA 2026.3 插件只使用原版 K2。运行 `npm run pack:idea:store`，在 `release/native-idea/` 中取得插件 ZIP 和 `native-store-starter.tar.gz`。解压后在示例目录执行 `npm ci --ignore-scripts`、`npx kjs setup` 和 `npx kjs idea`。也可以安装同目录的插件 ZIP 后打开 `kotlin.json`。从 0.0.4 起也可安装 [GitHub Release](https://github.com/evil-kt/kjs/releases) 中的独立插件后直接打开工程目录。
 
 ### 编辑器
 
