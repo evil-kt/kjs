@@ -42,7 +42,7 @@ export const title: string = current().title
 
 ## 排查工程配置
 
-运行 `npx kjs env --explain` 查看平台和配置来源，`npx kjs deps --explain` 查看包及插件筛选。`npx kjs why @evil-kt/stdlib` 解释运行时选择。在已声明 Vue 依赖的工程中，`npx kjs why 'vue#Ref'` 定位实际声明。以上命令不执行第三方插件。
+运行 `npx kjs env --explain` 查看平台和配置来源，`npx kjs deps --explain` 查看包及插件筛选。`npx kjs why @evil-kt/stdlib` 解释运行时选择。在已声明 Vue 依赖的工程中，`npx kjs why 'vue#Ref'` 定位实际声明。包内提供有效的声明映射和源文件时，`source` 给出源码位置，IDEA 的 **Go to Declaration** 优先打开源码。以上命令不执行第三方插件。
 
 ## 标准库与协程
 

@@ -61,6 +61,14 @@ IDEA 同步时只使用已有工具链缓存。缺少托管标准库、协程或
 - [编辑器重命名入口](src/SourceRename.kt)只为能够唯一解析到 Kotlin 属性的可编辑引用提供候选。Kotlin 文件仍由自带 Kotlin 插件处理。JS、TS 和 Vue 中的固定 `@JsName` 可以导航，不提供改名候选。外部语言自己声明的符号仍由相应语言插件处理。
 - 原生跨语言重命名覆盖同一环境下 `@JsExport` 顶层类的公开属性，包括构造器中的 `val` / `var`。手写修改受支持的属性和函数会更新内存声明。动态键、`any`、无声明的运行时对象、外部 npm 库和插件派生的组件事件不属于本轮可追踪范围。Kotlin 到本地 TS 的反向导航支持可定位的具名导出。
 
+## npm 声明导航
+
+对 Kotlin 导入或调用的 npm 具名导出使用 **Go to Declaration**。例如 `import npm.catalog.caption as bookTitle` 中，若 `catalog` 把 `original` 重新导出为 `caption`，在 `caption` 或 `bookTitle(...)` 上跳转会定位到 `original`。存在多个重载时可从多个声明位置选择。
+
+插件按 TS 实际解析的包查找声明。包中包含可读的源文件、有效的声明映射和匹配的标识符时，优先打开对应源码。支持外部 `.map` 和内嵌的 Base64 JSON。映射损坏、源码缺失、目标位于包外或需要网络时，保留声明位置。外部映射文件和源码读取上限各为 8 MiB。`kjs why 'catalog#caption'` 可查看同一组声明及可用的 `source` 坐标，行列从 1 开始。
+
+在仓库执行 `npm run test:idea:references` 会创建临时 npm 包，验证别名、重新导出、声明回退和重载导航。该能力只提供导航，不会重写依赖源码。
+
 ## TypeScript 调用与期望键
 
 在 [Vue 组件示例](../examples/vue-bindings) 目录运行 `npx kjs idea`。`npm run test:idea:bindings` 从仓库根目录启动独立的 IDEA 测试，覆盖 SFC 默认导出、`Holder<T>.value` 的参数、未完成的回调和 `getCard()` 返回值的补全。插件模型见 [KotlinBinding 与 TsView](../docs/binding-plugins.md)。
