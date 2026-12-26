@@ -51,6 +51,7 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
     override val compiledPackageParts = mutableMapOf<File, TranslationResultValue>()
     override val serializedIrFiles = mutableMapOf<File, IrTranslationResultValue>()
     override val serializedIrInlineFiles = mutableMapOf<File, IrTranslationResultValue>()
+    private val views=dev.kjs.cli.Frontend.load()
     private lateinit var base: WebFrontendPipelineArtifact
     private val seed get() = base.frontendOutput.outputs.single()
     val sourceCount get() = current.size
@@ -129,8 +130,8 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
         val pipeline = object : AbstractCliPipeline<K2JSCompilerArguments>() {
             override val defaultPerformanceManager = js.defaultPerformanceManager
             override fun createCompoundPhase(arguments: K2JSCompilerArguments) =
-                JsConfigurationPhase then trace then WebFrontendPipelinePhase then capture then
-                    FrontendFilesForPluginsGenerationPipelinePhase() then WebFir2IrPipelinePhase then
+                JsConfigurationPhase then trace then (views?.frontend ?: WebFrontendPipelinePhase) then capture then
+                    (views?.generated ?: FrontendFilesForPluginsGenerationPipelinePhase()) then WebFir2IrPipelinePhase then
                     WebKlibInliningPipelinePhase then WebKlibSerializationPipelinePhase
         }
         args.incrementalCompilation = true
@@ -209,7 +210,12 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
         friends.addAll(current.filterKeys { it !in excluded }.values.map { it.moduleData }.distinct().filter { it !== old })
         val opened = System.nanoTime()
         try {
-            val output = buildResolveAndCheckFirViaLightTree(session, dirty.map(::KtIoFileSourceFile), collector, null)
+            val output = if (views==null) buildResolveAndCheckFirViaLightTree(session, dirty.map(::KtIoFileSourceFile), collector, null)
+                else {
+                    val raw=session.buildFirViaLightTree(dirty.map(::KtIoFileSourceFile),collector,false,null)
+                    views.prepare(raw,current.filterKeys { it !in excluded }.values.toList())
+                    resolveAndCheckFir(session,raw,collector)
+                }
             val outputs = listOf(output)
             outputs.runPlatformCheckers(collector)
             check(!collector.hasErrors) { "Kotlin resolution failed" }
@@ -229,8 +235,8 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
             }
             val resolved = System.nanoTime()
             val input = WebFrontendPipelineArtifact(AllModulesFrontendOutput(outputs), config, base.resolvedLibraries, false)
-            val generated = FrontendFilesForPluginsGenerationPipelinePhase<WebFrontendPipelineArtifact>().executePhase(input)
-            val ir = WebFir2IrPipelinePhase.executePhase(generated)
+            val generated = (views?.generated ?: FrontendFilesForPluginsGenerationPipelinePhase<WebFrontendPipelineArtifact>()).executePhase(input)
+            val ir = WebFir2IrPipelinePhase.executePhase(checkNotNull(generated))
             check(!collector.hasErrors) { "Kotlin FIR2IR failed" }
             val converted = System.nanoTime()
             val lowered = WebKlibInliningPipelinePhase.executePhase(ir)
