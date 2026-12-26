@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, delimiter, dirname, join, resolve } from "node:path"
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { extract } from "tar"
 import { runtimeLock, runtimePackage, linkRuntime, type RuntimePackage } from "./runtime-packages.js"
@@ -201,7 +201,20 @@ export async function provisionLibraries(options: ToolchainOptions) {
     options.coroutines && runtimeLock ? load("coroutines") : undefined])
   if (stdlib && options.projectRoot) {
     linkRuntime(root,stdlib,!!shared?.managed)
-    if (shared?.managed) verifyRuntimeGraph(shared,options.packages ?? [])
+    if (shared?.managed) verifyRuntimeGraph(shared,options.packages ?? [], source=>{
+      // A hoisted peer cannot see the app's node_modules. Only create a
+      // sibling link at an ancestor workspace, never inside a dependency.
+      const app=realpathSync(root)
+      for (let base=dirname(app); dirname(base)!==base; base=dirname(base)) {
+        if (!source.startsWith(join(base,"node_modules")+sep)) continue
+        const manifest=join(base,"package.json")
+        if (existsSync(join(base,"pnpm-workspace.yaml")) ||
+          (existsSync(manifest) && JSON.parse(readFileSync(manifest,"utf8")).workspaces)) {
+          linkRuntime(base,stdlib,false)
+        }
+        break
+      }
+    })
   }
   return {stdlib:stdlib && join(stdlib,"dist/kotlin-stdlib-js.klib"),
     coroutineLibs:coroutines && runtimeLock ? Object.keys(runtimeLock.coroutines.files).filter(name=>name.endsWith(".klib"))
