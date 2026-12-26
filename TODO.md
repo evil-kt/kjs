@@ -13,13 +13,13 @@
 | 等级 | 含义 | 未完成 | 当前范围 |
 | --- | --- | ---: | --- |
 | P0 | 立刻修正 | 0 | 工程与构建、独立 TypeScript 检查均已验收 |
-| P1 | 优先完善 | 12 | 工程与构建 1 项、TypeScript 与 IDEA 4 项、[真实消费端验收](#第三组-真实消费端验收) 7 项 |
+| P1 | 优先完善 | 11 | 工程与构建 0 项、TypeScript 与 IDEA 4 项、[真实消费端验收](#第三组-真实消费端验收) 7 项 |
 | P2 | 随演示版本逐步修正 | 13 | IDEA 导航与类型覆盖、配置排错、增量失效和常用工作区布局 |
 | P3 | 演示阶段稳定后开始逐步考虑 | 12 | [标准库输出研究](#4-集合与运行时)、深层重构、编译性能与多工程协作 |
 | P10 | 正式版之前准备 | 3 | [工具链版本管理](#9-工程配置与依赖)、[库作者发布与配套工具](#p10-正式版之前准备) |
 | P100 | 未来路线 | 6 | [公共核心、语言服务、反射、对象语义与生成器](#p100-未来路线) |
 
-共 **190** 项，已验收 **144** 项，待办 **46** 项。优先级统计只包含未勾选项。已勾选项保留验收时的编号和原优先级。首次 npm 发布仍使用 [`@evil-kt/kjs@0.0.1` 和 `latest`](docs/npm-release.md)。
+共 **190** 项，已验收 **145** 项，待办 **45** 项。优先级统计只包含未勾选项。已勾选项保留验收时的编号和原优先级。首次 npm 发布仍使用 [`@evil-kt/kjs@0.0.1` 和 `latest`](docs/npm-release.md)。
 
 ## 首个 Preview 的三组工作
 
@@ -36,7 +36,7 @@
 - [x] **ENV-05 · P1** [ENV-05 验收](https://github.com/evil-kt/kjs/issues/8)通过。补齐版本、JRE、镜像认证和缓存校验诊断。[工具链回归](integration/preflight.test.mjs)与[镜像回归](integration/registry.test.mjs)验证故障及恢复。保留 `env` 和 `setup` 两个排错入口。
 - [x] **INC-05 · P1** [INC-05 验收](https://github.com/evil-kt/kjs/issues/9)通过。补齐锁文件、npm 声明和配置输入监听，排除生成目录。[监听回归](integration/watch.test.mjs)和[快照回归](integration/snapshots.test.mjs)验证故障恢复和精确撤销。
 - [x] **VITE-04 · P1** [VITE-04 验收](https://github.com/evil-kt/kjs/issues/10)通过。监听 `vite.config.kt` 和配置环境依赖，修复后重载 Vite，复用应用编译会话。[服务测试](integration/vite-config.test.mjs)核对响应头与编译次数。
-- [ ] **VITE-06 · P1** 对齐 `vite`、`kjs vite` 与 `kjs compile` 对本地 API、外部依赖和公开声明的解析。验证 JS/TS 重导出和循环调用，直接执行 Node 或 Bun 的独立产物时不能依赖 Vite 虚拟地址。更细的 HMR 范围见 VITE-11。
+- [x] **VITE-06 · P1** [VITE-06 验收](https://github.com/evil-kt/kjs/issues/11)通过。原生 Vite 和 `kjs vite` 只注册一次插件，独立编译消除 Vite 专属地址。[三种入口对照](integration/hosts.test.mjs)核对声明、调用和构造器身份。
 
 ### 第二组 TypeScript 与 IDEA 开发体验
 

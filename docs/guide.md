@@ -280,7 +280,7 @@ node bin/kjs.mjs check examples/environments --env web
 
 `check` 和 `compile` 默认处理所有环境。`--env NAME` 选择该环境及其依赖。任一所选环境的 Kotlin 或 TS 检查失败都会返回非零退出码，独立构建保留上一轮正式输出。构建期间的磁盘写入故障不提供跨目录事务保证。
 
-`kjs dev` 和 `kjs build` 自动注册 Vite 插件。没有 HTML 或 Vite 配置文件的项目可直接使用 `kjs compile`。指定 `--env NAME` 可以选择默认环境，`virtual:kotlin/<环境名>` 可以显式引用另一个有 JS 产物的环境。已有 Vite 工程也可以直接使用 Vite 命令，在配置中手动注册一次插件。
+`kjs dev` 和 `kjs build` 自动注册 Vite 插件。没有 HTML 或 Vite 配置文件的项目可直接使用 `kjs compile`。指定 `--env NAME` 可以选择默认环境，`virtual:kotlin/<环境名>` 可以显式引用另一个有 JS 产物的环境。已有 Vite 工程也可以直接使用 Vite 命令，在配置中手动注册一次插件。`kjs vite` 会沿用已经注册的 `kotlinJs()`。原生 Vite 负责解析应用的本地 JS/TS，`kjs compile` 则为本地脚本输出可由 Node 直接加载的依赖模块。外部 npm 依赖仍需安装。仅由 Vite 插件提供的资源需要通过 Vite 构建。
 
 ```ts
 import { defineConfig } from "vite"
