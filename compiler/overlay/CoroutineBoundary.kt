@@ -57,19 +57,6 @@ fun jsBoundary(js: JsExpression, call: IrCall, context: JsGenerationContext): Js
     return js.withFlag(slot,JsBooleanLiteral(true))
 }
 
-private val linkedModule = System.getProperty("kjs.linkModule")
-private val moduleExport = org.jetbrains.kotlin.name.FqName("dev.kjs.JsModuleExport")
-
-// Automatic exports belong to a package entry, not to every downstream
-// application linking that package's KLIB. Keep explicit Kotlin annotations
-// and compiler-provided exports on their normal path.
-@OptIn(UnsafeDuringIrConstructionAPI::class)
-fun ownExport(exported: Boolean, target: IrAnnotationContainer): Boolean {
-    if (!exported || linkedModule==null || target !is IrDeclaration || !target.hasAnnotation(moduleExport))
-        return exported
-    return target.fileOrNull?.module?.name?.asString()?.removeSurrounding("<",">")==linkedModule
-}
-
 // Load version-checked overrides on the private linker class path. No
 // compiler JAR, frontend plugin, KLIB or installed JS runtime is rewritten.
 private const val IR = "org/jetbrains/kotlin/ir/"
@@ -136,18 +123,6 @@ fun main(args: Array<String>) {
     }
     val body = "L${IR}expressions/IrBody;L${IR}declarations/IrDeclaration;"
     patch(lowering,"lower","($body)V") { it }
-    val annotated = "L${IR}declarations/IrAnnotationContainer;"
-    patch(JS+"utils/AnnotationUtilsKt","isJsExport","($annotated)Z") { next ->
-        object : MethodVisitor(ASM9,next) {
-            override fun visitInsn(op: Int) {
-                if (op==IRETURN) {
-                    visitVarInsn(ALOAD,0)
-                    visitMethodInsn(INVOKESTATIC,HOOKS,"ownExport","(Z$annotated)Z",false)
-                }
-                super.visitInsn(op)
-            }
-        }
-    }
     val result = "Lorg/jetbrains/kotlin/js/backend/ast/JsExpression;"
     val call = "L${IR}expressions/IrCall;L${JS}utils/JsGenerationContext;"
     patch(JS+"transformers/irToJs/IrElementToJsExpressionTransformer","visitCall","($call)$result") { next ->

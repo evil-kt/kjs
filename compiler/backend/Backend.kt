@@ -13,7 +13,7 @@ interface Backend {
                  granularity: JsGenerationGranularity, mode: String): IrCompilerICInterface<JsIrProgramFragments>
     companion object {
         val active: Backend? by lazy {
-            if (System.getenv("KJS_STOCK_COMPILER")=="1") ServiceLoader.load(Backend::class.java).single() else null
+            if (System.getProperty("kjs.backendDriver")=="true") ServiceLoader.load(Backend::class.java).single() else null
         }
     }
 }

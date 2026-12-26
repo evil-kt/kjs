@@ -147,17 +147,31 @@ test("an npm producer does not re-export its automatic JS API from a KLIB consum
 class Entry(val title:String)
 fun read() = Entry("library")
 fun unused()=99
+@JsName("autoLabel") fun label()="internal to the consuming JS module"
+@dev.kjs.JsIgnore fun hidden()="hidden"
 fun info()=dev.kjs.jsObject("title" to read().title)
 suspend fun write() {}
 val id=8`)
+  put("src/Visible.kt",`@file:dev.kjs.JsIgnore
+@file:OptIn(kotlin.js.ExperimentalJsExport::class)
+package lib
+@JsExport @JsName("explicitLabel") fun visible()="explicit"
+fun localOnly()=9`)
   const source=await build()
   const producer=await import(pathToFileURL(join(root,"producer-dist/books.mjs")))
   assert.equal(producer.info().title,"library")
   assert.equal(producer.unused(),99)
+  assert.equal(producer.autoLabel(),"internal to the consuming JS module")
+  assert.equal(producer.explicitLabel(),"explicit")
+  assert.equal(producer.hidden,undefined)
+  assert.equal(producer.localOnly,undefined)
   put("node_modules/model/package.json",{name:"model",version:"1.0.0",kjs:{format:1,libraries:["./model.klib"]}})
   cpSync(source.klib,join(root,"node_modules/model/model.klib"))
   put("package.json",{name:"consumer",type:"module",dependencies:{model:"1.0.0"}})
-  put("app/Read.kt",`package app
+  const sourceFile=put("app/Read.kt",`@file:OptIn(kotlin.js.ExperimentalJsExport::class)
+package app
+@JsExport @JsName("currentLabel") fun label()=lib.visible()
+@dev.kjs.JsIgnore fun hidden()=lib.hidden()
 fun read()=lib.read().title + lib.id
 fun info()=lib.info()
 suspend fun save()=lib.write()`)
@@ -166,12 +180,29 @@ suspend fun save()=lib.write()`)
       compilerOptions:{freeCompilerArgs:perFile?[]:["-Xir-per-module"]}})
     const target=await build()
     const api=await import(pathToFileURL(target.js).href+"?files="+perFile)
-    assert.deepEqual(Object.keys(api).sort(),["info","read","save"])
+    assert.deepEqual(Object.keys(api).sort(),["currentLabel","info","read","save"])
+    assert.equal(api.currentLabel(),"explicit")
     assert.equal(api.read(),"library8")
     assert.equal(api.info().title,"library")
     assert.equal(await api.save(),undefined)
-    assert.doesNotMatch(linkedOutput(target.types),/\b(unused|write|Entry|id|jsinfer)\b/)
+    const declarations=linkedOutput(target.types)
+    assert.match(declarations,/\bcurrentLabel\b/)
+    assert.doesNotMatch(declarations,/\b(unused|autoLabel|hidden|localOnly|write|Entry|id|jsinfer)\b/)
   }
+  put("kotlin.json",{name:"app",include:["app/*.kt"],platform:"browser"})
+  const session=developmentSession(root)
+  t.after(()=>session.close())
+  const first=await session.build()
+  const entry=await import(pathToFileURL(first.js))
+  assert.deepEqual(Object.keys(entry).sort(),["currentLabel","info","read","save"])
+  assert.equal(entry.currentLabel(),"explicit")
+  const before=linkedOutput(first.types)
+  put("app/Read.kt",readFileSync(sourceFile,"utf8").replace("+ lib.id",'+ "-" + lib.id'))
+  const edit=await session.build()
+  assert.equal(edit.stats.backend,"resident")
+  assert.deepEqual(edit.stats.files,["Read.kt"])
+  assert.equal(linkedOutput(edit.types),before)
+  assert.doesNotMatch(before,/\b(unused|autoLabel|hidden|localOnly|write|Entry|id|jsinfer)\b/)
 })
 
 test("a per-file development session publishes public additions, hiding, signatures and rollback",async t=>{

@@ -47,7 +47,7 @@ test("stock K2 and the compatibility compiler agree on native-store",t=>{
   const loads=readdirSync(root).filter(f=>/^kjs-load-\d+\.log$/.test(f))
     .map(f=>readFileSync(join(root,f),"utf8")).join("\n")
   assert.match(loads,/dev\.kjs\.query\.StandaloneKt source:/)
-  assert.match(loads,/dev\.kjs\.backend\.JsDriverKt source:/)
+  assert.match(loads,/dev\.kjs\.backend\.JsEntryKt source:/)
   for (const name of ["fir.resolve.ScopeUtilsKt","types.TypeCheckerState","library.impl.KlibMetadataComponentWriterImpl",
     "ir.backend.js.transformers.irToJs.IrElementToJsExpressionTransformer"]) {
     const source=loads.split("\n").find(line=>line.startsWith("org.jetbrains.kotlin."+name+" source:"))

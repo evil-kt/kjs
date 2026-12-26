@@ -101,6 +101,7 @@ async function verify() {
       "packages/coroutines/NOTICE","packages/coroutines/artifacts.lock.json","lib/runtime.lock.json",
       "bin/install.mjs","compiler/fir/PublicInterop.kt","compiler/overlay/CoroutineBoundary.kt",
       "compiler/backend/CoroutineInterop.kt","compiler/backend/Backend.kt","compiler/backend/JsPipeline.kt","compiler/backend/JsDriver.kt",
+      "compiler/backend/JsDriver24.kt","compiler/backend/JsEntry.kt","compiler/backend/RuntimeCalls.kt",
       "tool/Interop.kt","tool/idea.mjs","idea/src/ProjectSync.kt","idea/resources/META-INF/plugin.xml",
       "toolchain.lock.json","lib/toolchain.js",...Object.values(manifest.exports).flatMap(entry=>
         typeof entry==="string" ? entry : Object.values(entry))]
