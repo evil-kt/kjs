@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, r
 import { delimiter, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import ts from "typescript"
-import { compilePlugin, jsBackend } from "../../lib/kotlin.js"
+import { compilePlugin } from "../../lib/kotlin.js"
 import { cacheRoot, provision } from "../../lib/toolchain.js"
 import { nativeAbi, nativeKey } from "../../lib/native-stdlib.js"
 import { treeShakeableStdlib } from "./tree-shaking.mjs"
@@ -16,26 +16,25 @@ const sha = file => createHash("sha256").update(readFileSync(file)).digest("hex"
 const manifest = JSON.parse(read(join(here,"package.json")))
 const spec = manifest.kjsStdlib
 const filename = "evil-kt-stdlib-" + manifest.version + ".tgz"
+const linker = ["StdlibLink.kt","StdlibLowering.kt","../../compiler/backend/CoroutineInterop.kt"]
 
 async function build(work) {
   const tools = await provision({ kotlin:spec.kotlin, runtime:"managed", projection:false })
-  const classes = join(work,"classes"), patch = join(work,"overlay")
-  await compilePlugin(join(here,"RuntimeExports.kt"), classes, tools)
+  const classes = join(work,"classes")
+  await compilePlugin(linker.map(file=>join(here,file)),classes,tools)
   const run = (cp, main, args) => execFileSync(tools.java, [
-    "--enable-native-access=ALL-UNNAMED", "-cp", [...cp,...tools.compiler].join(delimiter), main, ...args
+    "--enable-native-access=ALL-UNNAMED", "-cp", [...tools.compiler,...cp].join(delimiter), main, ...args
   ], {stdio:"inherit"})
-  run([classes], "dev.kjs.stdlib.RuntimeExportsKt", [patch])
-  const kli = "org.jetbrains.kotlin.cli.js.K2JSCompiler"
   const flags = ["-target",spec.target,"-module-kind","es"]
   const client = join(work,"client"), out = join(work,"linked")
-  run([], kli, [...flags, "-ir-output-name","stdlib-layout","-ir-output-dir",client,
+  run([], "org.jetbrains.kotlin.cli.js.K2JSCompiler", [...flags, "-ir-output-name","stdlib-layout","-ir-output-dir",client,
     "-Xklib-relative-path-base="+here,
     "-libraries",tools.stdlib,join(here,"Exports.kt")])
   const layout = join(client,"stdlib-layout.klib")
   // Include the stdlib as the root, so lazy deserialization doesn't drop
   // definitions based on a particular producer. Keep the stable Kotlin ABI
   // and let the application's JS bundler eliminate unused declarations.
-  run([patch, classes, await jsBackend(tools)], kli, [...flags, "-ir-output-name","stdlib","-ir-output-dir",out,
+  run([classes], "dev.kjs.stdlib.StdlibLinkKt", [...flags, "-ir-output-name","stdlib","-ir-output-dir",out,
     "-Xir-produce-js","-Xir-per-module","-Xgenerate-dts","-main","noCall",
     "-libraries",layout,"-Xinclude="+tools.stdlib])
   const dir = join(work,"package")
@@ -82,9 +81,8 @@ async function build(work) {
 // The archive depends on the compiler and the runtime sources, never on an
 // application or a list of imports collected from other packages.
 const hash = createHash("sha256").update(nativeKey)
-for (const name of ["pack.mjs","tree-shaking.mjs","package.json","RuntimeExports.kt","Exports.kt","NOTICE","README.md",
-  "../../LICENSE","../../toolchain.lock.json","../../lib/kotlin.js","../../lib/toolchain.js",
-  "../../compiler/overlay/CoroutineBoundary.kt"]) {
+for (const name of ["pack.mjs","tree-shaking.mjs","package.json",...linker,"Exports.kt","NOTICE","README.md",
+  "../../LICENSE","../../toolchain.lock.json","../../lib/kotlin.js","../../lib/toolchain.js"]) {
   hash.update(sha(join(here,name)))
 }
 const cache = join(cacheRoot,"stdlib")
