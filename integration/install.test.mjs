@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 import test from "node:test"
 
 const repo = resolve(import.meta.dirname, "..")
-test("install hook initializes a direct app once, supports pinned versions and ignores indirect installs", t => {
+test("install hook initializes a direct app once, supports pinned versions and ignores indirect installs", async t => {
   const base = mkdtempSync(join(tmpdir(), "kjs-install-"))
   t.after(() => rmSync(base, {recursive:true,force:true}))
   const npm = (cwd, args, env = {}) => execFileSync("npm", [...args, "--no-audit", "--no-fund"], {
@@ -46,6 +46,45 @@ test("install hook initializes a direct app once, supports pinned versions and i
   const manual = create("manual")
   npm(manual,["install",tar,"--ignore-scripts"])
   assert.ok(!existsSync(join(manual,"kotlin.json")))
-  execFileSync(process.execPath,[join(manual,"node_modules/@evil-kt/kjs/bin/kjs.mjs"),"init"],{cwd:manual})
-  assert.equal(JSON.parse(readFileSync(join(manual,"kotlin.json"))).platform,"kotlin")
+  const cli = join(manual,"node_modules/@evil-kt/kjs/bin/kjs.mjs")
+  const run = (...args) => execFileSync(process.execPath,args,{cwd:manual,encoding:"utf8",stdio:"pipe"})
+  run(cli,"init")
+  const generated = readFileSync(join(manual,"kotlin.json"),"utf8")
+  assert.deepEqual(JSON.parse(generated).platform,["kotlin","es"])
+  run(cli,"init","--platform","none")
+  assert.equal(readFileSync(join(manual,"kotlin.json"),"utf8"),generated)
+
+  await t.test("postinstall and manual init agree without a platform override", () => {
+    const direct = create("default-app")
+    npm(direct,["install","-D",tar,...flags])
+    assert.deepEqual(JSON.parse(readFileSync(join(direct,"kotlin.json"))),JSON.parse(generated))
+  })
+
+  await t.test("the first TS and JS callers work without a tsconfig and still report invalid properties", () => {
+    const src = join(manual,"src")
+    mkdirSync(src)
+    writeFileSync(join(src,"Book.kt"),'class Book(val title: String)\nfun current() = Book("Hello")\n')
+    run(cli,"compile")
+    assert.equal(run("--input-type=module","-e",
+      'import { current } from "./.kjs/current/app.mjs"; console.log(current().title)').trim(),"Hello")
+
+    const imports = 'import { current } from "./Book.kt"\n'
+    writeFileSync(join(src,"main.ts"),imports+'export const title: string = current().title\n')
+    run(cli,"compile")
+    writeFileSync(join(src,"reader.js"),imports+'export const upper = current().title.toUpperCase()\n')
+    run(cli,"compile")
+    assert.ok(!existsSync(join(manual,"tsconfig.json")))
+    assert.equal(readFileSync(join(manual,"kotlin.json"),"utf8"),generated)
+
+    for (const name of ["main.ts","reader.js"]) {
+      const file = join(src,name)
+      writeFileSync(file,readFileSync(file,"utf8")+'current().email\n')
+    }
+    assert.throws(()=>run(cli,"compile"),error=>{
+      assert.match(error.stderr,/main\.ts.*TS2339.*email/)
+      assert.match(error.stderr,/reader\.js.*TS2339.*email/)
+      assert.doesNotMatch(error.stderr,/TS2318/)
+      return true
+    })
+  })
 })

@@ -30,7 +30,8 @@ test("initialization is idempotent and the implicit platform differs from genera
   assert.equal(initialize(root, { version: "2.5.0" }), false)
   const p = projectAt(root)
   assert.equal(p.tools.kotlin, "2.4.21")
-  assert.deepEqual(p.tools.platforms, ["kotlin"])
+  assert.deepEqual(p.tools.platforms, ["kotlin", "es"])
+  assert.deepEqual(typeContext(p).options.lib, ["lib.es2022.d.ts"])
   for (const value of [{}, {platform:"none"}, {platform:[]}]) {
     config(value)
     assert.deepEqual(projectAt(root).tools.platforms, [])
@@ -44,6 +45,25 @@ test("initialization is idempotent and the implicit platform differs from genera
   config({platform:"web"})
   put("src/One.kt","class One")
   assert.deepEqual(projectAt(join(root,"src")).platform.names, ["kotlin","es","dom","browser"])
+})
+
+test("initialization preserves explicit platforms and the legacy browser default", t => {
+  for (const platform of ["kotlin", "none", "browser", [], ["node", "bun"]]) {
+    const { root } = app(t)
+    const file = join(root, "kotlin.json")
+    assert.equal(initialize(root, { platform }), true)
+    const original = readFileSync(file, "utf8")
+    assert.deepEqual(JSON.parse(original).platform, platform)
+    assert.equal(initialize(root), false)
+    assert.equal(readFileSync(file, "utf8"), original)
+  }
+
+  const { root, put } = app(t)
+  put("package.json", { name:"legacy", kjs:{module:"existing"} })
+  initialize(root)
+  const config = JSON.parse(readFileSync(join(root, "kotlin.json"), "utf8"))
+  assert.equal(config.name, "existing")
+  assert.equal(config.platform, "browser")
 })
 
 test("source ranges, extends paths, topological dependencies, friends and overlapping environments", t => {
