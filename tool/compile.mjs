@@ -7,6 +7,8 @@ import { inspectLibrary } from "../lib/packages.js"
 import { provision, provisionLibraries } from "../lib/toolchain.js"
 import { runtimeLock } from "../lib/runtime-packages.js"
 import { nativeKey } from "../lib/native-stdlib.js"
+import { stockCompiler } from "../lib/kotlin.js"
+import { kotlinPackage } from "./imports.mjs"
 import { projectApi } from "./api.mjs"
 import { typeContext } from "./typescript.mjs"
 import { compileWithInference } from "./compiler.mjs"
@@ -69,6 +71,7 @@ export function checkTS(project, scripts, types, api, cache) {
 export function fingerprint(project, kotlin, api) {
   const hash = createHash("sha256")
   const add = data => hash.update(data).update("\0")
+  add(stockCompiler ? "stock" : "compatibility")
   add(api.header)
   add(project.standalone ? "standalone" : "vite")
   add(project.imports?.key ?? "")
@@ -93,7 +96,10 @@ export function fingerprint(project, kotlin, api) {
   }
   for (const file of ["toolchain.lock.json", "package.json", "lib/kotlin.js", "lib/toolchain.js", "lib/packages.js", "tool/compiler.mjs",
     "tool/infer.mjs", "tool/service.mjs", "tool/snapshots.mjs", "tool/type-ir.mjs", "tool/declaration-facts.mjs", "tool/type-wire.mjs", "tool/ksp.mjs", "tool/api.mjs", "tool/compile.mjs",
-    "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/Promise.kt", "tool/Interop.kt", "compiler/overlay/Overlay.kt", "compiler/overlay/CoroutineBoundary.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
+    "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/Promise.kt", "tool/Interop.kt",
+    ...(stockCompiler ? ["compiler/cli/Standalone.kt","compiler/cli/ImportPhase.kt","compiler/cli/CompilerMessages.kt",
+      ...(!runtimeLock?["scripts/stock-stdlib.lock.json"]:[])] : ["compiler/overlay/Overlay.kt","compiler/overlay/CoroutineBoundary.kt"]),
+    "compiler/cli/Frontend.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
     ...readdirSync(new URL("../compiler/fir/", import.meta.url)).filter(f => f.endsWith(".kt")).sort().map(f => "compiler/fir/" + f),
     "lib/runtime-packages.js",
     ...(runtimeLock ? ["lib/runtime.lock.json"] : project.tools.coroutines ? ["packages/coroutines/artifacts.lock.json","packages/coroutines/src/Streams.kt","packages/coroutines/src/Tasks.kt"] : []),
@@ -156,11 +162,34 @@ export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sourc
   if (api.ambient) binding("Globals", api.ambient)
   api.bindingSources?.forEach((body,i)=>binding("Plugin_"+i,body))
   for (const [alias, body] of api.npm) binding("Npm_" + alias, body)
-  if (!tools.processors.length) return []
-  if (!reuse) return processKotlin(p.root, [...kotlin, gen], p.module, work, tools)
-  const generated = join(work, "generated")
-  cpSync(join(p.output, "generated"), generated, { recursive: true })
-  return readdirSync(generated, { recursive: true }).filter(f => f.endsWith(".kt")).map(f => join(generated, f))
+  // KSP sees its usual source bindings. Only the stock FIR input gets a
+  // classifier/companion pair and a private import of the real JS value.
+  let components=[]
+  if (tools.processors.length) {
+    if (!reuse) components=processKotlin(p.root, [...kotlin, gen], p.module, work, tools)
+    else {
+      const generated = join(work, "generated")
+      cpSync(join(p.output, "generated"), generated, { recursive: true })
+      components=readdirSync(generated, { recursive: true }).filter(f => f.endsWith(".kt")).map(f => join(generated, f))
+    }
+  }
+  if (stockCompiler) {
+    const packages=new Set([...kotlin,...components].map(file=>kotlinPackage(readFileSync(file,"utf8"))))
+    const entries=[...[...packages].map(p=>"p "+p),
+      ...Object.entries(api.typeNames ?? {}).map(([k,v])=>"t "+k+" "+v)]
+    for (const [file,text] of api.firBindings ?? []) writeFileSync(join(gen,file),text)
+    // A slash is legal inside a Kotlin package token but not inside the
+    // leaf filename of a KLIB metadata fragment. Reuse the TS namespace.
+    for (const route of p.imports?.entries ?? []) if (route.pkg.includes("/")) {
+      const path=join(gen,"Npm_"+route.alias+".kt")
+      if (!existsSync(path)) continue
+      const name="dev.kjs.npm."+route.alias
+      entries.push("a "+route.pkg+" "+name)
+      writeFileSync(path,readFileSync(path,"utf8").replace("\npackage "+route.kotlin+"\n","\npackage "+name+"\n"))
+    }
+    writeFileSync(join(work,"fir-bindings"),entries.join("\n"))
+  }
+  return components
 }
 
 async function emitLocalApi(p, out) {

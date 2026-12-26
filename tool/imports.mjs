@@ -72,6 +72,15 @@ export function kotlinClasses(files) {
   return classes
 }
 
+export function kotlinPackage(text) {
+  const tokens=header(text)
+  let i=tokens.findIndex(t=>t.word==="package")
+  if (i<0) return ""
+  const parts=[tokens[++i]?.word]
+  while(tokens[i+1]?.word==="." && tokens[i+2]) { i+=2; parts.push(tokens[i].word) }
+  return parts.map(s=>s?.replace(/^`|`$/g,"")).join(".")
+}
+
 export function kotlinImports(text, file, globals) {
   const tokens = header(text)
   const result = []

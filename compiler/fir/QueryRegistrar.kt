@@ -47,16 +47,18 @@ class QueryCliRegistrar : CompilerPluginRegistrar() {
     override val supportsK2 = true
     @OptIn(org.jetbrains.kotlin.config.MessageCollectorAccess::class)
     override fun ExtensionStorage.registerExtensions(configuration: CompilerConfiguration) {
-        FirExtensionRegistrarAdapter.registerExtension(QueryRegistrar())
+        val stock=System.getenv("KJS_FIR_BINDINGS")!=null
+        FirExtensionRegistrarAdapter.registerExtension(QueryRegistrar(stock))
         IrGenerationExtension.registerExtension(PublicInterop(configuration.messageCollector))
+        IrGenerationExtension.registerExtension(NativeProperties())
+        IrGenerationExtension.registerExtension(LowerJsMembers())
+        if (stock) IrGenerationExtension.registerExtension(EraseViews())
         System.getenv("KJS_KLIB_INDEX")?.let {
             IrGenerationExtension.registerExtension(KlibIndex(java.io.File(it)))
         }
         System.getenv("KJS_PUBLIC_INDEX")?.let {
             IrGenerationExtension.registerExtension(KlibIndex(java.io.File(it), onlyExports = true))
         }
-        IrGenerationExtension.registerExtension(NativeProperties())
-        IrGenerationExtension.registerExtension(LowerJsMembers())
         System.getProperty("kjs.componentIndex")?.let {
             IrGenerationExtension.registerExtension(ComponentIndex(java.io.File(it)))
         }

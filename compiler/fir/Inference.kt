@@ -308,15 +308,19 @@ internal class Inference(private val endpoint: String?,
                          checkCancelled: () -> Unit = {}) {
     private val transport = TypeTransport(endpoint, checkCancelled)
     companion object {
+        private val info by lazy { System.getenv("KJS_FIR_BINDINGS")?.let { java.io.File(it).readLines() }.orEmpty() }
+        val paths by lazy { info.filter { it.startsWith("a ") }.associate { it.split(" ").let { it[1] to it[2] } } }
         val cli by lazy {
-            Inference(System.getenv("KJS_SOCKET") ?: System.getProperty("kjs.socket"))
+            Inference(System.getenv("KJS_SOCKET") ?: System.getProperty("kjs.socket"),
+                packages=info.filter { it.startsWith("p ") }.map { it.drop(2) }.toSet(),
+                editorNames=info.filter { it.startsWith("t ") }.associate { it.split(" ").let { it[1] to it[2] } })
         }
     }
 
     val classTests = java.util.concurrent.ConcurrentHashMap<CallSite,String>()
     val projection by lazy {
         if (endpoint == null) TypeProjection(::expand)
-        else TypeProjection(::expand,snapshot.module,snapshot.projections,snapshot.views,snapshot.lowerings,snapshot.plan,editorNames)
+        else TypeProjection(::expand,snapshot.module,snapshot.projections,snapshot.views,snapshot.lowerings,snapshot.plan,editorNames, System.getenv("KJS_FIR_BINDINGS")!=null)
     }
 
     // Export the parsed rule, never a particular call's instantiation. The

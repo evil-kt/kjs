@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { delimiter, join } from "node:path"
-import { compileKotlin, compilePlugin, kotlinVersion } from "../lib/kotlin.js"
+import { compileKotlin, compilePlugin, kotlinVersion, stockCompiler } from "../lib/kotlin.js"
 import { cacheRoot, provision } from "../lib/toolchain.js"
 import { withInference } from "./service.mjs"
 import { embedProjections } from "./klib.mjs"
@@ -29,7 +29,11 @@ export async function pluginDir(tools, runner = false) {
   const sources = runner ? ["Incremental.kt", "Resident.kt", "FileEmitter.kt", "FirWorkspace.kt", "Contract.kt", "SourceAbi.kt", "MemberHmr.kt"].map(file => join(import.meta.dirname, "../compiler/dev", file)) :
     readdirSync(join(import.meta.dirname, "../compiler/fir")).filter(f => f.endsWith(".kt")).sort().map(file =>
       join(import.meta.dirname, "../compiler/fir", file))
-  if (!runner) sources.push(join(import.meta.dirname, "../compiler/overlay/Overlay.kt"))
+  if (stockCompiler && (tools?.kotlinVersion ?? kotlinVersion)!=="2.5.0")
+    throw Error("KJS_STOCK_COMPILER requires Kotlin 2.5.0")
+  if (runner || stockCompiler) sources.push(join(import.meta.dirname,"../compiler/cli/Frontend.kt"))
+  if (!runner && stockCompiler) for (const file of ["Standalone.kt","ImportPhase.kt","CompilerMessages.kt"]) sources.push(join(import.meta.dirname,"../compiler/cli",file))
+  if (!runner && !stockCompiler) sources.push(join(import.meta.dirname, "../compiler/overlay/Overlay.kt"))
   const hash = createHash("sha256").update(tools?.kotlinVersion ?? kotlinVersion)
   for (const file of sources) hash.update(readFileSync(file))
   const cache = join(cacheRoot, "plugins")
@@ -41,9 +45,13 @@ export async function pluginDir(tools, runner = false) {
   try {
     await compilePlugin(sources, temp, tools)
     if (!runner) {
-      const {java,compiler} = tools ?? await provision()
-      execFileSync(java, ["-cp", [temp,...compiler].join(delimiter), "dev.kjs.compiler.OverlayKt", join(temp,"overlay")])
       mkdirSync(join(temp, "META-INF/services"), { recursive: true })
+      if (stockCompiler) {
+        writeFileSync(join(temp,"META-INF/services/dev.kjs.cli.Frontend"),"dev.kjs.query.StandaloneFrontend\n")
+      } else {
+        const {java,compiler} = tools ?? await provision()
+        execFileSync(java, ["-cp", [temp,...compiler].join(delimiter), "dev.kjs.compiler.OverlayKt", join(temp,"overlay")])
+      }
       writeFileSync(join(temp, service), "dev.kjs.query.QueryCliRegistrar\ndev.kjs.query.JsFileRegistrar\n")
     }
     try { renameSync(temp, dest) }

@@ -7,6 +7,9 @@ import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.backend.common.IrElementTransformerVoidWithContext
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
 import org.jetbrains.kotlin.ir.builders.*
+import org.jetbrains.kotlin.fir.declarations.FirDeclarationOrigin
+import org.jetbrains.kotlin.fir.lazy.Fir2IrLazySimpleFunction
+import org.jetbrains.kotlin.fir.unwrapFakeOverrides
 import org.jetbrains.kotlin.name.CallableId
 import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.ir.declarations.*
@@ -33,6 +36,19 @@ internal class LowerJsMembers : IrGenerationExtension {
         val localImports by lazy {
             moduleFragment.files.flatMap { it.declarations.filterIsInstance<IrProperty>() }
                 .filter { it.isExternal }.associateBy { it.fqNameWhenAvailable?.asString() }
+        }
+        val registry by lazy { Inference.cli.projection }
+        fun constructor(id: String?, site: CallSite?=null): IrSimpleFunction {
+            val name=if (id!=null) checkNotNull(registry.named.constructor(id,null)
+                ?: registry.plan.named[id]?.get(0)?.parts?.firstOrNull { it.kind=="valueImport" }?.text)
+                else checkNotNull(Inference.cli.classTests.remove(checkNotNull(site))) { "Missing kjs constructor for $site" }
+            val pkg=FqName(name).parent()
+            val prop=if (id==null) CallableId(pkg,FqName(name).shortName())
+                else CallableId(Inference.paths[pkg.asString()]?.let(::FqName) ?: pkg,
+                    org.jetbrains.kotlin.name.Name.identifier("__kjs_"+registry.named.valueFor(id)))
+            return localImports[prop.asSingleFqName().asString()]?.getter
+                ?: pluginContext.referenceProperties(prop).singleOrNull()?.owner?.getter
+                ?: error("Missing external constructor $name")
         }
         moduleFragment.transformChildrenVoid(object : IrElementTransformerVoidWithContext() {
             private fun adapter(name: String) = localFunctions[name]?.singleOrNull()?.symbol ?: FqName(name).let {
@@ -95,19 +111,19 @@ internal class LowerJsMembers : IrGenerationExtension {
                     }
                 }
             }
+            override fun visitGetObjectValue(expression: IrGetObjectValue): IrExpression {
+                val id = expression.symbol.owner.classId?.editorRow() ?: return expression
+                return DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,expression.startOffset,expression.endOffset)
+                    .irCall(constructor(id).symbol)
+            }
             override fun visitTypeOperator(expression: IrTypeOperatorCall): IrExpression {
                 super.visitTypeOperator(expression)
-                if (expression.operator != IrTypeOperator.INSTANCEOF && expression.operator != IrTypeOperator.NOT_INSTANCEOF ||
-                    expression.typeOperand.classFqName != inferId.asSingleFqName()) return expression
+                if (expression.operator != IrTypeOperator.INSTANCEOF && expression.operator != IrTypeOperator.NOT_INSTANCEOF) return expression
+                val id=expression.typeOperand.classOrNull?.owner?.classId?.editorRow()
+                if (id==null && expression.typeOperand.classFqName!=inferId.asSingleFqName()) return expression
                 val start = expression.startOffset
                 val end = expression.endOffset
-                val key = CallSite(currentFile.fileEntry.name,start,end)
-                val name = checkNotNull(Inference.cli.classTests.remove(key)) { "Missing kjs constructor for $key" }
-                // An incremental fragment contains the edited Kotlin file
-                // alone. The external constructor can live in a clean file.
-                val ctor = localImports[name]?.getter ?: FqName(name).let { id ->
-                    pluginContext.referenceProperties(CallableId(id.parent(),id.shortName())).singleOrNull()?.owner?.getter
-                } ?: error("Missing external constructor $name for $key")
+                val ctor = constructor(id,CallSite(currentFile.fileEntry.name,start,end))
                 val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
                 return builder.irCall(adapter("dev.kjs.isJsInstance")).apply {
                     arguments[0] = expression.argument
@@ -136,14 +152,20 @@ internal class LowerJsMembers : IrGenerationExtension {
                     val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
                     return builder.irCall(adapter("dev.kjs.jsObjectData")).apply { arguments[0] = items }
                 }
-                val owner = fn.parent as? IrClass ?: return expression
-                if (owner.fqNameWhenAvailable?.asString() != "dev.kjs.jsinfer") return expression
+                val owner = fn.parent as? IrClass
                 val property = fn.correspondingPropertySymbol?.owner
+                if (owner?.fqNameWhenAvailable?.asString() != "dev.kjs.jsinfer" &&
+                    !owner?.classId.projected() &&
+                    (property?.origin as? IrDeclarationOrigin.GeneratedByPlugin)?.pluginKey !is MemberKey) return expression
                 val name = (property?.name ?: fn.name).asString()
                 val start = expression.startOffset
                 val end = expression.endOffset
                 val get = property?.getter == fn
+                // Fixed-tag views can inherit the selected callable through a
+                // fake override. Recover the exact FIR declaration, including
+                // the adapter chosen by overload resolution.
                 val origin = (fn.origin as? IrDeclarationOrigin.GeneratedByPlugin)?.pluginKey
+                    ?: ((fn as? Fir2IrLazySimpleFunction)?.fir?.unwrapFakeOverrides()?.origin as? FirDeclarationOrigin.Plugin)?.key
                 if (origin is MemberKey && origin.action == "construct") {
                     val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
                     val values = IrVarargImpl(start,end,pluginContext.irBuiltIns.arrayClass.typeWith(dynamic),dynamic)
@@ -159,8 +181,7 @@ internal class LowerJsMembers : IrGenerationExtension {
                     }
                 }
                 if (fn.isOperator && name == "invoke") {
-                    val key = (fn.origin as? IrDeclarationOrigin.GeneratedByPlugin)?.pluginKey
-                    if (key is InvokeKey) return lowerBinding(expression,key.binding)
+                    if (origin is InvokeKey) return lowerBinding(expression,origin.binding)
                     check(fn.isExternal) { "Lost the binding for a projected invoke" }
                     val args = expression.arguments.drop(1)
                     val packed = args.lastOrNull() as? IrVararg

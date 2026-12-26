@@ -67,7 +67,7 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
             // inferred declaration through its FIR metadata source. The same
             // keys are serialized by JsTypeAttributes on the binary type.
             fun reference(type: ConeKotlinType) {
-                type.viewKey()?.let(refs::add)
+                type.viewKey(registry)?.let(refs::add)
                 type.typeArguments.forEach { it.type?.let(::reference) }
             }
             val metadata = property?.metadata ?: fn.metadata
@@ -94,16 +94,16 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
             // one belongs to each parameter or result. Preserve the slots and
             // containers, but leave ordinary Kotlin types to the JS linker.
             fun containsView(type: ConeKotlinType): Boolean =
-                type.classId == inferId || type.viewKey() != null || type.typeArguments.any { it.type?.let(::containsView) == true }
+                type.classId == inferId || type.viewKey(registry) != null || type.typeArguments.any { it.type?.let(::containsView) == true }
             fun slot(type: ConeKotlinType?): TsType {
                 if (type == null || !containsView(type)) return TsType.missing
-                if (type.classId == inferId && type.viewKey() == null) return TsType("unknown")
+                if (type.classId == inferId && type.viewKey(registry) == null) return TsType("unknown")
                 fun portable(t: TsType): TsType = when (t.kind) {
                     "shape" -> TsType("shape", t.text)
                     "array", "readonlyArray" -> unary(t.kind, portable(t[0]))
                     else -> t.copy(parts = t.parts.map(::portable))
                 }
-                return try { portable(typed(type)) } catch (_: IllegalArgumentException) { TsType("unsupported") }
+                return try { portable(typed(type,declaration?.moduleData?.session)) } catch (_: IllegalArgumentException) { TsType("unsupported") }
             }
             // Only enrich proven output values. Kotlin input parameters still
             // require the Kotlin ABI, which an arbitrary JS Map lacks.
@@ -188,7 +188,7 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
             for (decl in container.declarations) {
                 val name = (decl as? IrDeclarationWithName)?.fqNameWhenAvailable?.asString() ?: continue
                 when (decl) {
-                    is IrClass -> if (decl.visibility in visible) scan(decl)
+                    is IrClass -> if (decl.visibility in visible && !decl.isExternal) scan(decl)
                     is IrSimpleFunction -> describe("function", name, decl)
                     is IrConstructor -> describe("constructor", name, decl)
                     is IrProperty -> decl.getter?.let { describe("property", name, it) }

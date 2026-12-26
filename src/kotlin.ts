@@ -57,10 +57,13 @@ export async function compilePlugin(source: string | string[], dest: string, too
   if (result.status !== 0) throw new Error("FIR plugin compilation failed\n" + result.stdout + result.stderr)
 }
 
-// The patched classes and the plugin must share the compiler's class loader.
-// Unrelated compiler plugins continue to use the normal Kotlin class path.
+// Opt in for an entire build. Never retry a failed stock compilation with
+// compiler overrides, or share its plugin cache with the compatibility path.
+export const stockCompiler = process.env.KJS_STOCK_COMPILER === "1"
+
 export function compilerClasspath(tools: Toolchain, plugin?: string) {
-  const overlay = plugin && join(plugin, "overlay")
+  if (stockCompiler) return plugin ? [...tools.compiler,plugin] : tools.compiler
+  const overlay = plugin && join(plugin,"overlay")
   return plugin && overlay && existsSync(overlay) ? [overlay,plugin,...tools.compiler] : tools.compiler
 }
 
@@ -98,7 +101,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
 
   function compile(phase: string, args: string[], cp = classpath) {
     const inputs = phase === "link" && tools.sharedStdlib ? libraries + delimiter + tools.sharedStdlib.layout : libraries
-    const env = inference ? { ...process.env, KJS_SOCKET: inference.socket,
+    const env = inference ? { ...process.env, KJS_SOCKET: inference.socket, KJS_FIR_BINDINGS:stockCompiler ? join(work,"fir-bindings") : undefined,
       KJS_EXPORT_SOURCES: phase === "frontend" ? join(work,"export-sources") : undefined,
       KJS_KLIB_INDEX: phase === "frontend" ? inference.index : undefined } : process.env
     const result = spawnSync(java, [
@@ -107,7 +110,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
       ...(flags.perFile && pluginDir && phase === "frontend" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
       ...(extra.componentIndex && phase !== "link" ? ["-Dkjs.componentIndex=" + extra.componentIndex,
         ...hmrProperties(extra.tools?.hmr)] : []),
-      "-cp", cp, "org.jetbrains.kotlin.cli.js.K2JSCompiler",
+      "-cp", cp, stockCompiler && phase==="frontend" && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
       ...(inputs ? ["-libraries", inputs] : []), ...flags.common,
       "-ir-output-name", name, ...args,
     ], { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 })
@@ -127,7 +130,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
     // The final JS bundler owns reachability, including non-Kotlin callers.
     const mode = tools.sharedStdlib && !flags.perFile ? ["-Xir-per-module"] : []
     compile("link", ["-Xir-produce-js", ...mode,
-      ...flags.link, "-Xinclude=" + klib, "-ir-output-dir", out], [await jsBackend(tools),...tools.compiler].join(delimiter))
+      ...flags.link, "-Xinclude=" + klib, "-ir-output-dir", out], (stockCompiler ? tools.compiler : [await jsBackend(tools),...tools.compiler]).join(delimiter))
   }
   mkdirSync(out, { recursive: true })
   if (extra.kind && extra.kind !== "check") {

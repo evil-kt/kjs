@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { join, basename, dirname, relative, sep, resolve } from "node:path"
 import ts from "typescript"
+import { stockCompiler } from "../lib/kotlin.js"
 import { checkDiagnostics, packageName } from "../lib/bindings.js"
 import { typeContext, valueBinding, runtimeTargets, kotlinResolution } from "./typescript.mjs"
 import { importSources } from "./project.mjs"
@@ -276,16 +277,22 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
   // Explicitly configured classes use the same frontend as import-driven
   // modules. Keep existing function contracts and ambient bindings stable.
   const apiSymbols=[], symbols=[], hints=Object.create(null)
-  const typeNames=Object.create(null), editorBindings=new Map(), aliasesForEditor=new Map()
+  const typeNames=Object.create(null), editorBindings=new Map(), firBindings=new Map()
+  const aliasesForEditor=new Map(), aliasesForCompiler=new Map()
   function declaration(record,ordinary) {
     const text=symbolLines(record,ordinary)
     const editor=idea && editorAlias(record,typeNames)
     if (editor) aliasesForEditor.set(text,editor)
+    const alias=stockCompiler && editorAlias(record,typeNames,true)
+    if (alias) aliasesForCompiler.set(text,record.value?.view ? alias+
+      '\n@JsName('+JSON.stringify(record.export)+') internal external val __kjs_'+record.value.view+': dev.kjs.jsinfer' : alias)
     return text
   }
   function moduleText(file,id,pkg,label,lines) {
-    if (idea && lines.some(line=>aliasesForEditor.has(line)))
+    if (lines.some(line=>aliasesForEditor.has(line)))
       editorBindings.set(file,render(id,pkg,label,lines.map(line=>aliasesForEditor.get(line) ?? line)))
+    if (lines.some(line=>aliasesForCompiler.has(line)))
+      firBindings.set(file,render(id,pkg,label,lines.map(line=>aliasesForCompiler.get(line) ?? line)))
     return render(id,pkg,label,lines)
   }
   const navigation=new Map(), navigationInputs=new Set()
@@ -402,7 +409,8 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     checkDiagnostics("TS emit failed", emitted.diagnostics)
   }
   if (!header) throw new Error("Missing declaration file for " + source)
-  return { kotlin, ambient, hints, ...(idea ? {navigation,navigationInputs,editorBindings,typeNames} : {}),
+  return { kotlin, ambient, hints, ...(idea || stockCompiler ? {typeNames} : {}), ...(idea ? {navigation,navigationInputs,editorBindings} : {}),
+    ...(stockCompiler ? {firBindings} : {}),
     js: vite ? undefined : js, declaration: originalHeader ?? header, refs, header: [header,...globalHeader,...boundary].join("\n")+"\n",
     npm, base, cycle, cycles, completions, symbols, context: { ...(context ?? {options:defaultOptions}), npm:namespaces, owner, aliases, apiSymbols, declarations, importLabels,
       imports:Object.fromEntries(modules.map(m=>[m.pkg,m.alias])) },

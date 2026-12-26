@@ -1,0 +1,16 @@
+{
+  "name": "@evil-kt/stdlib",
+  "version": "0.0.3-2.5.0",
+  "sha512": "067059f7c4a82bc05c3b7b49f45235069b7b96e7ed64911ca9c43000e37feb0f46554a2ebd457cdf586feb76544645776e730a3126dce24a9936d5b7bdb1c1a7",
+  "files": {
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "NOTICE": "8660b6463d467a5ca529c07177783271ef535a9cbc9a6fc0dc382e632fe82fbc",
+    "README.md": "c4fce2ce2a1e86e09574c9656c3544927848c964b2a62042b76cfb4cc0c04eec",
+    "dist/kotlin-stdlib-js.klib": "1e6feec5f8b666a516f757e2bce9db7911f05f8631eb547cbd52887e72cc621d",
+    "dist/per-file.mjs": "5799852a0788fc943da0c3964e233abb0e1e9588e35d1d26d78bf860782c2ea1",
+    "dist/stdlib-layout.klib": "14570c6adeda0bb86f735c0db66652ab00e30c8704b945883918675bec81656b",
+    "dist/stdlib.d.mts": "8d97e57a99439d8cf7fabb7aae457580523d77c6befaac6f95ab4c1822a2dc3c",
+    "dist/stdlib.mjs": "5d52ea67e4cf45415da2d44d263226e0a6816da922bfdc0cbc0df4b425f51732",
+    "package.json": "20ba42b92bf01933af1cc2a48e57960ffb681f86e4912d7f78dc8f181fddd0bb"
+  }
+}
