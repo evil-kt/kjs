@@ -1,0 +1,69 @@
+# 给 Kotlin/JS 库添加可选的 kjs 类型信息
+
+库作者可以在原函数上标注 TypeScript 调用签名。Gradle / KMP 看到的 Kotlin 声明保持原样。启用 kjs 投影后，CLI 和 IDEA 从 KLIB 的函数符号读取注解，在调用点推断返回值。
+
+本地实验坐标为 `dev.kjs:kjs-annotations:0.0.1-SNAPSHOT`，仅提供 Kotlin/JS 变体，尚未发布。构建注解包需要 Gradle。使用 kjs 的应用不需要安装 Gradle 或额外的 npm 包。
+
+## 在库中接入
+
+在 kjs 仓库根目录执行以下命令。也可用现有 KMP 工程的 Gradle Wrapper，将 `-p` 改为该目录的绝对路径。
+
+```sh
+gradle -p packages/annotations publishAllPublicationsToPreviewRepository
+```
+
+将生成的 `packages/annotations/build/repository` 加到 KMP 工程的依赖仓库，确保下游模块也能解析这个本地快照。以下示例假设环境变量 `KJS_ANNOTATIONS_REPO` 指向该目录。
+
+```kotlin
+repositories {
+    maven {
+        url = uri(providers.environmentVariable("KJS_ANNOTATIONS_REPO").get())
+        content { includeGroup("dev.kjs") }
+    }
+    mavenCentral()
+}
+kotlin {
+    sourceSets.jsMain.dependencies {
+        api("dev.kjs:kjs-annotations:0.0.1-SNAPSHOT")
+    }
+}
+```
+
+在 KVUE 的 `jso` 声明上添加一行，保留原有参数、返回类型和实现。
+
+```diff
++@dev.kjs.JsSignature("<const E extends readonly (readonly [any, unknown])[]>(...entries: E): string extends E[number][0] ? any : E[number][0] extends string ? { [P in E[number] as P[0]]: P[1] } : any")
+ fun jso(vararg pairs: Pair<dynamic, dynamic>): dynamic {
+```
+
+Kotlin 2.3.21 的 Gradle 插件会对 JS 目标的 `compileOnly` 发出不支持警告。本例用 `api` 暴露轻量注解依赖。产物只有约 4 KiB，依赖 Kotlin/JS 标准库。实验没有更改 KVUE 的处理器、编译器插件或原仓库。
+
+## 两种消费方式
+
+```kotlin
+import com.IceCreamQAQ.KVUE.`fun`.jso as record
+
+val book = record("title" to "KVUE", "info" to record("page" to 7))
+val page: Int = book.info.page
+```
+
+| 消费环境 | `book.info.page` | `book.info.email` |
+| --- | --- | --- |
+| 普通 Kotlin/JS 或未标注的 KVUE | `dynamic` | 编译时允许 |
+| 启用投影的 kjs 和配套 IDEA 插件，使用已标注的 KLIB | `Int`，赋给 `String` 会报错 | 未解析的字段 |
+
+- **Maven** 提供注解 KLIB 和常规业务 KLIB。普通 Kotlin/JS 不需要 kjs 插件或 `jsinfer`。
+- **npm** 可以只带原有业务 KLIB。kjs 默认把[同一份注解源码](../../tool/annotations/Annotations.kt)和内置库一起编译。若依赖已带模块 `dev.kjs:kjs-annotations`，则复用其定义，避免重复声明。
+- **运行时** 仍调用原始函数。注解不会改变 `js("{}")` 的对象原型、复制字段或验证实际返回值。类型签名由库作者保证。
+
+上面的条件类型只为已知的字符串键构造字段。`record(*arrayOf("x" to 2, "y" to true))` 可以推断出 `x: Int` 和 `y: Boolean`。运行时才确定的键、数字键和无法映射成 Kotlin 成员名的键（如 `data-id`）保留 `dynamic`。单独展开无法映射的 `Array<Pair<*, *>>` 时，继续由 Kotlin 检查参数。可映射的数组仍按签名检查元素类型。显式把调用结果存为 `dynamic` 也会丢失投影。
+
+`@JsSignature` 只细化 `dynamic` 和 `jsinfer` 返回值。kjs 按已解析声明识别它，支持别名和重载。普通 KMP 生产的 KLIB 仅携带签名字符串，首次使用时由 TypeScript 解析规则，后续调用可在 JVM 本地求值或命中缓存。kjs 自己生产的库还可以[保存规则和投影索引](../../docs/klib-projections.md)。
+
+`@JsIgnore` 控制 kjs 编译当前模块时的自动 JS 导出。它不改变 Kotlin 可见性，也不会撤回其他工具已发布的 JS 导出。两个注解均保留 `dev.kjs` 包名和 `BINARY` 保留策略。`jsinfer`、`@JsView`、内部导出标记和运行时函数留在 kjs。
+
+## 验证
+
+在仓库根目录执行 `npm run build:cli && node --test integration/annotations.test.mjs`。[回归用例](../../integration/annotations.test.mjs)用普通 Kotlin/JS 编译器生成无投影索引的上游 KLIB，分别检查内置注解和显式注解依赖、嵌套属性、泛型传递、错键、同名重载、导出声明和执行结果。
+
+KVUE v0.0.2 副本使用 Kotlin 2.3.21 生成 `kvue-runtime-js` 和 `kvui-js`。Gradle 与本地 npm 工程分别消费相同字节的两个 KLIB，两端生成的 `BookBadge` 代码一致，均在 Node 输出 `BOOK KVUE 7`。在[示例](../../examples/kvue-jso/README.md)副本中移除 `src/Jso.kt`，在 `Profile.kt` 中直接导入 KVUE 的 `jso`，替换本地 npm 归档后运行 `npm run test:idea:jso`。隔离 IDEA 2026.3 的嵌套补全和未保存读写检查通过。公开的 KVUE 0.0.2 与 kjs 0.0.4 未包含这次改动。

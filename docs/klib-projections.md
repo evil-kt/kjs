@@ -14,7 +14,9 @@ kjs `0.18.0-dts.1` 的 [KL-01 至 KL-03](../TODO.md#2-跨模块与-klib) 已接�
 | `field(user.meta, "rank")` | `<T, K extends keyof T>(value: T, key: K): T[K]` 及已解析的规则 | 本地求 `keyof T`、检查实参并计算 `T[K]` |
 | `badge("gold")` | 泛型规则和 `Readonly` 的定义表 | 用新类型参数得到 `meta.rank: String`，上游调用过的 `badge(7)` 仍为 `Int` |
 
-`@JsSignature`、`@JsView` 和 `jsinfer` 的定义由[工具链](../src/toolchain.ts)按 Kotlin 版本和[标记源码](../tool/JsSignature.kt)的 SHA-256 缓存。首次在临时目录编译，再原子移入缓存。KSP、FIR、链接器、增量进程和 IDEA 使用同一份依赖。业务 KLIB 只引用这些符号。
+[工具链](../src/toolchain.ts)按 Kotlin 版本、源码和依赖摘要缓存内置库。`@JsView` 和 `jsinfer` 由[运行时标记](../tool/JsSignature.kt)提供。`@JsSignature` 与 `@JsIgnore` 默认从[共享源码](../tool/annotations/Annotations.kt)一起编入。若依赖已提供[独立注解包](../packages/annotations/README.md)，工具链只使用该包的定义。KSP、FIR、链接器、增量进程和 IDEA 共享同一份类路径。
+
+普通 KMP 库可以在 `dynamic` 函数上保留二进制 `@JsSignature`。它不需要生成下文的投影索引。消费端首次解析签名字符串，按调用实参求值。已由 kjs 编译的 KLIB 还可以直接携带预解析规则。
 
 ## 命名类型与泛型类
 
