@@ -12,7 +12,7 @@ import { projectApi } from "./api.mjs"
 import { importCatalog } from "./imports.mjs"
 import { prepareInputs, publish, compileEnvironment } from "./compile.mjs"
 import { compileWithInference } from "./compiler.mjs"
-import { environmentsAt, selectProject, importSources, environmentSettings } from "./project.mjs"
+import { environmentsAt, selectProject, importSources, environmentSettings, isGenerated } from "./project.mjs"
 import { globSync } from "tinyglobby"
 import { startInference } from "./service.mjs"
 import { startNavigation } from "./idea-navigation.mjs"
@@ -134,7 +134,8 @@ export async function openIdeaProject(root, send, additions, messages) {
         options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},
         typescript: { fallback: p.fallback }, modules: modules.map(dep => dep.name),
         packages: p.tools.packages.map(pkg => pkg.manifest), hmr: tools.hmr,
-        watch: [...new Set([...p.watches,...api.inputs,...(api.context.snapshotInputs ?? []),...p.imports.resources])],
+        outputDir:p.outputDir,
+        watch: [...new Set([...p.watches,...api.inputs,...(api.context.snapshotInputs ?? []),...p.imports.resources])].filter(f=>!isGenerated(p,f)),
         dependsOn: p.dependsOn, friends: p.friends,
         processors: tools.processors, compilerPlugins: tools.plugins,
         bindings: api.files.map(f => basename(f)), components: components.length })

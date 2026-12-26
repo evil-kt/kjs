@@ -36,7 +36,8 @@ internal data class IdeaModel(
     val options: Map<String, String>,
     val friends: List<String>,
     val dependencyNames: List<String>,
-    val excluded: List<File>
+    val excluded: List<File>,
+    val outputDir: File? = null
 ) {
     val npmFiles = (manifests + libraries + processors + compilerPlugins).distinct()
 
