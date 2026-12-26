@@ -10,6 +10,10 @@ import com.intellij.ide.trustedProjects.TrustedProjectsListener
 import com.intellij.execution.configurations.PathEnvironmentVariableUtil
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
+import com.intellij.notification.Notification
+import com.intellij.notification.NotificationAction
+import com.intellij.openapi.ide.CopyPasteManager
+import java.awt.datatransfer.StringSelection
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.application.EDT
@@ -142,6 +146,25 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         if (map.size <= 1) return client
         return map[module?.removeSurrounding("<", ">")]
     }
+    @Volatile var notice: Notification? = null
+        private set
+    private fun showNotice(root:File, message:String?, command:String?=null) {
+        notice?.expire()
+        notice=null
+        if (message==null || project.isDisposed) return
+        val item=NotificationGroupManager.getInstance().getNotificationGroup("kjs").createNotification(
+            if (command!=null) "kjs dependency setup" else "kjs sync failed",
+            StringUtil.escapeXmlEntities(message.take(1024)),NotificationType.ERROR)
+        if (command!=null) item.addAction(NotificationAction.createSimple("Copy command") {
+            CopyPasteManager.getInstance().setContents(StringSelection(command))
+        })
+        item.addAction(NotificationAction.createSimple("Sync kjs Project") {
+            if (!project.isDisposed && TrustedProjects.isProjectTrusted(project)) schedule(root,0)
+        })
+        notice=item
+        item.notify(project)
+    }
+    private class ImportFailure(message:String,val command:String?):IllegalStateException(message)
     @Volatile var failure: String? = null
         private set
     @Volatile var declarations: String? = null
@@ -256,9 +279,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 } catch (e: Exception) {
                     failure = e.message ?: e.toString()
                     log.warn("kjs import failed", e)
-                    if (!project.isDisposed) NotificationGroupManager.getInstance().getNotificationGroup("kjs")
-                        .createNotification("kjs sync failed", StringUtil.escapeXmlEntities(failure.orEmpty().take(640)),
-                            NotificationType.ERROR).notify(project)
+                    showNotice(root,failure,(e as? ImportFailure)?.command)
                 }
             }
         }
@@ -320,6 +341,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         }
         val node = System.getenv("KJS_NODE") ?: PathEnvironmentVariableUtil.findInPath("node")?.absolutePath ?: "node"
         val builder = ProcessBuilder(node, bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
+            // Opening a project never authorizes downloading an absent runtime.
+            environment()["KJS_OFFLINE"] = "1"
             environment()["KJS_IDEA_NAVIGATION"] = "1"
             environment()["KJS_IDEA_REFERENCES"] = "1"
             environment().remove("KJS_IDEA_IMPORTS")
@@ -347,13 +370,17 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 }
             }
             val data = next() ?: error("Node exited without a project model. " + tail.joinToString("\n"))
-            check(data["event"].asString == "model") { data["message"].asString }
+            if (data["event"].asString != "model")
+                throw ImportFailure(data["message"].asString,data.getAsJsonObject("advice")?.get("command")?.asString)
             check(data["projection"]?.asString == "ts-view-2") {
                 "Incompatible kjs type model. Launch with this project's npx kjs idea after upgrading kjs."
             }
             val fs = LocalFileSystem.getInstance()
             val base = checkNotNull(fs.refreshAndFindFileByIoFile(root))
             val records = data.getAsJsonArray("models")?.map { it.asJsonObject } ?: listOf(data)
+            val advice=records.flatMap { it.getAsJsonArray("advice")?.toList().orEmpty() }.map { it.asJsonObject }
+            showNotice(root,advice.takeIf { it.isNotEmpty() }?.joinToString("\n") { it["message"].asString },
+                advice.firstOrNull()?.get("command")?.asString)
             val nextModels = records.map { item ->
                 fun files(key: String) = item.getAsJsonArray(key)?.map { File(it.asString) }.orEmpty()
                 val src = files("roots").ifEmpty { listOf(File(item["source"].asString)) }
@@ -500,6 +527,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     }
 
     private fun disconnect() {
+        notice?.expire()
+        notice=null
         live.reset()
         references.reset()
         editorImports = emptyMap()
