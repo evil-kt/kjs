@@ -12,7 +12,9 @@ export function componentBridge(generated, work, adapter, incremental = false, p
   const entries = []
   for (const path of generated) {
     const text = readFileSync(path, "utf8")
-    const def = text.match(/public\s+object\s+(\w+)\s*\{\s*public\s+val\s+(\w+):\s*(\w+)<\s*(\w+)\s*>/)
+    // Generic components share one definition, exposed as Definition<out C<*, ...>>.
+    // Keep concrete specializations out of the registry.
+    const def = text.match(/public\s+object\s+(\w+)\s*\{\s*public\s+val\s+(\w+):\s*(\w+)<\s*(?:out\s+)?(\w+)(?:\s*<\s*\*(?:\s*,\s*\*)*\s*>)?\s*>/)
     if (!def || def[2] !== adapter.definitionProperty || def[3] !== adapter.definitionType) continue
     const pkg = text.match(/^package\s+([^\r\n]+)$/m)?.[1]?.trim()
     const prefix = pkg ? pkg + "." : ""

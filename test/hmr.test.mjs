@@ -193,3 +193,22 @@ test("all instances of a changed type reload, including those mounted after an u
   assert.equal(fallback.length, 1)
   assert.equal(reloads.length, 2)
 })
+
+test("HMR indexes generic component definitions by class, not a specialization", t => {
+  const root=mkdtempSync(join(tmpdir(),"kjs-generic-hmr-"))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const generated=["out Grid<*>","out Picker<*, *>","Renderer<Book>"].map((type,i)=>{
+    const file=join(root,"Component"+i+".kt")
+    writeFileSync(file,`package app
+public object Factory${i} {
+  public val definition: ComponentDefinition<${type}> = make()
+}`)
+    return file
+  })
+  const {entries}=componentBridge(generated,root,{
+    definitionType:"ComponentDefinition",definitionProperty:"definition",value:"vue"
+  })
+  assert.deepEqual(entries.map(e=>[e.name,e.reference]),[
+    ["app.Grid","app.Factory0.definition.vue"],["app.Picker","app.Factory1.definition.vue"]
+  ])
+})
