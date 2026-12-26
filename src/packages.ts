@@ -86,7 +86,7 @@ export function libraryProjection(path: string) {
 
 export function libraryRuntime(path: string) {
   const data = metadata(path).texts.get(manifest) ?? ""
-  return { abi: /^kjs_stdlib_abi=(.+)$/m.exec(data)?.[1], source: /^kjs_stdlib_source=(.+)$/m.exec(data)?.[1],
+  return { klibAbi:/^abi_version=(.+)$/m.exec(data)?.[1], abi: /^kjs_stdlib_abi=(.+)$/m.exec(data)?.[1], source: /^kjs_stdlib_source=(.+)$/m.exec(data)?.[1],
     usesRuntime: /^kjs_runtime=dev\.kjs\.runtime$/m.test(data) }
 }
 
@@ -256,7 +256,10 @@ function discover(root: string, project: PackageJson, selection?: Selection) {
         continue
       }
       if (spec.format !== 1 || pkg.name !== name) throw new Error("Unsupported kjs package format or alias in " + path)
-      validateVersions(spec, selection?.kotlin ?? versions.kotlin)
+      try { validateVersions(spec, selection?.kotlin ?? versions.kotlin) }
+      catch (error) {
+        throw Error(`${name}@${pkg.version}: ${(error as Error).message} Install a matching package or change compilerOptions.version.`)
+      }
       const remaining = new Set(Object.keys(spec.integrity ?? {}))
       const inspect = (file: string) => {
         const data = metadata(file)

@@ -13,13 +13,13 @@
 | 等级 | 含义 | 未完成 | 当前范围 |
 | --- | --- | ---: | --- |
 | P0 | 立刻修正 | 0 | 工程与构建、独立 TypeScript 检查均已验收 |
-| P1 | 优先完善 | 15 | 工程与构建 4 项、TypeScript 与 IDEA 4 项、[真实消费端验收](#第三组-真实消费端验收) 7 项 |
+| P1 | 优先完善 | 14 | 工程与构建 3 项、TypeScript 与 IDEA 4 项、[真实消费端验收](#第三组-真实消费端验收) 7 项 |
 | P2 | 随演示版本逐步修正 | 13 | IDEA 导航与类型覆盖、配置排错、增量失效和常用工作区布局 |
 | P3 | 演示阶段稳定后开始逐步考虑 | 12 | [标准库输出研究](#4-集合与运行时)、深层重构、编译性能与多工程协作 |
 | P10 | 正式版之前准备 | 3 | [工具链版本管理](#9-工程配置与依赖)、[库作者发布与配套工具](#p10-正式版之前准备) |
 | P100 | 未来路线 | 6 | [公共核心、语言服务、反射、对象语义与生成器](#p100-未来路线) |
 
-共 **190** 项，已验收 **141** 项，待办 **49** 项。优先级统计只包含未勾选项。已勾选项保留验收时的编号和原优先级。首次 npm 发布仍使用 [`@evil-kt/kjs@0.0.1` 和 `latest`](docs/npm-release.md)。
+共 **190** 项，已验收 **142** 项，待办 **48** 项。优先级统计只包含未勾选项。已勾选项保留验收时的编号和原优先级。首次 npm 发布仍使用 [`@evil-kt/kjs@0.0.1` 和 `latest`](docs/npm-release.md)。
 
 ## 首个 Preview 的三组工作
 
@@ -33,7 +33,7 @@
 - [x] **CLI-01 · P1** [CLI-01 验收](https://github.com/evil-kt/kjs/issues/5)通过。`check` 仅写内部缓存，独立构建在所有目标检查通过后才复制产物。[命令回归](integration/outputs.test.mjs)核验文件内容和时间戳。
 - [x] **ENV-01 · P1** [ENV-01 验收](https://github.com/evil-kt/kjs/issues/6)通过。统一 CLI 和 IDEA 的环境设置，补齐 Schema、TS 类型和帮助说明。[导入对照](integration/settings.test.mjs)覆盖初始化、继承、路径归属及错误配置。
 - [x] **ENV-04 · P1** [ENV-04 验收](https://github.com/evil-kt/kjs/issues/7)通过。保留旧工程的信任范围，Node 插件在加载前检查投影依赖。[筛选矩阵](test/packages.test.mjs)及 [IDEA 对照](integration/settings.test.mjs)验证四类角色及禁用行为。
-- [ ] **ENV-05 · P1** 在启动编译器前定位 Kotlin 版本、语言与 API 级别、KLIB、KSP 和插件的兼容性问题。缺少 Node、JRE、工具链缓存、镜像认证失败或包校验失败时，给出具体原因与恢复步骤。评估统一的 `kjs doctor` 入口。
+- [x] **ENV-05 · P1** [ENV-05 验收](https://github.com/evil-kt/kjs/issues/8)通过。补齐版本、JRE、镜像认证和缓存校验诊断。[工具链回归](integration/preflight.test.mjs)与[镜像回归](integration/registry.test.mjs)验证故障及恢复。保留 `env` 和 `setup` 两个排错入口。
 - [ ] **INC-05 · P1** 监听 `kotlin.json`、继承配置、平台 JSON、`tsconfig`、npm 依赖和外部声明。修改后让 CLI、Vite 和 IDEA 使用新配置及类型，失败后可修复或撤销，避免监听生成目录导致同步循环。缩小重建范围见 INC-10。
 - [ ] **VITE-04 · P1** 分别追踪配置环境、浏览器环境及其依赖。更新 `vite.config.kt` 或其依赖后重新加载配置，核对新配置生效、错误恢复和未受影响的应用缓存复用。
 - [ ] **VITE-06 · P1** 对齐 `vite`、`kjs vite` 与 `kjs compile` 对本地 API、外部依赖和公开声明的解析。验证 JS/TS 重导出和循环调用，直接执行 Node 或 Bun 的独立产物时不能依赖 Vite 虚拟地址。更细的 HMR 范围见 VITE-11。

@@ -22,6 +22,11 @@ if (cmd === "vite") {
   cmd = positionals[1] ?? "dev"
   dir = positionals[2] ?? "."
 }
+const [major,minor]=process.versions.node.split(".").map(Number)
+if (major<22 || major===22 && minor<14) {
+  console.error("[kjs] Node.js "+process.versions.node+" is unsupported. Install Node.js 22.14 or later, then retry kjs setup.")
+  process.exit(1)
+}
 if (values.offline) process.env.KJS_OFFLINE = "1"
 const { projectRoot } = await import("../tool/config.mjs")
 try {

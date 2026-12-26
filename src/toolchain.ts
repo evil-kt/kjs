@@ -64,6 +64,7 @@ export const cacheRoot = resolve(process.env.KJS_CACHE || join(homedir(), ".cach
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex")
 
 async function fetchArtifact(url: string): Promise<Buffer> {
+  const file = basename(new URL(url).pathname)
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(180_000) })
@@ -71,9 +72,9 @@ async function fetchArtifact(url: string): Promise<Buffer> {
       return Buffer.from(await response.arrayBuffer())
     } catch (error) {
       if (attempt >= 2 || String(error).includes("HTTP 404")) {
-        throw new Error(`Cannot download ${url}: ${error}`, { cause: error })
+        throw new Error(`Cannot download ${file} (${String(error).match(/HTTP \d{3}/)?.[0] ?? "network failure"}). Check connectivity and run kjs setup again.`)
       }
-      console.warn(`[kjs] Retrying ${basename(url)}`)
+      console.warn(`[kjs] Retrying ${file}`)
       await new Promise(resolve => setTimeout(resolve, (attempt + 1) * 1000))
     }
   }
@@ -83,10 +84,10 @@ async function verified(url: string, hash: string) {
   const name = basename(new URL(url).pathname)
   const path = join(cacheRoot, "files", hash, name)
   if (existsSync(path) && sha(readFileSync(path)) === hash) return path
-  if (process.env.KJS_OFFLINE === "1") throw new Error("Missing or invalid cached file: " + name)
+  if (process.env.KJS_OFFLINE === "1") throw new Error("Missing or invalid cached file: " + name + (existsSync(path) ? " (SHA-256 mismatch)" : " (missing)") + ". Run kjs setup online with the same KJS_CACHE.")
   console.log("[kjs] Fetching " + name)
   const bytes = await fetchArtifact(url)
-  if (sha(bytes) !== hash) throw new Error("SHA-256 mismatch for " + name)
+  if (sha(bytes) !== hash) throw new Error("SHA-256 mismatch for " + name + ". Check the artifact source and retry kjs setup.")
   mkdirSync(dirname(path), { recursive: true })
   const temp = path + "." + randomUUID()
   try {
@@ -99,7 +100,13 @@ async function verified(url: string, hash: string) {
 }
 
 async function runtime(mode: Runtime) {
-  if (mode === "system") return process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin/java") : "java"
+  if (mode === "system") {
+    const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin/java") : "java"
+    const result=spawnSync(java,["-version"],{encoding:"utf8",timeout:10000})
+    if (result.error || result.status!==0)
+      throw Error("Cannot start system JRE. Set JAVA_HOME or PATH to a working JDK 21, or select runtime 'managed' and run kjs setup.")
+    return java
+  }
   if (mode !== "managed") throw new Error("Expected runtime 'managed' or 'system'")
   const platform = process.platform + "-" + process.arch
   const entry = lock.runtimes[platform]
@@ -126,6 +133,17 @@ export function validateVersions(options: ToolchainOptions, host?: string) {
   const version = options.kotlin ?? host ?? versions.kotlin
   if (typeof version !== "string" || !Object.hasOwn(lock.compilers, version) || (host && host !== version)) {
     throw new Error(`Unsupported kotlin version ${version}. Expected ${host ?? Object.keys(lock.compilers).join(" or ")}.`)
+  }
+  // Bounds from LanguageVersion.FIRST_SUPPORTED and the last experimental
+  // language version in the two pinned Kotlin compiler distributions.
+  const min=version==="2.5.0" ? 2 : 0
+  const max=version==="2.5.0" ? 7 : 6
+  const language=options.compilerOptions?.languageVersion ?? version.split(".").slice(0,2).join(".")
+  const api=options.compilerOptions?.apiVersion ?? language
+  for (const [key,level,limit] of [["languageVersion",language,max],["apiVersion",api,Number(language.split(".")[1])]] as const) {
+    const minor=Number(level.split(".")[1])
+    if (!/^2\.\d$/.test(level) || minor<min || minor>limit)
+      throw Error(`Kotlin ${version} with languageVersion ${language}: invalid ${key} ${level}. Set compilerOptions.${key} to 2.${min} through 2.${limit}.`)
   }
   if (options.coroutines && (version !== nativeVersion || options.upstreamStdlib || options.compilerOptions?.target === "es5" ||
       (options.platforms && !options.platforms.includes("kotlin")))) {
@@ -292,7 +310,12 @@ export async function provision(options: ToolchainOptions = {}) {
   }
   libs.push(...(options.moduleLibraries ?? []).map(inspectLibrary))
   if (includeStdlib) for (const lib of libs) {
-    const { abi } = libraryRuntime(lib.path)
+    const { abi, klibAbi } = libraryRuntime(lib.path)
+    if (klibAbi) {
+      const [major,minor]=klibAbi.split(".").map(Number)
+      if (major>2 || major===2 && minor>Number(kotlinVersion.split(".")[1]))
+        throw Error(`Incompatible KLIB ${lib.module} requires ABI ${klibAbi}, selected Kotlin ${kotlinVersion}. Rebuild the dependency for this compiler.`)
+    }
     if (abi && abi !== stdlibAbi)
       throw Error(`Incompatible KLIB ${lib.module} from ${lib.path} requires stdlib ABI ${abi}, selected ${stdlibAbi}. Rebuild the dependency.`)
     if (!abi && native) {

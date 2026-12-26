@@ -76,13 +76,17 @@ async function obtain(root:string, work:string, target:string, spec:RuntimePacka
     } catch (e) {
       // CLI output can contain registry tokens or signed tarball URLs.
       const error=e as {code?:string,stderr?:string}
-      const reason=error.stderr?.match(/\b(?:E[A-Z_]{3,}|[45]\d\d|YN\d{4}|ERR_PNPM_[A-Z_]+)\b/)?.[0] ?? error.code
-      throw Error(`${id} could not fetch ${label} (${reason ?? "failed"}). Check the manager, registry and credentials.`)
+      if (error.code==="ENOENT") throw Error(`Cannot start ${id} for ${label}. Install ${id} or set KJS_PACKAGE_MANAGER and retry kjs setup.`)
+      const message=error.stderr ?? ""
+      if (/\b(?:E?40[13]|ENEEDAUTH|YN0041|ERR_PNPM_FETCH_40[13])\b|unauthori[zs]ed|forbidden/i.test(message))
+        throw Error(`${id} registry authentication failed for ${label}. Check @evil-kt registry credentials and retry kjs setup.`)
+      const reason=message.match(/\b(?:EAI_AGAIN|ECONNREFUSED|ENOTFOUND|EINTEGRITY|ETIMEDOUT|[45]\d\d|YN\d{4})\b/)?.[0]
+      throw Error(`${id} could not fetch ${label} (${reason ?? "failed"}). Check the manager, registry and credentials. Retry kjs setup.`)
     }
   }
   console.log("[kjs] Fetching "+label+" via "+id)
   if (id==="npm") {
-    await execute(root,["pack",label,"--ignore-scripts","--workspaces=false","--silent","--pack-destination",work])
+    await execute(root,["pack",label,"--ignore-scripts","--workspaces=false","--loglevel=error","--pack-destination",work])
     const archive=join(work,spec.name.slice(1).replace("/","-")+"-"+spec.version+".tgz")
     await unpack(archive,target,spec)
     return
@@ -161,7 +165,7 @@ export async function runtimePackage(cache:string,root:string,spec:RuntimePackag
   const check=(dir:string)=>Object.entries(spec.files).every(([file,hash])=>valid(join(dir,file),hash))
   if (check(dest)) return dest
   const label=spec.name+"@"+spec.version
-  if (!archive && (process.env.KJS_OFFLINE==="1" || process.env.npm_config_offline==="true")) throw Error("Missing or invalid cached npm package "+label+". Run kjs setup online.")
+  if (!archive && (process.env.KJS_OFFLINE==="1" || process.env.npm_config_offline==="true")) throw Error("Missing or invalid cached npm package "+label+(existsSync(dest)?" (integrity check failed)":" (missing)")+". Run kjs setup online.")
   const key=root+"\n"+dest
   const running=pending.get(key)
   if (running) return running

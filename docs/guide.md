@@ -299,6 +299,15 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 4. Kotlin 后端链接出 ESM 和 `.d.mts`，kjs 根据 [TsType 和泛型签名](../tool/declarations.mjs)补全显式导出的结构类型。TS 检查通过后才替换产物。KVUE 开发构建写入 `.kjs/dev/`，检查和生产构建写入 `.kjs/current/`。组件注册与版本数据只进入开发构建。Vite 解析 Kotlin 导入的 TS 入口，负责浏览器模块、样式、开发服务器和生产产物。
 5. `check` 和 `build` 使用整模块缓存。KVUE 开发时使用上述增量编译路径。TS 接口不变时可复用 Kotlin 输出。样式和图片走 Vite 自己的更新机制。
 
+### 工具链排错
+
+先运行 `kjs env` 检查环境与版本，再运行 `kjs setup --env app` 预取并检查实际依赖。保留这两个入口可以分别检查配置和实际取包，当前不新增 `doctor` 命令。
+
+- CLI 要求 Node.js 22.14 或更高版本。系统完全缺少 Node 时 shell 无法启动 CLI。运行 `node --version` 核对安装，IDEA 可通过 `KJS_NODE` 指定可执行文件。
+- `runtime: "system"` 启动失败时检查 `JAVA_HOME` 和 `java -version`，推荐 JDK 21。也可改回 `managed`。
+- Kotlin 2.5.0 最低语言与 API 级别为 2.2，2.4.21 最低为 2.0。优先使用当前编译器的稳定版本。API 级别不得高于语言级别。KSP 与编译器插件按包声明的版本校验，KLIB 还需满足 ABI 要求。
+- 缓存缺失或校验失败时，核对 `KJS_CACHE` 后用同一缓存联网执行 `kjs setup`。镜像拒绝认证时检查包管理器的 `@evil-kt` 作用域和读取权限。不要把认证信息贴入日志。恢复后执行 `kjs compile`，IDEA 中执行 `Tools → Sync kjs Project`。
+
 `KJS_CACHE` 可更改工具缓存位置，默认 `~/.cache/kjs/v1`。`kjs setup` 可预取依赖和编译插件。依赖齐备后，传 `--offline` 或设置 `KJS_OFFLINE=1` 可禁止工具下载。npm 自身的离线安装另用 `npm ci --offline`。传 `--force` 可跳过应用编译缓存。
 
 ## 测试和交付

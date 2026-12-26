@@ -54,6 +54,15 @@ npmScopes:
   const cli=(...args)=>spawnSync(process.execPath,[join(installed,"bin/kjs.mjs"),"setup",...args],{cwd:app,env,encoding:"utf8",timeout:90000})
   assert.match(cli("--offline").stderr,/Missing or invalid cached npm package/)
   assert.deepEqual(registry.requests(),[])
+  if (id==="npm") {
+    const token="fixture-invalid-credential"
+    writeFileSync(join(app,".npmrc"),files[".npmrc"].replace("kjs-fixture-token",token))
+    const denied=cli()
+    assert.notEqual(denied.status,0)
+    assert.match(denied.stderr,/registry authentication failed.*@evil-kt.*kjs setup/)
+    assert.doesNotMatch(denied.stdout+denied.stderr,/fixture-invalid-credential|_authToken|http:\/\//)
+    writeFileSync(join(app,".npmrc"),files[".npmrc"])
+  }
   const result=cli()
   assert.equal(result.status,0,result.stderr+" "+registry.requests().join(","))
   for (const spec of Object.values(lock)) {
