@@ -28,6 +28,7 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
     val expandedMemberCount get() = details.size
     private val imported = mutableSetOf<String>()
     private val calls = mutableMapOf<String,List<KotlinBinding>>()
+    val bindingRecords by lazy { BindingRecords(calls.values.flatten()) }
     fun invocation(id: String) = calls[id]
     fun operation(name: String): TsType? {
         val id = name.substringBefore('.')

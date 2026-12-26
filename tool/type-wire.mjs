@@ -7,6 +7,9 @@ const primitives = new Map([["String", "string"], ["Int", "int"], ["Double", "nu
 
 export function projected([kind, value, fields], rows, owner) {
   if (kind === "self") return node("shape", owner)
+  if (kind === "param") return node("param", value)
+  if (kind === "objectBound") return node("object")
+  if (kind === "keyof") return node("keys","",node("param",value))
   if (kind === "context") return node("context", "", ...value.map(([i, types]) =>
     node("inputs", i, ...types.map(t => projected(t, rows)))))
   if (kind === "object") {
