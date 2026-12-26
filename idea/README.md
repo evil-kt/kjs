@@ -96,7 +96,9 @@ IDEA 同步时只使用已有工具链缓存。缺少托管标准库、协程或
 
 ## 多环境工程
 
-`npm run test:idea:environments` 会单独打开 [三个模块的示例](../examples/environments/kotlin.json)。源码目录互不重叠的环境可同时分析，各自拥有 Kotlin facet、库、生成源码和 TS 推断上下文。共享模块以 IDEA 原生模块依赖注册，`friends` 设置额外的 internal 可见性。源码根重叠时使用 **Tools → Select kjs Environment** 选择当前分析环境。
+`npm run test:idea:environments` 会单独打开 [三个模块的示例](../examples/environments/kotlin.json)。源码目录互不重叠的环境可同时分析，各自拥有 Kotlin facet、库、生成源码和 TS 推断上下文。共享模块以 IDEA 原生模块依赖注册，`friends` 设置额外的 internal 可见性。源码根重叠时，点击状态栏的 **Kotlin/JS · 环境名** 或使用 **Tools → Select kjs Environment**。列表只列出有重叠的环境。成功同步后显示并记住选择，同时刷新平台全局对象、补全、诊断和库。未保存的 Kotlin 文档会保留。选择仅作用于 IDEA 分析，不改变 CLI 或 Vite 的构建目标。
+
+环境测试会在临时工程让 `web` 和 `server` 共用源码，验证 `hostInfo.title` 与 `hostInfo.version` 的候选和诊断互换、DOM 库移除与恢复。运行 `KJS_TEST_SECONDARY=1 npm run test:idea:environments` 可检查主模块独立、重叠环境位于次级模块的情形。
 
 ## 当前边界
 

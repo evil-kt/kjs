@@ -67,15 +67,19 @@ function referenceSources(p, scripts) {
 export async function openIdeaProject(root, send, additions, messages) {
   const graph = environmentsAt(root)
   root = graph[0].root
-  const selected = selectProject(graph, graph.find(p => p.name === process.env.KJS_IDEA_ENV)?.name)
+  const overlaps = (p,q) => p !== q && p.roots.some(a=>q.roots.some(b=>
+    a===b || a.startsWith(b+sep) || b.startsWith(a+sep)))
+  const variants = graph.filter(p=>graph.some(q=>overlaps(p,q)))
+  const choices = variants.length ? variants : graph
+  const selected = selectProject(choices, choices.find(p => p.name === process.env.KJS_IDEA_ENV)?.name)
   const active = []
   for (const p of [selected, ...graph.filter(p => p !== selected)]) {
-    if (!active.some(other => p.roots.some(a => other.roots.some(b =>
-      a === b || a.startsWith(b + sep) || b.startsWith(a + sep))))) active.push(p)
+    if (!active.some(other=>overlaps(p,other))) active.push(p)
   }
   // Keep module identities stable when a selection only changes an overlapping variant.
   active.sort((a, b) => graph.indexOf(a) - graph.indexOf(b))
-  const primary = selectProject(active)
+  const preferred = selectProject(graph)
+  const primary = active.includes(preferred) ? preferred : active.find(p=>overlaps(p,preferred)) ?? selectProject(active)
   active.unshift(...active.splice(active.indexOf(primary), 1))
   const output = join(root, ".kjs-idea")
   const marker = ".generated-by-kjs"
@@ -173,7 +177,8 @@ export async function openIdeaProject(root, send, additions, messages) {
       services.push(await startNavigation(next,new Set(models.flatMap(m=>m.files)),send))
     }
     publish(next, output, work)
-    send({ event: "model", projection: "ts-view-2", ...models[0], models, selected: selected.name, environments: graph.map(p => p.name) })
+    send({ event: "model", projection: "ts-view-2", ...models[0], models, selected: selected.name,
+      variants: variants.map(p=>p.name), environments: graph.map(p => p.name) })
     for (const emit of declarations) {
       try { await emit() } catch (error) { send({ event: "diagnostic", message: error.message }) }
     }
