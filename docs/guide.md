@@ -289,7 +289,7 @@ import { kotlinJs } from "@evil-kt/kjs/vite"
 export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 ```
 
-使用 Kotlin 编写 Vite 配置时，令一个独立的 Node 环境匹配 `vite.config.kt`，定义 `fun config(): dynamic`，运行 `kjs vite dev` 或 `kjs vite build`。CLI 会先编译配置，再启动 Vite。TS 编辑器需要通过 tsconfig 的 `paths` 指向生成的声明，参考[书架](../examples/kvue-vite/tsconfig.json)。单环境使用 `.kjs/dev`、`.kjs/current` 和 `.kjs-idea`。数组配置使用 `.kjs/modules/<环境名>/{dev,current}` 与 `.kjs-idea/<环境名>`。
+使用 Kotlin 编写 Vite 配置时，令一个独立的 Node 环境匹配 `vite.config.kt`，定义 `fun config(): dynamic`，运行 `kjs vite dev` 或 `kjs vite build`。CLI 会先编译配置，再启动 Vite。开发服务会跟踪配置环境及依赖的 Kotlin 源文件和本地 JS/TS。配置编译失败时保留原服务，修复后重新载入。为配置环境单独指定 `include` 与 `typescript.files`，避免把应用脚本纳入配置的检查范围。配置变更会重启 Vite 并复用应用 Kotlin 编译会话。TS 编辑器需要通过 tsconfig 的 `paths` 指向生成的声明，参考[书架](../examples/kvue-vite/tsconfig.json)。单环境使用 `.kjs/dev`、`.kjs/current` 和 `.kjs-idea`。数组配置使用 `.kjs/modules/<环境名>/{dev,current}` 与 `.kjs-idea/<环境名>`。
 
 ## 构建过程
 
