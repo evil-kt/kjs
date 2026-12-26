@@ -139,7 +139,7 @@ export interface CompileResult {
 export function environmentsAt(root: string, options?: { dev?: boolean, inspect?: boolean }): ResolvedEnvironment[]
 export function projectAt(root: string, options?: { env?: string, dev?: boolean }): ResolvedEnvironment
 export function setup(root?: string, options?: { env?: string }): Promise<Toolchain>
-export function compile(root?: string, options?: { force?: boolean, env?: string, all?: boolean, dev?: boolean, checkOnly?: boolean }): Promise<CompileResult & { results: CompileResult[] }>
+export function compile(root?: string, options?: { force?: boolean, env?: string, all?: boolean, dev?: boolean, checkOnly?: boolean, standalone?: boolean }): Promise<CompileResult & { results: CompileResult[] }>
 export function developmentSession(root: string, env?: string): {
   build(options?: {force?: boolean, timestamp?:number}): Promise<{
     changed:boolean,js?:string,types?:string,

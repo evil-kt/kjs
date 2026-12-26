@@ -140,7 +140,7 @@ export function kotlinJs(options = {}) {
     const next = tail.then(async () => {
       let result
       const aliases = await resolveImports(p)
-      if (!p.hmr || options.incremental === false) result = await compile(p.root, { force, dev: p.hmr, env: p.name, aliases, watchInputs: dev })
+      if (!p.hmr || options.incremental === false) result = await compile(p.root, { force, dev: p.hmr, env: p.name, aliases, watchInputs: dev, standalone:false, checkOnly:true })
       else {
         if (!sessions.has(p.name)) sessions.set(p.name, developmentSession(p.root, p.name))
         result = await sessions.get(p.name).build({ force, timestamp, aliases, recheck })

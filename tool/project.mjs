@@ -143,7 +143,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
     js: join(output, file), types: join(output, dts), klib: join(cache, "current", module + ".klib") }
 }
 
-export function environmentsAt(path, { dev = false, inspect = false, aliases, typesOnly = false } = {}) {
+export function environmentsAt(path, { dev = false, inspect = false, aliases, typesOnly = false, standalone } = {}) {
   const root = projectRoot(path)
   const file = join(root, "kotlin.json")
   const manifest = join(root, "package.json")
@@ -162,6 +162,11 @@ export function environmentsAt(path, { dev = false, inspect = false, aliases, ty
     if (multi && (!env.name || !env.include?.length)) throw new Error("Each environment needs name and include in " + file)
     if (env.compilerPlugins !== undefined) strings(env.compilerPlugins, "compilerPlugins")
     const p = makeProject(root, pkg, env, inputs, multi, legacy, dev, inspect)
+    if (standalone!==undefined && ["application","library"].includes(p.kind)) {
+      p.standalone=standalone
+      const suffix=p.tools.compilerOptions.moduleKind==="es" ? ".mjs" : ".cjs"
+      p.sidecar=p.api && standalone ? p.module+".api"+suffix : undefined
+    }
     if (typesOnly) {
       // Defer caller diagnostics to tsc without replacing a checked build.
       p.cache = join(root,".kjs/ts",p.name)

@@ -84,7 +84,7 @@ try {
       await setup(root, opts)
     } else if (cmd === "check" || cmd === "compile" || (cmd === "build" && !["index.html","vite.config.ts","vite.config.js","vite.config.mjs","vite.config.mts","vite.config.kt"].some(f => existsSync(join(root,f))))) {
       const { compile } = await import("../tool/index.mjs")
-      await compile(root, { ...opts, checkOnly:cmd==="check" })
+      await compile(root, { ...opts, checkOnly:cmd==="check", standalone:cmd==="check" ? undefined : true })
     } else if (["dev", "build", "preview"].includes(cmd)) {
       const vite = await import("vite")
       const { kotlinJs } = await import("../tool/vite.mjs")
@@ -96,6 +96,9 @@ try {
       const kotlin=existsSync(join(root,"vite.config.kt")) ?
         (await import("../tool/vite-config.mjs")).kotlinConfig(root,cmd,values.force) : null
       const appPlugin=kotlinJs({env,force:values.force,configController:kotlin?.controller})
+      // An existing vite.config.ts may already register kotlinJs().
+      appPlugin.apply=config=>!(config.plugins ?? []).flat(Infinity)
+        .some(plugin=>plugin && plugin!==appPlugin && plugin.name===appPlugin.name)
       const inline=base=>vite.mergeConfig(base,{root,server,preview:server,
         ...(kotlin ? {configFile:false} : {}),
         plugins:[...(kotlin && cmd==="dev" ? [kotlin.plugin(inline)] : []),appPlugin]})

@@ -70,6 +70,7 @@ export function fingerprint(project, kotlin, api) {
   const hash = createHash("sha256")
   const add = data => hash.update(data).update("\0")
   add(api.header)
+  add(project.standalone ? "standalone" : "vite")
   add(project.imports?.key ?? "")
   add(JSON.stringify(api.context.declarations ?? {}))
   add(JSON.stringify(api.context.aliases ?? {}))
@@ -265,8 +266,8 @@ function artifacts(p, changed, emit = true) {
   return result
 }
 
-export async function compileProject(root, { force = false, dev = false, env, all = false, aliases, checkOnly = false } = {}, watch) {
-  const graph = environmentsAt(root, { dev, aliases })
+export async function compileProject(root, { force = false, dev = false, env, all = false, aliases, checkOnly = false, standalone } = {}, watch) {
+  const graph = environmentsAt(root, { dev, aliases, standalone })
   const p = selectProject(graph, env)
   const results = []
   const targets = (all && !env ? graph : [...p.dependencies, p]).map(t=>t===p ? t : dependencyProject(t))
