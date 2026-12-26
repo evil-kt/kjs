@@ -1,6 +1,6 @@
 # 在两个 npm 包间共享 Kotlin/JS 运行时
 
-应用只安装 `@evil-kt/kjs`。Kotlin 2.5.0 的原生标准库由 kjs 通过[项目的包管理器](npm-release.md#项目如何取包)从 npm 获取 `@evil-kt/stdlib@0.0.2-2.5.0`。Kotlin 2.5.0 的 ESM 产物默认共用该运行时。
+应用只安装 `@evil-kt/kjs`。Kotlin 2.5.0 的原生标准库由 kjs 通过[项目的包管理器](npm-release.md#项目如何取包)从 npm 获取 `@evil-kt/stdlib@0.0.3-2.5.0`。Kotlin 2.5.0 的 ESM 产物默认共用该运行时。
 
 ```json
 {
@@ -42,7 +42,7 @@ kjs 默认按 Kotlin 源文件生成实现模块，公开导出通过适配器�
 
 ## 独立运行时兼容测试
 
-纯 TypeScript 消费端只安装两个业务包及其匹配的 `@evil-kt/stdlib@0.0.2-2.5.0`，不安装 kjs 或 JVM。两个生产者都使用同一份运行时清单。
+纯 TypeScript 消费端只安装两个业务包及其匹配的 `@evil-kt/stdlib@0.0.3-2.5.0`，不安装 kjs 或 JVM。两个生产者都使用同一份运行时清单。
 
 [运行时更新与类成员裁剪](interop-round.md#共享标准库与成员裁剪)记录同版本重复安装检查、HMR 更换运行时及书架基准。
 
@@ -59,7 +59,7 @@ npm run test:dts
 
 `npm run bench:stdlib -- --pack` 另生成 `release/stdlib-vite.tar.gz`。解压后进入 `stdlib-vite`，运行 `npm ci`、`npm run check` 和 `npm run bench`。该工程带有全部对照输入，不依赖 kjs 或 JDK。可以直接检查 `dist/reference.mjs` 和 `dist/shared.mjs`。
 
-`npm run pack:stdlib` 生成 `release/evil-kt-stdlib-0.0.2-2.5.0.tgz`。`npm run pack:klib` 把两个独立构建的业务包和标准库打进 `release/typescript-consumer.tar.gz`。在解压后的 `typescript-consumer` 目录运行以下命令。
+`npm run pack:stdlib` 生成 `release/evil-kt-stdlib-0.0.3-2.5.0.tgz`。`npm run pack:klib` 把两个独立构建的业务包和标准库打进 `release/typescript-consumer.tar.gz`。在解压后的 `typescript-consumer` 目录运行以下命令。
 
 ```sh
 npm ci
