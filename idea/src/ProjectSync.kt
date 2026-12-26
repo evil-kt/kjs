@@ -57,8 +57,11 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class ProjectRegistrar : QueryRegistrar() {
-    private val hooks = IdeaHooks.install()
-    internal override fun viewFactory(session:FirSession) = if (hooks) null else EditorViews(session)
+    internal override fun viewFactory(session:FirSession) = EditorViews(session)
+    override fun ExtensionRegistrarContext.configureHost() {
+        +{ session:FirSession -> EditorDeclarations(session,this@ProjectRegistrar) }
+        +{ session:FirSession -> EditorSupertypes(session,this@ProjectRegistrar) }
+    }
 
     internal override fun client(session: FirSession): Inference? {
         val source = session as? LLFirSession ?: return null
@@ -340,8 +343,6 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
         val pkg = manifest(root)
         if (!isProject(root)) return
-        val patched = IdeaHooks.install()
-        if (!patched) log.info("kjs using stock Kotlin plugin")
         val tool = "@evil-kt/kjs"
         val dependencies = listOf("dependencies","devDependencies","optionalDependencies")
             .mapNotNull { pkg.getAsJsonObject(it) }
@@ -364,7 +365,6 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             environment()["KJS_OFFLINE"] = "1"
             environment()["KJS_IDEA_NAVIGATION"] = "1"
             environment()["KJS_IDEA_REFERENCES"] = "1"
-            environment()["KJS_IDEA_STOCK"] = if (patched) "0" else "1"
             environment()["KJS_EDITOR_JAVA"] = File(System.getProperty("java.home"),"bin/java").absolutePath
             environment()["KJS_EDITOR_BRIDGE"] = listOf(EditorBridge::class.java,JsonObject::class.java)
                 .joinToString(File.pathSeparator) { com.intellij.util.PathUtil.getJarPathForClass(it) }
@@ -435,6 +435,13 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     item.getAsJsonArray("modules")?.map { it.asString }.orEmpty(), files("excluded"),
                     item.get("outputDir")?.let { File(it.asString) })
             }
+            val packages=nextModels.map { item->
+                val sources=item.kotlinFiles.mapNotNull { fs.refreshAndFindFileByIoFile(it) }
+                readAction {
+                    val manager=com.intellij.psi.PsiManager.getInstance(project)
+                    sources.mapNotNull { (manager.findFile(it) as? org.jetbrains.kotlin.psi.KtFile)?.packageFqName?.asString() }.toSet()
+                }
+            }
             val tips=records.map(::readHints)
             val exports=records.map { record ->
                 record.getAsJsonArray("npmValues")?.map { item ->
@@ -461,7 +468,9 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         val module = current.install(project, index == 0, previous)
                         installed[current.name] = module
                         mappings[module.name] = records[index]["socket"]?.let {
-                            Inference(it.asString, checkCancelled = { com.intellij.openapi.progress.ProgressManager.checkCanceled() })
+                            Inference(it.asString, packages=packages[index],
+                                editorNames=records[index].getAsJsonObject("typeNames")?.entrySet()?.associate { e->e.key to e.value.asString }.orEmpty(),
+                                checkCancelled = { com.intellij.openapi.progress.ProgressManager.checkCanceled() })
                         }
                     }
                     for ((index,current) in nextModels.withIndex()) {

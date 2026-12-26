@@ -42,10 +42,9 @@ try {
     console.log("kjs compile  Emit selected modules to cache and configured output.dir")
     console.log("kjs build    Build with Vite when configured, otherwise run compile")
     console.log("kjs types [root] [--env NAME]  Prepare declarations and print tsconfig mappings for tsc")
-    console.log("kjs idea [root] [--prepare] [--stock]  Launch IDEA 2026.3 with isolated kjs FIR support")
-    console.log("  --stock    Use the original IDEA and Kotlin JARs with the kjs plugin (experimental)")
+    console.log("kjs idea [root] [--prepare]  Launch stock IDEA 2026.3 with the kjs plugin")
   } else if (cmd === "idea") {
-    process.argv = [...process.argv.slice(0,2), "idea", resolve(dir), ...(values.prepare ? ["--prepare"] : []), ...(values.stock ? ["--stock"] : [])]
+    process.argv = [...process.argv.slice(0,2), "idea", resolve(dir), ...(values.prepare ? ["--prepare"] : [])]
     await import("../tool/idea-launch.mjs")
   } else if (cmd === "init") {
     const { initialize } = await import("../tool/init.mjs")

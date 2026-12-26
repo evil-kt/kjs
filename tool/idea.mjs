@@ -116,11 +116,13 @@ export async function openIdeaProject(root, send, additions, messages) {
       const generated = join(next, sub, "kotlin")
       mkdirSync(generated, { recursive: true })
       cpSync(join(scratch, "bindings"), join(generated, "bindings"), { recursive: true })
+      const typeNames=api.typeNames ?? {}
+      for (const [file,text] of api.editorBindings ?? []) writeFileSync(join(generated,"bindings",file),text)
       // A stock K2 session refines return types at calls, but cannot
       // intercept member lookup on a binary-annotated external val. Route
       // only the IDE copy through a private getter. Keep real KSP, IR and
       // reverse declaration inputs untouched in scratch.
-      if (process.env.KJS_IDEA_STOCK==="1" && api.bindings?.length) {
+      if (api.bindings?.length) {
         for (const route of p.imports.entries.filter(e=>e.loader)) {
           const symbols=api.bindings.filter(s=>s.alias===route.alias)
           if (!symbols.length) continue
@@ -158,7 +160,7 @@ export async function openIdeaProject(root, send, additions, messages) {
         other !== p && other.roots.some(source => file.startsWith(source + sep))))
       const editor=messages && editorPlugins(p,tools,process.env.KJS_EDITOR_BRIDGE)
       if (editor) editors.set(p.name,editor)
-      models.push({ editor:editor?.config, advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
+      models.push({ typeNames, editor:editor?.config, advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
         excluded, consumers, bridges, reverse,
         generated: join(output, sub, "kotlin"), libraries: tools.classpath.filter(lib => !modules.some(dep => dep.klib === lib)),
         options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},

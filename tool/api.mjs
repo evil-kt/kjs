@@ -5,7 +5,7 @@ import { checkDiagnostics, packageName } from "../lib/bindings.js"
 import { typeContext, valueBinding, runtimeTargets, kotlinResolution } from "./typescript.mjs"
 import { importSources } from "./project.mjs"
 import { importError, runtimeExport, kotlinClasses } from "./imports.mjs"
-import { importable, tsSymbol, symbolLines, symbolSpaces, symbolLabel } from "./symbols.mjs"
+import { importable, tsSymbol, symbolLines, symbolSpaces, symbolLabel, editorAlias } from "./symbols.mjs"
 import { exportLocations } from "./export-locations.mjs"
 import { callHints } from "./call-hints.mjs"
 import { bindModules } from "./bindings.mjs"
@@ -276,6 +276,18 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
   // Explicitly configured classes use the same frontend as import-driven
   // modules. Keep existing function contracts and ambient bindings stable.
   const apiSymbols=[], symbols=[], hints=Object.create(null)
+  const typeNames=Object.create(null), editorBindings=new Map(), aliasesForEditor=new Map()
+  function declaration(record,ordinary) {
+    const text=symbolLines(record,ordinary)
+    const editor=idea && editorAlias(record,typeNames)
+    if (editor) aliasesForEditor.set(text,editor)
+    return text
+  }
+  function moduleText(file,id,pkg,label,lines) {
+    if (idea && lines.some(line=>aliasesForEditor.has(line)))
+      editorBindings.set(file,render(id,pkg,label,lines.map(line=>aliasesForEditor.get(line) ?? line)))
+    return render(id,pkg,label,lines)
+  }
   const navigation=new Map(), navigationInputs=new Set()
   const locations=idea && exportLocations(navigationInputs)
   function useNamedBinding(s,selected=false) {
@@ -284,7 +296,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     return !!(symbol.flags & ts.SymbolFlags.Class) || (selected && type && !value) ||
       (value && checker.getTypeOfSymbolAtLocation(symbol,file).getConstructSignatures().length>0)
   }
-  const kotlin = render(moduleId, "dev.kjs.tables", basename(source),exports.map(s=>{
+  const kotlin = moduleText("Local.kt",moduleId, "dev.kjs.tables", basename(source),exports.map(s=>{
     if (!useNamedBinding(s)) {
       const kotlin=line(s,"local")
       if (idea && kotlin) hints["dev.kjs.tables."+s.name]=callHints(checker,s,kotlin)
@@ -294,7 +306,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     const record=tsSymbol(checker,route,s,context.root,owner)
     apiSymbols.push(record)
     symbols.push(record)
-    return symbolLines(record,()=>line(s,"local"))
+    return declaration(record,()=>line(s,"local"))
   }).filter(Boolean))
   const globalHeader=[]
   const ambient = globals.length ? ["package dev.kjs.globals", ...globals.map(name => {
@@ -365,10 +377,10 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
       }
       records.push(record)
       symbols.push(record)
-      return withHints(symbolLines(record,()=>line(symbol, alias, !entry.exports)))
+      return withHints(declaration(record,()=>line(symbol, alias, !entry.exports)))
     }).filter(Boolean)
     if (records.length) entry.symbols = records
-    npm.set(alias, render(entry.package, imported?.kotlin ?? "dev.kjs.npm." + packageName(alias), imported?.pkg ?? entry.package, lines))
+    npm.set(alias, moduleText("Npm_"+alias+".kt",entry.package, imported?.kotlin ?? "dev.kjs.npm." + packageName(alias), imported?.pkg ?? entry.package, lines))
     if (imported?.source) {
       const path = imported.source
       const declaration = join(dirname(path),alias+".d.ts")
@@ -390,7 +402,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     checkDiagnostics("TS emit failed", emitted.diagnostics)
   }
   if (!header) throw new Error("Missing declaration file for " + source)
-  return { kotlin, ambient, hints, ...(idea ? {navigation,navigationInputs} : {}),
+  return { kotlin, ambient, hints, ...(idea ? {navigation,navigationInputs,editorBindings,typeNames} : {}),
     js: vite ? undefined : js, declaration: originalHeader ?? header, refs, header: [header,...globalHeader,...boundary].join("\n")+"\n",
     npm, base, cycle, cycles, completions, symbols, context: { ...(context ?? {options:defaultOptions}), npm:namespaces, owner, aliases, apiSymbols, declarations, importLabels,
       imports:Object.fromEntries(modules.map(m=>[m.pkg,m.alias])) },

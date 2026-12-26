@@ -97,6 +97,23 @@ export function tsSymbol(checker,entry,exported,root,owner) {
   return {...record,type:typeInfo,value:valueInfo,bindings:[]}
 }
 
+// Compiler bindings retain the wire annotation. The editor has a real
+// session-local classifier and, for a paired value, its companion object.
+// Kotlin reads the alias from source. FIR supplies all of its members.
+export function editorAlias(record,names) {
+  const type=record.type
+  if (!type || type.primitive || record.value && !record.value.view) return
+  const label=record.origin.split("#").at(-1).split(".").at(-1)
+  const token=identifier.test(label) ? label : "JsType"
+  const paired=!!record.value?.view
+  const args=type.params.map((_,i)=>"T"+i)
+  const arity=Math.min(args.length,Math.max(1,type.params.findLastIndex(p=>!p.optional)+1))
+  const parameters=arity ? "<"+args.slice(0,arity).join(", ")+">" : ""
+  names[type.view]=token
+  const pkg="dev.kjs.editor.named."+(paired?"runtime.":"")+type.view
+  return "typealias "+packageName(record.export)+parameters+" = "+pkg+"."+packageName(token)+parameters
+}
+
 export function symbolLines(record, ordinary) {
   const name=packageName(record.export)
   const lines=[]

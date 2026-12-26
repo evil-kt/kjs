@@ -150,7 +150,7 @@ class ProjectCompletion : CompletionContributor() {
             }
             // Asking K2 to build the 501 signatures of a wide record would
             // fetch unrelated deferred members. Read just the available outline.
-            if (row.parts.any { it.kind in setOf("pending","operator","operation","remoteMethod") })
+            if (type.classId.editorRow()!=null || row.parts.any { it.kind in setOf("pending","operator","operation","remoteMethod") })
                 return@analyze outline(row.parts)
             type.fields().map { member ->
                 val prop = member.symbol as KaPropertySymbol

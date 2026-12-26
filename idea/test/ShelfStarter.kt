@@ -49,8 +49,11 @@ class ShelfStarter : ModernApplicationStarter() {
     override suspend fun start(args: List<String>) {
         try {
             val root = File(args.last()).canonicalFile
-            if (java.lang.Boolean.getBoolean("kjs.stock")) {
-                check(!IdeaHooks.install())
+            run {
+                for (owner in listOf("org.jetbrains.kotlin.types.TypeCheckerState","org.jetbrains.kotlin.fir.resolve.ScopeUtilsKt",
+                    "org.jetbrains.kotlin.diagnostics.AbstractKtDiagnosticWithParametersRenderer")) {
+                    check(Class.forName(owner).declaredFields.none { it.name.startsWith("kjs_") }) { "Unexpected compiler patch: $owner" }
+                }
                 check(PluginManagerCore.getPlugin(PluginId.getId("com.IceCreamQAQ.KVUE.idea"))==null)
                 check(PluginManagerCore.getPlugin(PluginId.getId("org.kvue.idea"))==null)
                 println("[stock] no K2 overlay or KVUE IDEA plugin")
@@ -498,7 +501,6 @@ class ShelfStarter : ModernApplicationStarter() {
                 val file = readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
                 verifyKlib(project, file)
                 verifyCarrier(project, file)
-                IdeaHooks.verify()
                 check(client === sync.client) { "Unsaved edits restarted the KLIB session" }
                 withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
                 File(root, ".kjs/verified").writeText("OK")
@@ -983,7 +985,8 @@ class ShelfStarter : ModernApplicationStarter() {
                 }
                 println("[carrier] expression types $types")
                 for (name in listOf("user", "badge", "wrapped", "selected"))
-                    check(types[name] == "dev.kjs.jsinfer") { types }
+                    check(types[name]?.startsWith("dev.kjs.editor.")==true &&
+                        props.single { it.name==name }.initializer?.expressionType?.hasEditorView()==true) { types }
                 for (name in listOf("direct", "rank", "other")) check(types[name] == "kotlin.Int") { types }
                 for (name in listOf("name", "title")) check(types[name] == "kotlin.String") { types }
                 check(types["note"] == "kotlin.String?") { types }
@@ -1013,6 +1016,7 @@ class ShelfStarter : ModernApplicationStarter() {
             for ((line,expect) in listOf(
                 "$variable\n    item = user" to null,
                 "$variable\n    item = badge" to "ASSIGNMENT_TYPE_MISMATCH",
+                "val sharedRank: Int = (if (direct > 0) user else badge).meta.rank" to null,
                 "$maybe\n    val maybeName: String? = maybe?.name" to null,
                 "$maybe\n    val unsafe: String = maybe.name" to "UNSAFE_CALL",
                 "$maybe\n    if (maybe != null) { val n: Int = maybe.meta.rank }" to null
@@ -1238,7 +1242,8 @@ class ShelfStarter : ModernApplicationStarter() {
                     val issues = errors(file)
                     println("[shelf] $rejected: $issues")
                     if (rejected in expected) check(issues.isEmpty())
-                    else check(issues.any { "UNRESOLVED_REFERENCE on $rejected" in it })
+                    else check(issues.any { "UNRESOLVED_REFERENCE on $rejected" in it ||
+                        "UNRESOLVED_REFERENCE_WRONG_RECEIVER on $rejected" in it })
                 }
             }
         } finally {

@@ -12,6 +12,24 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
     }.toMap()
     private val active = mutableSetOf<String>()
     private val publicNames = ConcurrentHashMap<String,TsType>()
+    // Re-export names can differ. Only the declaration origin ties a type
+    // to its JS value. Keep this lookup linear in the size of the plan.
+    private val values by lazy {
+        plan.named.entries.filter { it.value[0].kind=="value" }.associate { it.value[0][1] to it.key }
+    }
+    fun valueFor(id:String):String? {
+        val meta=plan.named[id]?.get(0) ?: return null
+        return if (meta.kind=="type") values[meta[1]] else null
+    }
+    // Only complete, non-generic records are eligible for implicit
+    // structural conversion. Computing this never asks the TS worker.
+    val structural by lazy {
+        registry.editorNames.keys.filterTo(linkedSetOf()) { id->
+            plan.named[id]?.get(0)?.kind=="type" && !generic(id) && valueFor(id)==null &&
+                registry.row(id).parts.let { fields->fields.isNotEmpty() && fields.all { it.kind in dataFields } }
+        }
+    }
+    private val dataFields=setOf("val","var","val?","var?")
 
     fun restore(id: String, app: TsType) {
         applications[id] = TsType("namedRef",app.text,app[1].parts)
@@ -119,6 +137,7 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
     fun knows(id: String) = id in plan.named || id in definitions || applications.containsKey(id)
     fun generic(id: String) = plan.named[id]?.get(1)?.parts?.isNotEmpty() == true
     fun base(id: String) = applications[id]?.text ?: id
+    fun applied(id:String):List<TsType> = applications[id]?.parts.orEmpty()
     fun label(id: String): String? {
         val key = applications[id]
         val name = (plan.named[key?.text ?: id]?.get(0) ?: publicNames[id])?.text ?: return null

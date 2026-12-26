@@ -1,6 +1,7 @@
 package dev.kjs.query
 
 import org.jetbrains.kotlin.fir.FirSession
+import org.jetbrains.kotlin.fir.symbols.impl.FirRegularClassSymbol
 import org.jetbrains.kotlin.fir.extensions.FirDeclarationGenerationExtension
 import org.jetbrains.kotlin.fir.extensions.extensionService
 import org.jetbrains.kotlin.fir.extensions.declarationGenerators
@@ -77,7 +78,7 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
         return t.withAttributes(t.attributes.add(TsView(key,registry)))
     }
 
-    fun type(t: TsType, registry: TypeProjection): ConeKotlinType = when (t.kind) {
+    fun type(t: TsType, registry: TypeProjection, owner:FirRegularClassSymbol?=null): ConeKotlinType = when (t.kind) {
         "string" -> session.builtinTypes.stringType.coneType
         "boolean" -> session.builtinTypes.booleanType.coneType
         "number" -> session.builtinTypes.doubleType.coneType
@@ -90,10 +91,10 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
         "undefined" -> session.builtinTypes.nullableNothingType.coneType.undefined(false)
         "null" -> session.builtinTypes.nullableNothingType.coneType
         "dynamic" -> ConeDynamicType.create(session)
-        "promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator" -> t.containerClass().constructClassLikeType(arrayOf(type(t.only,registry)),false)
-        "jsMap","readonlyMap","jsSet","readonlySet" -> t.collectionType { type(it,registry) }
+        "promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator" -> t.containerClass().constructClassLikeType(arrayOf(type(t.only,registry,owner)),false)
+        "jsMap","readonlyMap","jsSet","readonlySet" -> t.collectionType { type(it,registry,owner) }
         "array", "readonlyArray" -> {
-            val item = type(t[0],registry)
+            val item = type(t[0],registry,owner)
             val arg = if (t.kind == "readonlyArray" && !t.fixedArray) ConeKotlinTypeProjectionOut(item) else item
             val container = when (t.text) {
                 "ArrayList" -> ClassId.topLevel(FqName("kotlin.collections.ArrayList"))
@@ -104,13 +105,15 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
             if (container==arrayId && t.kind=="array") array = array.withAttributes(array.attributes.add(JsResizable))
             t.evidence?.let { array.withAttributes(array.attributes.add(JsEvidence(it))) } ?: array
         }
-        "nullable" -> type(t.only, registry).nullableView(t.text, session)
+        "nullable" -> type(t.only, registry,owner).nullableView(t.text, session)
         "function" -> ClassId.topLevel(FqName("kotlin.Function" + (t.parts.size - 1)))
-            .constructClassLikeType(t.parts.map { type(it, registry) }.toTypedArray(), false)
-        "kotlin" -> ClassId.topLevel(FqName(t.text)).constructClassLikeType(emptyArray(),false)
+            .constructClassLikeType(t.parts.map { type(it, registry,owner) }.toTypedArray(), false)
+        "kotlin" -> if (owner!=null && t.text.startsWith("dev.kjs.editor.param.T"))
+            owner.typeParameterSymbols[t.text.substringAfterLast('T').toInt()].constructType(emptyArray(),false)
+            else ClassId.topLevel(FqName(t.text)).constructClassLikeType(emptyArray(),false)
         "shape" -> {
             val view=TsView(t.text,registry)
-            val base = views?.invoke(view) ?: inferId.constructClassLikeType(emptyArray(),false)
+            val base = views?.invoke(view,owner) ?: inferId.constructClassLikeType(emptyArray(),false)
             val attrs = base.attributes.add(view)
             base.withAttributes(t.initializer?.let { attrs.add(JsEvidence(it)) } ?: attrs)
         }

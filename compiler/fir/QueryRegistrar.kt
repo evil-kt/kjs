@@ -65,7 +65,8 @@ class QueryCliRegistrar : CompilerPluginRegistrar() {
 
 open class QueryRegistrar : FirExtensionRegistrar() {
     internal open fun client(session: FirSession): Inference? = Inference.cli
-    internal open fun viewFactory(session:FirSession): ((TsView) -> ConeClassLikeType)? = null
+    internal open fun viewFactory(session:FirSession): ((TsView, FirRegularClassSymbol?) -> ConeClassLikeType)? = null
+    protected open fun ExtensionRegistrarContext.configureHost() {}
 
     override fun ExtensionRegistrarContext.configurePlugin() {
         +{ session: FirSession -> FirTsTypes(session, this@QueryRegistrar) }
@@ -73,6 +74,7 @@ open class QueryRegistrar : FirExtensionRegistrar() {
         +{ session: FirSession -> CallRefiner(session, this@QueryRegistrar) }
         +{ session: FirSession -> CallChecks(session, this@QueryRegistrar) }
         +{ session: FirSession -> WriteType(session, this@QueryRegistrar) }
+        configureHost()
     }
 }
 
@@ -83,11 +85,16 @@ private fun FirNamedFunctionSymbol.operation(): String? =
     ((fir.origin as? org.jetbrains.kotlin.fir.declarations.FirDeclarationOrigin.Plugin)?.key as? MemberKey)
         ?.action?.takeIf { it.isNotEmpty() }
 
-private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: QueryRegistrar): Binding? {
+private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: QueryRegistrar,
+    receiver:ConeKotlinType?=null): Binding? {
     val pkg = callableId.packageName.asString()
     // Projection operators already have a concrete call signature. They
     // are JS invocation / indexing, never a method named "invoke" or "get".
-    val memberOf = rowKeyOrNull()
+    val editor=callableId.classId?.editorRow()
+    val memberOf = if (editor!=null) {
+        val registry=registrar.client(session)?.projection ?: return null
+        receiver?.editorKey(registry,session) ?: rowKeyOrNull()
+    } else rowKeyOrNull()
     if (memberOf != null && fir.status.isOperator && operation() == null) return null
     val owner = callableId.classId
     // Resolve the annotation on the declaration, never the spelling at the use
@@ -165,10 +172,11 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
             context(context: CheckerContext, reporter: DiagnosticReporter)
             override fun check(typeRef: FirResolvedTypeRef) {
                 val type = typeRef.coneType
-                if (type.classId != inferId) return
-                val args = type.abbreviatedType?.typeArguments?.takeIf { it.isNotEmpty() } ?: return
+                val editor=type.classId?.editorRow()
+                if (type.classId != inferId && editor==null) return
+                val args = (type.abbreviatedType?.typeArguments ?: type.typeArguments).takeIf { it.isNotEmpty() } ?: return
                 val registry = registrar.client(session)?.projection ?: return
-                val key = registry.named.base(type.attributes[TsView::class]?.id ?: type.viewKey() ?: return)
+                val key = editor ?: registry.named.base(type.attributes[TsView::class]?.id ?: type.viewKey() ?: return)
                 if (!registry.named.generic(key)) return
                 val violation = try {
                     registry.named.violation(key,args.map { arg ->
@@ -183,7 +191,17 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
         override val qualifiedAccessExpressionCheckers = setOf(object : FirExpressionChecker<FirQualifiedAccessExpression>(MppCheckerKind.Common) {
             context(context: CheckerContext, reporter: DiagnosticReporter)
             override fun check(expression: FirQualifiedAccessExpression) {
-                val id = expression.explicitReceiver?.coneTypeOrNull?.viewKey() ?: return
+                val type = expression.explicitReceiver?.coneTypeOrNull ?: return
+                // Matching a JS contract permits an assignment. It does not
+                // grant an absent optional JS field to the Kotlin class.
+                val property = expression.propertySymbol()
+                if (property!=null && property.callableId?.classId==null && property.rowKeyOrNull()!=null &&
+                    type is ConeClassLikeType && type.classId?.editorRow()==null && type.viewKey()==null) {
+                    reporter.reportOn(expression.calleeReference.source ?: expression.source,FirErrors.UNSUPPORTED,
+                        "TS2339 Access '${property.name}' through its declared JS type")
+                    return
+                }
+                val id = type.viewKey() ?: return
                 val name = (expression.calleeReference as? FirNamedReference)?.name?.asString()
                 val message = registrar.client(session)?.projection?.failure(id, name) ?: return
                 reporter.reportOn(expression.calleeReference.source ?: expression.source,
@@ -261,7 +279,7 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
                     }
                     return
                 }
-                val binding = symbol.binding(session, registrar) ?: return
+                val binding = symbol.binding(session, registrar,expression.dispatchReceiver?.coneTypeOrNull) ?: return
                 val args = binding.arguments(expression.argumentList.arguments)
                 // K2 already reports an invalid lambda body at the bad member.
                 // An error type is not a second TS argument error.
@@ -358,7 +376,7 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
         mapping.restore(symbol.fir.returnTypeRef)?.let { restored ->
             return CallReturnType(buildResolvedTypeRef { coneType = restored })
         }
-        val binding = symbol.binding(session, registrar) ?: return null
+        val binding = symbol.binding(session, registrar,callInfo.explicitReceiver?.coneTypeOrNull) ?: return null
         val client = registrar.client(session) ?: return null
         val args = binding.arguments(callInfo.arguments)
         if (symbol.fir.status.isExternal) {
@@ -449,7 +467,7 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
         }
         val binding = if (args.any { it is FirAnonymousFunctionExpression || it is FirCallableReferenceAccess ||
                 suspendCallableName.matches(it.coneTypeOrNull?.classId?.asSingleFqName()?.asString().orEmpty()) })
-            originalSymbol.binding(session, registrar) else null
+            originalSymbol.binding(session, registrar,call.dispatchReceiver?.coneTypeOrNull) else null
         if (binding != null) {
             if (originalSymbol.fir.status.isExternal || originalSymbol.rowKeyOrNull()!=null)
                 args.filterIsInstance<FirAnonymousFunctionExpression>().forEach { it.adaptJsLambda() }
