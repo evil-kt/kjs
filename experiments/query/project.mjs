@@ -20,7 +20,7 @@ export function prepareQuery(project, directory) {
   cpSync(join(import.meta.dirname,"db.ts"),join(src,"db.ts"))
   cpSync(join(import.meta.dirname,"demo/src/Query.kt"),join(src,"Query.kt"))
   const name = directory ? "directory" : "query"
-  write(join(project,"package.json"),{name,private:true,type:"module",dependencies,devDependencies:{kjs:"file:./vendor/"+tool}})
+  write(join(project,"package.json"),{name,private:true,type:"module",dependencies,devDependencies:{"@evil-kt/kjs":"file:./vendor/"+tool}})
   write(join(project,"kotlin.json"),{name,platform:"browser",typescript:{api:"src/db.ts",npm:read(join(import.meta.dirname,"npm.json"))}})
   execFileSync("npm",["install","--ignore-scripts","--no-audit","--no-fund"],{cwd:project,stdio:"inherit"})
 }

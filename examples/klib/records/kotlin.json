@@ -3,6 +3,7 @@
   "platform": ["kotlin", "es"],
   "ksp": [],
   "compilerPlugins": ["kjs"],
+  "compilerOptions": { "freeCompilerArgs": ["-Xir-per-module"] },
   "typescript": { "fallback": "error" },
-  "output": { "type": "library", "dir": "dist", "includeKlib": true, "stdlib": "@evil-kt/stdlib" }
+  "output": { "type": "library", "dir": "dist", "includeKlib": true }
 }

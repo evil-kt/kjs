@@ -28,7 +28,7 @@ test("two independent npm KLIBs feed a fresh CLI, offline FIR and a re-export", 
   const app = join(root, "app")
   stageConsumer(app)
   installConsumer(app)
-  const cli = join(app, "node_modules/kjs/bin/kjs.mjs")
+  const cli = join(app, "node_modules/@evil-kt/kjs/bin/kjs.mjs")
   const trace = join(root, "trace.tsv")
   function build(cwd, { failure = false, force = true } = {}) {
     write(trace, "")
@@ -49,6 +49,17 @@ test("two independent npm KLIBs feed a fresh CLI, offline FIR and a re-export", 
 
   await t.test("two dual packages ship KLIB, ESM and types with no Kotlin source or duplicate markers", () => {
     assert.equal(libs.length, 2)
+    execFileSync(process.execPath,[cli,"setup","--offline"],{cwd:app})
+    assert.ok(existsSync(join(app,"node_modules/@evil-kt/stdlib/dist/stdlib.mjs")))
+    execFileSync(process.execPath,["--input-type=module","--eval",`
+      import assert from "node:assert/strict"
+      import {Pair} from "@evil-kt/stdlib"
+      import {entry} from "@kjs-example/records"
+      import {isEntry,entryRank} from "@kjs-example/lookup"
+      const pair=entry("Ada",4)
+      assert.ok(pair instanceof Pair && isEntry(pair))
+      assert.equal(entryRank(pair),4)
+    `],{cwd:app})
     assert.equal(tools.classpath.filter(f => f.endsWith("/dev.kjs.runtime.klib")).length, 1)
     const markers = tools.classpath.find(f => f.endsWith("/dev.kjs.runtime.klib"))
     assert.ok(defines(entries(markers), "dev.kjs"))
@@ -105,7 +116,12 @@ test("two independent npm KLIBs feed a fresh CLI, offline FIR and a re-export", 
     assert.ok(!existsSync(join(current, "bindings/Shapes.kt")))
     assert.ok(!existsSync(join(current,"bindings/JsSignature.kt")))
     assert.ok(!defines(entries(join(current,"consumer.klib")), "dev.kjs.projections"))
-    assert.deepEqual(readdirSync(join(app,"dist")), ["consumer.mjs"])
+    const files = readdirSync(join(app,"dist"),{recursive:true})
+    assert.ok(files.includes("consumer.mjs"))
+    assert.ok(files.some(f=>f.startsWith("kotlin_consumer/") && f.endsWith("/Consumer.mjs")))
+    assert.ok(files.some(f=>f.startsWith("kotlin_records/") && f.endsWith("/Records.mjs")))
+    assert.ok(files.some(f=>f.startsWith("kotlin_lookup/") && f.endsWith("/Lookup.mjs")))
+    assert.ok(!files.some(f=>f.startsWith("kotlin-kotlin-stdlib") || /\.(d\.mts|klib)$/.test(f)))
     assert.equal(execFileSync(process.execPath, ["run.mjs"], { cwd:app, encoding:"utf8" }).trim(), "Ada/4 KJS/7")
     assert.match(build(app, { force: false }), /cache hit/)
     assert.equal(read(trace), "")

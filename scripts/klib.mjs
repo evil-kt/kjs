@@ -6,13 +6,14 @@ import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { create, extract } from "tar"
-import { nativeFile, nativeKey } from "../lib/native-stdlib.js"
+import { cacheRoot, runtimeVersions } from "../lib/toolchain.js"
+import { runtimeDir } from "../lib/runtime-packages.js"
 
 const root = resolve(import.meta.dirname, "..")
 const examples = join(root, "examples/klib")
 const manifest = cwd => JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"))
 const stdlib = manifest(join(root,"packages/stdlib"))
-const runtimeFile = "evil-kt-stdlib-" + stdlib.version + ".tgz"
+const runtimeFile = "evil-kt-stdlib-" + runtimeVersions.stdlib + ".tgz"
 const write = (cwd, value) => writeFileSync(join(cwd, "package.json"), JSON.stringify(value, null, 2) + "\n")
 const install = ["install", "--no-fund", "--no-audit", "--ignore-scripts"]
 const npm = (cwd, ...args) => execFileSync("npm", args, { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 })
@@ -22,7 +23,7 @@ const copy = (from, to, files) => {
 
 // Each producer gets a fresh installation of the packed tool and its own
 // compiler process. Its whole directory is gone before the next build begins.
-function packLibrary(name, vendor, tool) {
+function packLibrary(name, vendor, tool, standaloneRuntime) {
   const cwd = mkdtempSync(join(tmpdir(), "kjs-producer-" + name + "-"))
   try {
     copy(join(examples, name), cwd, ["package.json", "kotlin.json", "src"])
@@ -31,17 +32,25 @@ function packLibrary(name, vendor, tool) {
     const config = JSON.parse(readFileSync(configFile, "utf8"))
     const options = config.compilerOptions ??= {}
     options.freeCompilerArgs = [...(options.freeCompilerArgs ?? []), "-Xklib-relative-path-base=" + realpathSync(cwd)]
-    writeFileSync(configFile, JSON.stringify(config))
     const pkg = manifest(cwd)
-    pkg.devDependencies.kjs = "file:" + tool
-    pkg.devDependencies[stdlib.name] = "file:" + join(vendor,runtimeFile)
+    pkg.devDependencies["@evil-kt/kjs"] = "file:" + tool
+    // Both the managed consumer and standalone TS fixture resolve the
+    // exact runtime release pinned by the producing toolchain.
+    const owner = {name:stdlib.name,version:runtimeVersions.stdlib}
+    if (standaloneRuntime) {
+      pkg.devDependencies[owner.name] = "file:" + join(vendor,runtimeFile)
+    }
+    pkg.peerDependencies = { [owner.name]:owner.version }
+    pkg.peerDependenciesMeta = { [owner.name]:{optional:true} }
+    writeFileSync(configFile, JSON.stringify(config))
     write(cwd, pkg)
     npm(cwd, ...install, "--package-lock=false")
-    // Both archives are installed together only on the producer side.
-    const embedded = join(cwd,"node_modules/kjs/compiler/stdlib/dist",nativeKey,nativeFile)
-    const shared = join(cwd,"node_modules",stdlib.name,stdlib.kjsStdlib.klib)
-    assert.ok(readFileSync(embedded).equals(readFileSync(shared)), "embedded and shared KLIBs must match")
-    execFileSync(process.execPath, ["node_modules/kjs/bin/kjs.mjs", "compile"], { cwd, stdio: "inherit" })
+    if (standaloneRuntime) {
+      const lock=JSON.parse(readFileSync(join(cwd,"node_modules/@evil-kt/kjs/lib/runtime.lock.json")))
+      const shared=join(cwd,"node_modules",stdlib.name,stdlib.kjsStdlib.klib)
+      assert.equal(createHash("sha256").update(readFileSync(shared)).digest("hex"),lock.stdlib.files["dist/kotlin-stdlib-js.klib"])
+    } else assert.ok(!existsSync(join(cwd,"node_modules",stdlib.name)))
+    execFileSync(process.execPath, ["node_modules/@evil-kt/kjs/bin/kjs.mjs", "compile"], { cwd, stdio: "inherit" })
     const path = "dist/" + name + ".klib"
     const hash = createHash("sha256").update(readFileSync(join(cwd, path))).digest("hex")
     pkg.kjs.integrity = { [path]: hash }
@@ -56,18 +65,24 @@ function packLibrary(name, vendor, tool) {
   }
 }
 
-export function stageConsumer(project, { reference = false } = {}) {
+export function stageConsumer(project, { reference = false, standaloneRuntime = reference } = {}) {
   const vendor = join(project, "vendor")
   mkdirSync(vendor, { recursive: true })
   // This harness already built the CLI, so it skips npm's prepack script.
-  // Stage the same inline KLIB even on the first pack from a clean checkout.
-  execFileSync(process.execPath,[join(root,"scripts/prepare-stdlib.mjs")],{cwd:root,stdio:"inherit"})
+  // Pin the same registry artifacts as the published CLI and prime the local cache.
+  execFileSync(process.execPath,[join(root,"scripts/runtime-release.mjs")],{cwd:root,stdio:"inherit"})
   const tool = join(vendor, npm(root, "pack", "--silent", "--ignore-scripts", "--pack-destination", vendor).trim())
-  execFileSync(process.execPath,[join(root,"packages/stdlib/pack.mjs"),vendor,...(reference?["--reference"]:[])],{cwd:root,stdio:"inherit"})
-  for (const name of ["records", "lookup"]) packLibrary(name, vendor, tool)
+  if (standaloneRuntime) {
+    const lock=JSON.parse(readFileSync(join(root,"lib/runtime.lock.json")))
+    const spec=lock.stdlib
+    npm(runtimeDir(cacheRoot,spec),"pack","--silent","--ignore-scripts","--pack-destination",vendor)
+    assert.equal(createHash("sha512").update(readFileSync(join(vendor,runtimeFile))).digest("hex"),spec.sha512)
+    if (reference) execFileSync(process.execPath,[join(root,"packages/stdlib/pack.mjs"),vendor,"--reference"],{cwd:root,stdio:"inherit"})
+  }
+  for (const name of ["records", "lookup"]) packLibrary(name, vendor, tool, standaloneRuntime)
   copy(join(examples, "consumer"), project, ["package.json", "kotlin.json", "src", "run.mjs", "README.md", ".gitignore"])
   const pkg = manifest(project)
-  pkg.devDependencies.kjs = "file:./vendor/" + basename(tool)
+  pkg.devDependencies["@evil-kt/kjs"] = "file:./vendor/" + basename(tool)
   write(project, pkg)
   npm(project, ...install, "--package-lock-only")
   return { vendor, tool }
@@ -89,7 +104,7 @@ export function stageTypeScript(project, vendor, { vite = false } = {}) {
     pkg.scripts.bench = "node bench.mjs"
   }
   for (const [name, path] of Object.entries(pkg.dependencies)) {
-    const file = basename(path)
+    const file = name===stdlib.name ? runtimeFile : basename(path)
     mkdirSync(join(project,"vendor"), { recursive:true })
     cpSync(join(vendor,file), join(project,"vendor",file))
     pkg.dependencies[name] = "file:./vendor/" + file
@@ -118,13 +133,19 @@ export function isolateTestConsumer(project, scratch) {
   for (const name of ["records","lookup"]) {
     renameSync(join(project,"node_modules/@kjs-example",name,"dist",name+".mjs"),join(hidden,name+".mjs"))
   }
-  const declarations = readdirSync(project, { recursive:true, withFileTypes:true })
-    .filter(entry => entry.isFile() && /\.d\.[cm]?ts$/.test(entry.name))
+  // Never traverse links into the shared runtime cache while removing
+  // declarations from the disposable consumer.
+  function localDeclarations(dir) {
+    return readdirSync(dir,{withFileTypes:true}).flatMap(entry=>
+      entry.isDirectory() ? localDeclarations(join(dir,entry.name)) :
+        entry.isFile() && /\.d\.[cm]?ts$/.test(entry.name) ? [entry] : [])
+  }
+  const declarations = localDeclarations(project)
   assert.ok(declarations.some(entry => entry.name === "lib.es5.d.ts"))
   for (const [i,entry] of declarations.entries()) {
     renameSync(join(entry.parentPath,entry.name), join(hidden,String(i)))
   }
-  assert.ok(!readdirSync(project,{ recursive:true }).some(path => /\.d\.[cm]?ts$/.test(path)))
+  assert.equal(localDeclarations(project).length,0)
   console.log("[klib] excluded", declarations.length, "TS declaration files")
 }
 
@@ -133,7 +154,7 @@ async function run(mode) {
   const dir = mkdtempSync(join(tmpdir(), "kjs-klib-"))
   const project = join(dir, "klib-consumer")
   try {
-    const { vendor, tool } = stageConsumer(project)
+    const { vendor, tool } = stageConsumer(project,{standaloneRuntime:mode!=="demo"})
     const ts = join(dir,"typescript-consumer")
     if (mode !== "demo") stageTypeScript(ts, vendor)
     if (mode === "pack") {

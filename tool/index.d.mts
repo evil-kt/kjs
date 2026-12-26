@@ -70,6 +70,8 @@ export interface KotlinEnvironment {
   dependsOn?: string[]
   friends?: string[]
   runtime?: "managed" | "system"
+  /** Enable the pinned kotlinx.coroutines libraries and kjs adapters for this environment. */
+  coroutines?: boolean
   dependencies?: string[]
   ksp?: string[]
   kspOptions?: Record<string, string>
@@ -87,7 +89,10 @@ export interface KotlinEnvironment {
     npm?: Record<string, string[] | { package: string, exports?: string[] }>
   }
   bindings?: { globals?: string[], modules?: string[] }
-  output?: { type?: "klib" | "library" | "application" | "check", name?: string, dir?: string, includeKlib?: boolean, stdlib?: string }
+  /** Native JS targets emit per-source ESMs by default. Publish the complete output directory. */
+  output?: {
+    type?: "klib" | "library" | "application" | "check", name?: string, dir?: string, includeKlib?: boolean
+  }
 }
 export type KotlinConfig = KotlinEnvironment | (KotlinEnvironment & { name: string, include: string[] })[]
 export interface ResolvedEnvironment {
@@ -106,6 +111,7 @@ export interface ResolvedEnvironment {
   tools: ToolchainOptions
   output: string
   hmr: boolean
+  perFile: boolean
   js: string
   klib: string
   types: string

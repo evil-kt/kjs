@@ -17,10 +17,10 @@ test("native Map/Set exports survive Vite tree shaking and a resident edit",asyn
   cpSync(join(examples,"native-collections/src"),join(root,"src"),{recursive:true})
   const dir=join(root,"node_modules/@evil-kt/stdlib")
   mkdirSync(dir,{recursive:true})
-  await extract({file:join(examples,"klib/consumer/vendor/evil-kt-stdlib-2.5.0.tgz"),cwd:dir,strip:1})
-  write("package.json",{name:"shelf",type:"module",dependencies:{"@evil-kt/stdlib":"2.5.0"}})
+  await extract({file:join(examples,"klib/consumer/vendor/evil-kt-stdlib-0.0.1-2.5.0.tgz"),cwd:dir,strip:1})
+  write("package.json",{name:"shelf",type:"module",dependencies:{"@evil-kt/stdlib":"0.0.1-2.5.0"}})
   write("kotlin.json",{name:"shelf",platform:"browser",typescript:{fallback:"error"},
-    compilerOptions:{freeCompilerArgs:["-Xir-per-file"]},output:{type:"library",stdlib:"@evil-kt/stdlib"}})
+    output:{type:"library"}})
   write("src/entry.ts",`
     import {pageCounts,labels,readingList,languages} from "./Main.kt"
     const pages: Map<string,number> = pageCounts()

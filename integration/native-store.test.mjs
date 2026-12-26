@@ -1,6 +1,7 @@
+import { linkedOutput } from "./linked-output.mjs"
 import assert from "node:assert/strict"
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import test from "node:test"
 import { compileProject } from "../tool/compile.mjs"
@@ -52,12 +53,13 @@ test("TS symbols, two-way assignment, generics, alias identity and native JS ope
   assert.equal(mod.receivers(),"yesokokcurrenttitle")
   assert.equal(mod.cells(),"typed/native")
   assert.deepEqual(JSON.parse(JSON.stringify(mod.demo())),[{id:4,title:"kjs"}])
-  assert.match(read(result.js),/new ctor\(\.\.\.values\)/)
+  assert.match(linkedOutput(result.js),/constructJs\(ctor\(\),/)
+  assert.match(read(join(dirname(result.js),"kotlin_dev_kjs_runtime/dev/kjs/JsSignature.mjs")),/new ctor\(\.\.\.values\)/)
   const [index]=projectionLibraries([result.klib])
   assert.ok(index.types.length<80)
   assert.ok(index.types.some(t=>t.tree[2][0]==="reference"),"unbounded applications must have a finite frontier")
   assert.doesNotMatch(JSON.stringify(index),/\.kjs\/|\/Users\/|\.d\.ts:/)
-  assert.doesNotMatch(read(result.types),/jsinfer|Shape_|row_|decl_/)
+  assert.doesNotMatch(linkedOutput(result.types),/jsinfer|Shape_|row_|decl_/)
 
   const cases=[
     ['val bad: Page<Book> = authors',/expected 'Page<Book>', actual 'Page<Author>'/],
@@ -151,7 +153,7 @@ fun render(v:Values):String = v.show("!") + v.text
   const output=await compileProject(root)
   const m=await import(pathToFileURL(output.js))
   assert.equal(m.demo(),"5!text")
-  assert.match(readFileSync(output.types,"utf8"),/export declare function render\(/)
+  assert.match(linkedOutput(output.types),/export declare function render\(/)
   writeFileSync(use,kotlin+"\nfun wrong() = Values(1.0)")
   await assert.rejects(compileProject(root),/TS2345/)
 })

@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto"
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
-import { isAbsolute, join, relative, sep, dirname } from "node:path"
+import { isAbsolute, join, relative, sep } from "node:path"
 import ts from "typescript"
 import { locate, inspectLibrary } from "../lib/packages.js"
 import { nativeAbi, nativeKey, nativeVersion } from "../lib/native-stdlib.js"
+import { runtimeVersions } from "../lib/toolchain.js"
+import { runtimeLock } from "../lib/runtime-packages.js"
 
 const read = file => readFileSync(file, "utf8")
 const digest = data => createHash("sha256").update(data).digest("hex")
@@ -19,21 +21,27 @@ function fileHash(file) {
   return hash
 }
 
-// Shared runtime selection is explicit. Merely installing a dual package
-// must not change which standard library a Kotlin-only client links.
-export function resolveStdlib(root, pkg, name, compiler, kind, platforms) {
-  if (!platforms.includes("kotlin") || !["library","application"].includes(kind) || compiler.moduleKind !== "es")
-    throw Error("output.stdlib requires a Kotlin/JS ESM library or application")
-  if (compiler.freeCompilerArgs?.some(arg=>arg!=="-Xir-per-file" && /^-Xir-(?:dce|minimized-member-names|per-file|per-module)(?:=|$)/.test(arg)))
-    throw Error("output.stdlib manages module splitting and cannot use whole-program Kotlin DCE or name minimization")
-  if (!pkg.dependencies?.[name] && !pkg.peerDependencies?.[name])
-    throw Error("Declare "+name+" in dependencies or peerDependencies before using output.stdlib")
-  const dir = locate(root,name)
-  if (!dir) throw Error("Missing shared stdlib "+name+". Run npm install.")
-  const manifest = join(dir,"package.json")
+// All native Kotlin/JS ESM outputs share one package identity. The older
+// Kotlin compiler still needs the standard library for its own ABI.
+export function resolveStdlib(root, pkg, compiler, perFile) {
+  if (compiler.version!==nativeVersion) return
+  const name="@evil-kt/stdlib"
+  // An explicitly installed runtime must pass the same ABI and file checks.
+  if (!pkg.dependencies?.[name] && !pkg.devDependencies?.[name] &&
+      (!pkg.peerDependencies?.[name] || pkg.peerDependenciesMeta?.[name]?.optional && pkg.peerDependencies[name]===runtimeVersions.stdlib)) {
+    const dir=join(root,"node_modules",name)
+    const dist=join(dir,"dist")
+    return {name,version:runtimeVersions.stdlib,managed:true,klib:join(dist,"kotlin-stdlib-js.klib"),
+      layout:join(dist,"stdlib-layout.klib"),js:join(dist,"stdlib.mjs"),
+      perFile:perFile?join(dist,"per-file.mjs"):undefined,
+      manifest:join(dir,"package.json"),digest:runtimeLock?.stdlib.sha512 ?? nativeKey,unitCompletion:true,collectionViews:true}
+  }
+  const dir=locate(root,name)
+  if (!dir) throw Error("Cannot resolve "+name+" from "+root+". Run npm install.")
+  const manifest=join(dir,"package.json")
   const text = read(manifest)
   const {name:installed, version, kjsStdlib:spec, exports:entries} = JSON.parse(text)
-  if (installed !== name || !version || spec?.format !== 1 || spec.kotlin !== compiler.version || spec.target !== compiler.target)
+  if (installed !== name || !version || spec?.format !== 1 || spec.kotlin !== compiler.version || spec.target !== "es2015" && spec.target !== compiler.target)
     throw Error("Incompatible "+name+" for Kotlin "+compiler.version+" / "+compiler.target)
   if (spec.kotlin === nativeVersion && (spec.abi !== nativeAbi || spec.source !== nativeKey))
     throw Error("Incompatible "+name+" standard library. Expected "+nativeAbi+" for this kjs build. Rebuild or update the runtime.")
@@ -52,34 +60,14 @@ export function resolveStdlib(root, pkg, name, compiler, kind, platforms) {
   const klib = artifact(spec.klib,".klib")
   const layout = artifact(spec.layout,".klib")
   const js = artifact(entries?.["."]?.import,".mjs")
-  artifact(entries?.["."]?.types,".d.mts")
-  const files = compiler.freeCompilerArgs?.includes("-Xir-per-file")
-  if (files && !entries?.["./per-file"]) throw Error(name+" lacks the per-file runtime entry. Rebuild or update the standard library.")
-  const perFile = files ? artifact(entries["./per-file"],".mjs") : undefined
-  return {name, version, klib, layout, js, perFile, manifest, digest:digest(text),
-    unitCompletion:spec.unitCompletion===1}
+  const types=artifact(entries?.["."]?.types,".d.mts")
+  if (perFile && !entries?.["./per-file"]) throw Error(name+" lacks the per-file runtime entry. Rebuild or update the standard library.")
+  const adapter = perFile ? artifact(entries["./per-file"],".mjs") : undefined
+  return {name, version, klib, layout, js, perFile:adapter, manifest, digest:digest(text),
+    unitCompletion:spec.unitCompletion===1,collectionViews:read(types).includes("interface KtMutableMap<")}
 }
 
-// npm may install an identical version at two physical URLs. Even byte
-// identical ESM modules then have distinct constructors and singleton state.
-export function verifyRuntimeGraph(runtime, packages) {
-  if (!runtime) return
-  for (const pkg of packages) {
-    const manifest=JSON.parse(read(pkg.manifest))
-    const pin=manifest.peerDependencies?.[runtime.name]
-    if (!pin && !manifest.dependencies?.[runtime.name]) continue
-    const dir=locate(dirname(pkg.manifest),runtime.name)
-    if (!dir && manifest.peerDependenciesMeta?.[runtime.name]?.optional) continue
-    const other=dir && join(dir,"package.json")
-    const version=other && JSON.parse(read(other)).version
-    if (!other || realpathSync(other)!==realpathSync(runtime.manifest) || (pin && pin!==runtime.version)) {
-      throw Error("Shared runtime conflict in "+pkg.name+"@"+pkg.version+": "+
-        runtime.name+"@"+runtime.version+" ("+runtime.manifest+") vs "+
-        (version ?? "missing")+" ("+(other ?? pkg.manifest)+")"+(pin?" peer "+pin:"")+
-        ". Install a single matching runtime and deduplicate the dependency tree.")
-    }
-  }
-}
+export { verifyRuntimeGraph } from "../lib/packages.js"
 
 function declarations(file,content=read(file)) {
   const source = ts.createSourceFile(file,content,ts.ScriptTarget.Latest,true)
@@ -135,7 +123,7 @@ export async function linkSharedStdlib(runtime, split, out, name, sidecars = [])
   const input = join(split,name+".mjs")
   const bundle = await rolldown({
     input,
-    cwd:split,
+    cwd:split, treeshake:false,
     experimental:{attachDebugInfo:"none"},
     platform:"neutral",
     external: id => !isAbsolute(id) && !id.startsWith("."),
@@ -163,11 +151,17 @@ export function sharedTypes(runtime, content, requireLayout=true) {
   const nodes = declarations("module.d.mts",content)
   const marker = nodes.filter(s => s.name?.text === "__kjsStdlibPairLayout" && ts.isFunctionDeclaration(s))
   if (marker.length !== 1) throw Error("Missing or conflicting standard library layout declaration")
+  const owned = new Set(["Pair"])
+  if (runtime.collectionViews) for (const name of ["List","Map","Set"]) {
+    owned.add("Kt"+name)
+    owned.add("KtMutable"+name)
+  }
   const helpers = nodes.filter(s => s === marker[0] ||
-    (s.name?.text === "Pair" && (ts.isClassDeclaration(s) || ts.isModuleDeclaration(s))))
+    (owned.has(s.name?.text) && (ts.isClassDeclaration(s) || ts.isInterfaceDeclaration(s) || ts.isModuleDeclaration(s))))
   for (const s of helpers.reverse()) content = content.slice(0,s.pos)+content.slice(s.end)
   if (!/\bNullable</.test(content.replace(/^type Nullable<.*$/m, ""))) content = content.replace(/^type Nullable<.*$/m,"")
-  if (/\bPair\s*</.test(content)) content = "import type { Pair } from "+JSON.stringify(runtime.name)+"\n"+content.trimStart()
+  const used=[...owned].filter(name=>new RegExp("\\b"+name+"\\s*[<.]").test(content))
+  if (used.length) content = "import type { "+used.join(", ")+" } from "+JSON.stringify(runtime.name)+"\n"+content.trimStart()
   if (!content.trim()) content = "export {}\n"
   return content
 }

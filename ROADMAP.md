@@ -1,18 +1,19 @@
 # kjs 技术路线与设计取舍
 
-[evil-kt 公共核心的设计边界](docs/evil-kt-core.md)记录 kjs、kgo 与 KSharp 的长期分工。本轮先补齐[跨模块互操作、标准库与运行时](docs/interop-round.md)，继续以 IntelliJ IDEA 的原生跨语言体验为目标。先在 kjs 内用实际用例验证来源、引用、版本与重构边界，公共库提取另行决策。
+[evil-kt 公共核心的设计边界](docs/evil-kt-core.md)记录 kjs、kgo 与 KSharp 的长期分工。[跨模块互操作、标准库与运行时](docs/interop-round.md)已有验收记录。继续以 IntelliJ IDEA 的原生跨语言体验为目标。先在 kjs 内用实际用例验证来源、引用、版本与重构边界，公共库提取另行决策。
 
-当前原型 `0.35.0-exports.1`。任务状态、优先级与依赖统一维护在 [TODO.md](TODO.md)。本文记录设计方向和仍需决定的语义，实验边界见[互操作排查记录](docs/interop-findings.md)。
+当前原型 `0.0.1`。任务状态、[六档优先级](TODO.md#优先级)与依赖统一维护在 TODO。当前按[首个 Preview 的三组工作](TODO.md#首个-preview-的三组工作)推进，先修复 P0，再完善 P1 并复验候选构件。本文记录设计方向和仍需决定的语义，实验边界见[互操作排查记录](docs/interop-findings.md)。
 
 **让 Kotlin 能自然地调用 JavaScript，也让 JavaScript 能直接使用 Kotlin 生成的值。** 前端统一类型检查，运行时优先消除对象和集合的额外转换。两条线可以并行推进。KVUE 和 ElTable 只用于评估。
 
 ## 已定的方向
 
+- **Preview 优先保证功能正确。** 标准库保留完整的公开导出，最终 Tree Shaking 交给应用的 JS 打包器。[书架实测](benchmarks/kvue-esm/README.md)作为体积基线。演示阶段稳定后再研究如何利用 Kotlin 编译器改进标准库的 ESM 输出，见 [RT-05](TODO.md#4-集合与运行时)。
 - **项目命名。** CLI 命令和仓库名均为 `kjs`，代码托管在 [evil-kt/kjs](https://github.com/evil-kt/kjs)。
 - **JS 互操作优先。** 尽量让 JS 直接识别数组、对象、属性和函数，允许与 JVM 有明确的语义差异。涉及键相等性、对象身份、可变性和缺失值时，先定义可观察行为。
 - **改动范围仅限 kjs。** KVUE 保持 Kotlin Multiplatform，长期兼容 Maven / KMP 和 npm / kjs 两条消费路径。评估使用现有 KVUE 产物，不要求修改其源码、组件声明、导入器、KSP、插件或打包方式。
 - **用等价的 JS 操作判定运行时差异。** 对照相同的数据表示、访问入口和操作。只在 JS 能做到、Kotlin 写法却被迫转换或生成代码失效时追查 kjs。编译器不按 `jso`、`ElTable` 或 `ref` 的名字分支。
-- **本轮范围。** 优先语言互操作和直接影响日常开发的 IDEA、增量编译、工作区体验。暂缓库制包与发布体系、Maven/npm 双发流程、调试、测试框架集成及上线工作。
+- **本轮范围。** 优先解决工程与构建正确性、TypeScript 与 IDEA 日常开发体验，用[发布包](docs/npm-release.md)完成真实消费端验收。正式版准备和未来路线见[暂缓范围](TODO.md#暂缓范围)。
 
 ## 目前能用到哪里
 
@@ -54,7 +55,7 @@
 | KL-02 类型契约 | KLIB 原生元数据保留 Kotlin 声明，内嵌的版本化索引关联模块、符号、具体投影、泛型规则、引用和摘要 | 可选、只读、嵌套 `Int`、`Readonly<T>` 和 `T[K]` 在另一个进程恢复 |
 | KL-03 下游使用 | FIR 还原 `@JsView`，JVM 用已导出的规则求解新调用 | [两个 npm 包](examples/klib/README.md) 联合编译、断开服务后的单轮编译、第三个工程消费再导出、真实 IDEA 补全与检查 |
 | KL-06 [TS 导出](docs/typescript-exports.md) | `TsType` 恢复具体签名，保留泛型声明，桥接可变参数 | TS 6 独立消费端精确推导、错误诊断和 JS 运行 |
-| RT-01 [共享运行时](docs/shared-stdlib.md) | 独立编译的 npm 库通过 `output.stdlib` 共享标准库 | Node、Vite 运行，跨包类型检查与体积对照 |
+| RT-01 [共享运行时](docs/shared-stdlib.md) | 独立编译的 npm 库统一从 `@evil-kt/stdlib` 导入标准库 | Node、Vite 运行，跨包类型检查与体积对照 |
 | RT-02 [Tree Shaking](docs/shared-stdlib.md#tree-shaking) | 将类与自身初始化绑定，保留完整 ESM 导出 | 单个共享模块、三组 Vite 产物大小、元数据与伴生对象回归 |
 | RT-03a [KVUE 书架](benchmarks/kvue-stdlib.md) | 共享运行时复用常驻 FIR 与 IR，开发时提供稳定的模块入口 | 生产包体积、单文件修改、浏览器回执和未保存草稿 |
 
@@ -108,7 +109,7 @@ val rows = arrayListOf(Row("Ada", 1), Row("Bob", 2))
 
 ## 贯穿各阶段的开发体验
 
-| 优先顺序 | 直接影响编辑和构建的工作 |
+| 方向 | 直接影响编辑和构建的工作 |
 | --- | --- |
 | [IDEA](TODO.md#6-idea-开发体验) | 补全与诊断跟随类型能力同步落地。自动导入、参数提示、JSDoc、导航和重构共用模块与符号来源 |
 | [Vite](TODO.md#7-vite-与热更新) | [无状态类的成员级更新](docs/member-hmr.md)已验证。继续细化共享实例、KSP 组件增删、复杂重新导出与共享 TS 模块的失效范围 |
@@ -121,4 +122,4 @@ val rows = arrayListOf(Row("Ada", 1), Row("Bob", 2))
 1. 真实项目中还有哪些高频 TS 回退值得本地实现？先收集按声明去重的数据和诊断差异，再决定是否增加规则。
 2. 跨包同形记录已可复用。在 IDEA 和常驻编译器中，依赖变动时如何只失效受影响的规则和符号？
 3. 公开范围已统一。如何继续缩小复杂继承、泛型和嵌套类型在 IDEA 实时声明与完整链接结果之间的差异？
-4. 在保持跨包 ABI 和动态访问的前提下，是否可以通过整张应用依赖图证明部分共享类成员可安全删除？
+4. 演示阶段稳定后，如何利用 Kotlin 编译器改进标准库 ESM 的生成方式，便于外部打包器裁剪并保留跨包 ABI 和动态访问语义？

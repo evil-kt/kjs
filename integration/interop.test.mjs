@@ -1,3 +1,4 @@
+import { linkedOutput } from "./linked-output.mjs"
 import assert from "node:assert/strict"
 import test from "node:test"
 import {createRequire} from "node:module"
@@ -63,7 +64,7 @@ fun checkWrap():String = Shelf().wrap("ok").item`)
   const result=await build()
   const esm=moduleKind==="es"
   const api=esm ? await import(pathToFileURL(result.js)) : createRequire(import.meta.url)(result.js).demo
-  const code=read(result.js)
+  const code=linkedOutput(result.js)
   assert.match(code,/return \{__proto__: null, title:/)
   assert.equal(Object.getPrototypeOf(api.current()),null)
   assert.equal(api.order(),"ab")
@@ -78,7 +79,7 @@ fun checkWrap():String = Shelf().wrap("ok").item`)
   assert.equal(api.overloaded("ok"),"ok")
   assert.equal(api.overloadedInt(2),2)
   assert.deepEqual(api.list(2,3),[2,3])
-  assert.doesNotMatch(read(result.types),/jsinfer|row_|decl_/)
+  assert.doesNotMatch(linkedOutput(result.types),/jsinfer|row_|decl_/)
   assert.ok(projectionLibraries([result.klib])[0].symbols.some(s=>s.kind==="property" && s.jsExport?.name==="name"))
   const first=esm?"api.first.get()":"api.first"
   check(put("consumer.mts",(esm?'import * as api from "./dist/shelf.mjs"':'import {demo as api} from "./dist/shelf.js"')+`
@@ -162,7 +163,7 @@ take(new Set([4]))`))
 })
 
 for (const direct of [false,true]) test("local cycle keeps Kotlin Book identity with "+(direct?"direct":"virtual")+" imports",async t=>{
-  const {build,put}=fixture(t,{compilerOptions:{freeCompilerArgs:direct?["-Xir-per-file"]:[]}})
+  const {build,put}=fixture(t,{compilerOptions:{freeCompilerArgs:direct?[]:["-Xir-per-module"]}})
   const module=direct?"./Book.kt":"virtual:kotlin"
   const api=`import {Book as Title} from "${module}"
 export function rename(book:Title):Title {book.title+="!";return book}
@@ -181,10 +182,10 @@ import local.api.rename
 }`)
   const result=await build()
   assert.equal((await import(pathToFileURL(result.js))).run(),"Ada!")
-  const before=read(result.js)
+  const before=linkedOutput(result.js)
   put("src/api.ts",api.replace("book.title","book.email"))
   await assert.rejects(build(),e=>/api\.ts/.test(e.message) && /Book\.kt/.test(e.message) && /email/.test(e.message))
-  assert.equal(read(result.js),before)
+  assert.equal(linkedOutput(result.js),before)
   put("src/api.ts",api)
   put("src/Bad.kt",'import local.api.rename\nfun bad() = rename("not a Book")')
   await assert.rejects(build,/TS2345/)

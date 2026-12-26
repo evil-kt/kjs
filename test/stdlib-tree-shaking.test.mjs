@@ -30,6 +30,21 @@ test("a class retains its own mixins, metadata and initializer order", async () 
   assert.equal(new lib.Entry()[lib.Readable.Symbol],true)
 })
 
+test("collection factories keep their static names and can be removed by the JS bundler", async()=>{
+  const input=fixture+`
+function Map$fromJsMap(value) { return value }
+var KtMap_0 = {};
+KtMap_0.fromJsMap = Map$fromJsMap;
+export { KtMap_0 as KtMap };
+`
+  const {code}=treeShakeableStdlib(input)
+  const lib=await import("data:text/javascript,"+encodeURIComponent(code))
+  const value=new Map()
+  assert.equal(lib.KtMap.fromJsMap(value),value)
+  assert.match(code,/var KtMap_0 = \{ fromJsMap: Map\$fromJsMap \}/)
+  assert.throws(()=>treeShakeableStdlib(input.replace("var KtMap_0 = {};","var KtMap_0 = factory();")),/collection namespace/)
+})
+
 test("unrecognized top-level effects and metadata ordering changes stop the transform", () => {
   assert.throws(()=>treeShakeableStdlib(fixture.replace("initialized = run();","run();")),/unexpected statement/)
   assert.throws(()=>treeShakeableStdlib(fixture.replace("class Readable {}\nclass Entry {}","class Entry {}\nclass Readable {}")),/metadata order/)

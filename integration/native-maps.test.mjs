@@ -242,7 +242,7 @@ function observe(kt,proxy) {
   return log
 }
 
-test("Kotlin Map/Set factories use native storage across inline, shared and per-file builds",async t=>{
+test("Kotlin Map/Set factories use native storage across module and per-file builds",async t=>{
   const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs maps ")))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const shared="@evil-kt/stdlib"
@@ -255,10 +255,10 @@ test("Kotlin Map/Set factories use native storage across inline, shared and per-
   mkdirSync(dir,{recursive:true})
   await extract({file:join(root,"evil-kt-stdlib-2.5.0.tgz"),cwd:dir,strip:1})
   let prior
-  for(const mode of ["inline","shared","files"]) await t.test(mode,async t=>{
+  for(const mode of ["shared","files"]) await t.test(mode,async t=>{
     json("kotlin.json",{name:"collections",platform:"kotlin",compilerPlugins:mode==="files"?["kjs"]:[],
-      compilerOptions:{freeCompilerArgs:mode==="files"?["-Xir-per-file"]:[]},
-      output:{type:"library",dir:"dist",stdlib:mode!=="inline"?shared:undefined}})
+      compilerOptions:{freeCompilerArgs:mode==="files"?[]:["-Xir-per-module"]},
+      output:{type:"library",dir:"dist"}})
     const {js,klib}=await compileProject(root)
     assert.equal(libraryRuntime(klib).abi,nativeAbi)
     const kt=await import(pathToFileURL(js).href+"?"+mode)
@@ -270,7 +270,7 @@ test("Kotlin Map/Set factories use native storage across inline, shared and per-
       assert.equal(prior.makeSet().constructor,kt.makeSet().constructor)
       assert(kt.kotlinMap(prior.makeMap()) && prior.kotlinSet(kt.makeSet()))
     }
-    if(mode==="inline") {
+    if(mode==="files") {
       await t.test("20,000 interleaved Kotlin/JS mutations",()=>mixed(kt))
       await t.test("100,000 structural keys, collisions and same-size JS replacement",()=>manyKeys(kt))
     }

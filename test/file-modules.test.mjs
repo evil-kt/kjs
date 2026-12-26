@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { componentModule, declarationLinks, factoryModule, fileModule } from "../tool/file-modules.mjs"
+import { componentExports, componentModule, declarationLinks, factoryModule, fileModule } from "../tool/file-modules.mjs"
 import { install, relocate, replace } from "../tool/file-hmr-client.mjs"
 import { kotlinJs, memberRoots } from "../tool/vite.mjs"
 
@@ -132,7 +132,7 @@ test("source imports enforce environment ownership while leaving Vite asset quer
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const env={platform:"browser",include:["src/**/*.kt"],exclude:["src/ignored/**"]}
   writeFileSync(join(root,"package.json"),'{"name":"sample","type":"module"}')
-  writeFileSync(join(root,"kotlin.json"),JSON.stringify(["web","alternate"].map(name=>({...env,name}))))
+  writeFileSync(join(root,"kotlin.json"),JSON.stringify(["web","alternate"].map(name=>({...env,name,compilerOptions:{freeCompilerArgs:["-Xir-per-module"]}}))))
   function resolver(options) {
     const plugin=kotlinJs(options)
     plugin.configResolved({root,command:"serve"})
@@ -141,6 +141,31 @@ test("source imports enforce environment ownership while leaving Vite asset quer
   const resolve=resolver()
   await assert.rejects(resolve("src/A.kt"),/Ambiguous Kotlin import.*web, alternate/)
   await assert.rejects(resolve("src/ignored/A.kt"),/outside the configured source sets/)
-  await assert.rejects(resolver({env:"web"})("src/A.kt"),/require -Xir-per-file in web/)
+  await assert.rejects(resolver({env:"web"})("src/A.kt"),/require per-file ESM output in web/)
   assert.equal(await resolve("src/A.kt?raw"),undefined)
+})
+
+test("the public class re-export follows its component without accepting unrelated exports",()=>{
+  const adapter="kotlin_app/example/Header.export.mjs"
+  const code=`import { HeaderHash as Header } from "./Header.mjs"
+var Header_0 = Header()
+export { Header_0 as Header }
+`
+  const names=["example.Header"]
+  const result=componentExports(code,adapter,path,names)
+  assert.match(result,/import\.meta\.hot\.accept\("\.\/Header.mjs"/)
+  let handler, invalidated=false
+  const hot={accept(id,fn){assert.equal(id,"./Header.mjs");handler=fn},invalidate(){invalidated=true}}
+  class First {}
+  class Second {}
+  const current=Function("hot","Header",result.replace(/^import .*$/m,"").replace(/^export .*$/m,"")
+    .replaceAll("import.meta.hot","hot")+"\nreturn () => Header_0")(hot,()=>First)
+  assert.equal(current(),First)
+  handler({__kjsFile:{names,getters:[()=>Second]}})
+  assert.equal(current(),Second)
+  handler({__kjsFile:{names:["example.Changed"],getters:[()=>First]}})
+  assert.ok(invalidated)
+  assert.equal(current(),Second)
+  for(const mixed of [code+"export { other }\n",code+"export function extra() {}\n",code.replace("var ","const ")])
+    assert.equal(componentExports(mixed,adapter,path,names),mixed)
 })

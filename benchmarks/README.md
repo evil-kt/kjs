@@ -1,5 +1,7 @@
 # 书架 HMR 测量
 
+[默认分文件输出与外部 Tree Shaking](kvue-esm/README.md)记录 KVUE 书架最终体积、浏览器 HMR 以及脚本和采样数据。
+
 [Vite 成员级 HMR](../docs/member-hmr.md)对照相同代码开启与关闭成员筛选的结果。[104 次浏览器记录](kvue-members-browser.csv)包括实际接收更新的模块、模块执行次数、Vue 生命周期计数及 DOM 节点是否保留。
 
 [文件集合与类成员](../docs/source-tree.md)使用同一浏览器会话反复新增、移动、删除 Kotlin 文件，并切换共享类的方法签名。[逐轮记录](kvue-tree-browser.csv)区分 K2 重编、JS 改写、旧文件移除和 Vite 接收方。

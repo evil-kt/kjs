@@ -1,8 +1,23 @@
 {
-  "name": "kjs",
-  "private": true,
-  "version": "0.35.0-exports.1",
+  "name": "@evil-kt/kjs",
+  "version": "0.0.1",
   "license": "Apache-2.0",
+  "description": "Node-driven Kotlin/JS and TypeScript builds for Vite",
+  "homepage": "https://github.com/evil-kt/kjs#readme",
+  "bugs": {
+    "url": "https://github.com/evil-kt/kjs/issues"
+  },
+  "keywords": [
+    "kotlin",
+    "kotlin-js",
+    "typescript",
+    "vite",
+    "kjs"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/evil-kt/kjs.git"
@@ -12,8 +27,11 @@
     "node": ">=22.14"
   },
   "scripts": {
+    "pack:npm": "npm run build:cli && node scripts/npm-release.mjs pack",
+    "test:npm": "npm run pack:npm && node scripts/npm-release.mjs verify && node --test integration/registry.test.mjs",
+    "release:check": "npm test && npm run test:npm",
     "build:cli": "tsc -p tsconfig.json",
-    "prepack": "npm run build:cli && node scripts/prepare-stdlib.mjs",
+    "prepack": "npm run build:cli && node scripts/runtime-release.mjs",
     "test:array:probe": "npm run build:cli && node experiments/native-array/run.mjs",
     "test:exports": "npm run build:cli && node --test integration/auto-exports.test.mjs",
     "test:interop": "npm run build:cli && node --test --test-concurrency=2 integration/interop.test.mjs integration/named-klib.test.mjs integration/bindings.test.mjs integration/stdlib.test.mjs integration/stdlib-abi.test.mjs integration/klib.test.mjs integration/collection-vite.test.mjs",
@@ -28,7 +46,8 @@
     "pack:collections": "npm run build:cli && node scripts/starter.mjs --collections",
     "demo:store": "npm run build:cli && node bin/kjs.mjs compile examples/native-store && node examples/native-store/run.mjs",
     "idea:store": "npm run build:cli && node scripts/idea.mjs run examples/native-store/kotlin.json",
-    "test:integration": "npm run build:cli && node --test --test-concurrency=1 integration/*.test.mjs",
+    "test:registry": "npm run pack:npm && node --test integration/registry.test.mjs",
+    "test:integration": "npm run pack:npm && node --test --test-concurrency=1 integration/*.test.mjs",
     "test:objects": "npm run build:cli && node --test integration/native-object.test.mjs",
     "test:array": "npm run build:cli && node --test --test-concurrency=1 integration/native-array.test.mjs integration/array-boundary.test.mjs",
     "test:diagnostics": "npm run build:cli && node --test integration/diagnostics.test.mjs",
@@ -43,8 +62,8 @@
     "test:idea:types": "npm run build:cli && KJS_TEST_TYPES=1 node scripts/idea.mjs test",
     "demo:klib": "npm run build:cli && node scripts/klib.mjs demo",
     "demo:ts": "npm run build:cli && node scripts/klib.mjs typescript",
-    "pack:stdlib": "npm run build:cli && node packages/stdlib/pack.mjs",
-    "pack:coroutines": "npm run build:cli && node packages/coroutines/pack.mjs",
+    "pack:stdlib": "npm run build:cli && node scripts/runtime-release.mjs stdlib",
+    "pack:coroutines": "npm run build:cli && node scripts/runtime-release.mjs coroutines",
     "pack:async-books": "npm run build:cli && node scripts/starter.mjs --coroutines",
     "bench:coroutines": "npm run build:cli && node scripts/bench-coroutines.mjs",
     "bench:members": "npm run build:cli && node scripts/bench-runtime-members.mjs",
@@ -151,13 +170,26 @@
     "@vue/server-renderer": "3.5.44",
     "vue": "3.5.44"
   },
-  "description": "Node-driven Kotlin/JS and TypeScript builds for Vite",
   "bin": {
     "kjs": "./bin/kjs.mjs"
   },
   "exports": {
-    ".": "./tool/index.mjs",
-    "./vite": "./tool/vite.mjs"
+    ".": {
+      "types": "./tool/index.d.mts",
+      "default": "./tool/index.mjs"
+    },
+    "./vite": {
+      "types": "./tool/vite.d.mts",
+      "default": "./tool/vite.mjs"
+    },
+    "./stdlib": {
+      "types": "./tool/runtime/stdlib.d.mts",
+      "import": "./tool/runtime/stdlib.mjs"
+    },
+    "./stdlib/per-file": "./tool/runtime/per-file.mjs",
+    "./package.json": "./package.json",
+    "./schemas/kotlin.schema.json": "./schemas/kotlin.schema.json",
+    "./schemas/platform.schema.json": "./schemas/platform.schema.json"
   },
   "files": [
     "bin",
@@ -165,7 +197,10 @@
     "lib",
     "compiler/fir",
     "compiler/stdlib",
+    "!compiler/stdlib/dist",
     "packages/stdlib/NOTICE",
+    "packages/coroutines/NOTICE",
+    "packages/coroutines/artifacts.lock.json",
     "THIRD_PARTY_NOTICES.md",
     "compiler/overlay",
     "idea/src",
@@ -188,5 +223,6 @@
   "optionalDependencies": {
     "@volar/language-core": "2.4.35",
     "@vue/language-core": "3.4.4"
-  }
+  },
+  "types": "./tool/index.d.mts"
 }

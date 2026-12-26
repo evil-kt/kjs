@@ -30,7 +30,7 @@ export function fixture(root,name="shelf",deps={},options={}) {
   return {root,put,read,settings,compile}
 }
 
-export const stdlib=join(examples,"klib/consumer/vendor/evil-kt-stdlib-2.5.0.tgz")
+export const stdlib=join(examples,"klib/consumer/vendor/evil-kt-stdlib-0.0.1-2.5.0.tgz")
 export async function install(root,name,file) {
   const cwd=join(root,"node_modules",name)
   mkdirSync(cwd,{recursive:true})

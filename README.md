@@ -4,6 +4,30 @@
 
 项目目前处于实验阶段，支持 TypeScript 6 和 Kotlin 2.5.0、2.4.21。
 
+Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引用 `@evil-kt/stdlib`，最终由 Vite、Bun 或其他打包器进行 Tree Shaking。旧工程请移除 `output.stdlib`。详见[输出规则和书架实测](benchmarks/kvue-esm/README.md)。
+
+## npm 发布
+
+首版在 npm 独立发布 `@evil-kt/kjs@0.0.1`、`@evil-kt/stdlib@0.0.1-2.5.0` 和 `@evil-kt/coroutines@0.0.1-1.10.2`。应用只需安装 `@evil-kt/kjs`。kjs 依据 `kotlin.json` 通过项目使用的 npm、pnpm、Yarn、Bun 或 Deno 获取精确版本的运行时，使用项目的镜像和认证配置。详见[取包与缓存](docs/npm-release.md#项目如何取包)。
+
+在仓库根目录执行以下命令即可构建并验证本地包，不会上传 npm。
+
+```sh
+npm ci
+npm run release:check
+```
+
+制包会预热本机的运行时缓存。在同一台机器上，将 `release/npm/evil-kt-kjs-0.0.1.tgz` 复制到应用目录后安装。
+
+```sh
+npm install -D ./evil-kt-kjs-0.0.1.tgz
+npx kjs --version
+```
+
+发布后可使用 `npm install -D @evil-kt/kjs`。原生 Vite 配置通过 `import { kotlinJs } from "@evil-kt/kjs/vite"` 加载插件。旧的本地工程请同时更新依赖和 Vite 导入路径。`kotlin.json` 的 `compilerPlugins: ["kjs"]` 保持原样。
+
+[安装与最小项目](docs/npm.md) · [npm 构建和发布](docs/npm-release.md)
+
 ## 运行示例
 
 需要 Node.js 22.14+ 和 npm，支持 macOS 与 Linux。首次构建会下载并校验 JRE 21、Kotlin 编译器和所需依赖。无需预装 Java、Gradle 或 Webpack。
@@ -59,7 +83,7 @@ val titles = select(arrayOf("key", "title")) { book ->
 val status: String = statusLabel(144.0, 256.0)
 ```
 
-反过来，TypeScript 可以通过 `virtual:kotlin` 导入 Kotlin 导出的函数。开启 `-Xir-per-file` 后也可以[按源码路径导入](docs/kt-imports.md)。独立发布的 npm 库则使用 `.mjs` 和 `.d.mts`，参见[同一份 npm 包的两个消费端](examples/klib)。
+反过来，TypeScript 可以通过 `virtual:kotlin` 导入 Kotlin 导出的函数。默认也可以[按源码路径导入](docs/kt-imports.md)。独立发布的 npm 库则使用 `.mjs` 和 `.d.mts`，参见[同一份 npm 包的两个消费端](examples/klib)。
 
 ```ts
 import { bookshelf } from "./App.kt"
@@ -111,7 +135,7 @@ suspend fun visitBook(id: Double, visit: suspend (Book) -> Unit) {
 
 JS 调用 `await visitBook(1, async book => save(book))` 时，回调只收到 `book`。保存成功后，等待结果是 `undefined`。
 
-同一个 TS 事件参数可以接收普通函数和挂起函数。IDEA 会补全 `book.title` 并检查不存在的字段。基础用法只需要 kjs。需要任务作用域、取消或 Flow 时，可安装本地 `@evil-kt/coroutines` 包。详见[协程与 Promise](docs/coroutines.md)。
+同一个 TS 事件参数可以接收普通函数和挂起函数。IDEA 会补全 `book.title` 并检查不存在的字段。基础用法只需要 kjs。需要任务作用域、取消或 Flow 时，在对应的 `kotlin.json` 环境设置 `"coroutines": true`。kjs 会校验并合并所需的 KLIB。详见[协程与 Promise](docs/coroutines.md)。
 
 ## 在 IDEA 中实时编辑 Kotlin 和 TypeScript
 
@@ -142,7 +166,7 @@ card(book = findBook(2.0), onSelect = { book -> selected = book.title })
 | `npm run build` | 构建书架到 `examples/kvue-vite/dist/` |
 | `npm run demo:store` | 运行 Kotlin 列表和 TypeScript BookStore |
 | `npm run demo:coroutines` / `npm run idea:coroutines` | 运行或在 IDEA 中打开异步书架 |
-| `npm run pack:async-books` / `npm run pack:coroutines` | 分别打包独立书架工程和可选协程 KLIB |
+| `npm run pack:async-books` / `npm run pack:coroutines` | 打包独立书架工程或单独生成协程 npm 构件 |
 | `npm run demo:collections` / `npm run idea:collections` | 运行或在 IDEA 中打开双向传递 Map、Set 的书架索引 |
 | `npm run pack:collections` | 生成独立示例 `release/native-collections-starter.tar.gz` |
 | `npm run pack:starter -- --store` | 生成 `release/native-store-starter.tar.gz`，含本地 CLI 和锁文件 |
@@ -150,8 +174,8 @@ card(book = findBook(2.0), onSelect = { book -> selected = book.title })
 | `npm run pack:bindings` | 打包 Kotlin 调用 Vue 组件的独立示例和本地插件 |
 | `npm run test:exports` | 自动导出、隐藏、KLIB 隔离、重载命名冲突和开发期更新 |
 | `npm run test:interop` | 跨包类型、双向引用、Vue 绑定和集合运行时 |
-| `npm run bench:members` | 在书架副本上对照内联和共享模式的成员数、JS 体积与 gzip 大小 |
-| `npm run bench:stdlib` | 对照内联、原始共享、支持 Tree Shaking 的共享运行时 |
+| `npm run bench:members` | 在书架副本上对照按模块和按文件输出的成员数、JS 体积与 gzip 大小 |
+| `npm run bench:stdlib` | 对照标准库 ESM 整理前后由 Vite 裁剪的体积 |
 | `npm run bench:shelf` | 比较书架生产包大小和常驻增量编译耗时 |
 | `npm run pack:shelf:shared` | 生成启用共享标准库和组件 HMR 的独立书架 |
 | `npm run bench:files` | 交替测量共享运行时按模块和按文件生成 JS 的成本 |

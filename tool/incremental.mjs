@@ -6,7 +6,7 @@ import { basename, delimiter, dirname, join, relative, resolve } from "node:path
 import { createInterface } from "node:readline"
 import ts from "typescript"
 import { compilerClasspath, compilerFlags, hmrProperties, jsBackend, jsBackendProperties } from "../lib/kotlin.js"
-import { provision } from "../lib/toolchain.js"
+import { provision, provisionLibraries } from "../lib/toolchain.js"
 import { projectApi } from "./api.mjs"
 import { checkTS, compileEnvironment, dependencyProject, fingerprint, exportSources, prepareInputs, publish } from "./compile.mjs"
 import { pluginDir } from "./compiler.mjs"
@@ -423,6 +423,7 @@ export function developmentCompiler(root, env, watch) {
     const p = projectAt(root, { dev: true, env, aliases:resolvedAliases })
     for (const dep of p.dependencies) await compileEnvironment(dependencyProject(dep),false,watch)
     if (!p.hmr) return compileEnvironment(p, force, watch)
+    await provisionLibraries(p.tools)
     const { kotlin, scripts } = importSources(p,{allowEmpty:!!state && p.perFile})
     const scriptsHash = scriptKey([...scripts,...p.imports.resources])
     let s = state

@@ -100,7 +100,7 @@ async function observe(path,next) {
   return {start,end,data}
 }
 try {
-  stageShelf(root,true,true,true)
+  stageShelf(root,{direct:true})
   const treeEdits = (tree || members) && treeShelf(root)
   if (baseline) {
     const config=join(root,"vite.config.ts")

@@ -16,7 +16,7 @@ npm ci
 npm run dev
 ```
 
-这个模板沿用 [KVUE 书架](../examples/kvue-vite/README.md)，使用 `@evil-kt/stdlib` 和 [Vite 直接导入 Kotlin](kt-imports.md)。默认模式保留原行为。要在已有浏览器工程中试用，请将 `-Xir-per-file` 追加到 `compilerOptions.freeCompilerArgs`，使用默认的常驻 FIR 和 IR。
+这个模板沿用 [KVUE 书架](../examples/kvue-vite/README.md)，使用 kjs 共享标准库和 [Vite 直接导入 Kotlin](kt-imports.md)。当前浏览器 ESM 工程默认启用分文件编译。请使用默认的常驻 FIR 和 IR。
 
 打开书架，选择「在读」，搜索「海风」，点「记录进度」并输入 197。保留未保存的草稿，然后按顺序尝试下列修改。
 

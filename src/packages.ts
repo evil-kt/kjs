@@ -344,3 +344,26 @@ export function resolveKotlinPackages(root: string, project: PackageJson, select
 }
 
 export type KotlinPackages = ReturnType<typeof resolveKotlinPackages>
+
+// npm may install an identical version at two physical URLs. Even byte
+// identical ESM modules then have distinct constructors and singleton state.
+export function verifyRuntimeGraph(runtime: {name:string, version:string, manifest:string} | undefined, packages:KotlinPackages) {
+  if (!runtime) return
+  for (const pkg of packages) {
+    const manifest=JSON.parse(readFileSync(pkg.manifest,"utf8"))
+    const owner=runtime.name
+    const pin=manifest.peerDependencies?.[owner]
+    if (!pin && !manifest.dependencies?.[owner]) continue
+    const dir=locate(dirname(pkg.manifest),owner)
+    if (!dir && manifest.peerDependenciesMeta?.[owner]?.optional) continue
+    const file=dir && join(dir,"package.json")
+    const other=file && existsSync(file) ? file : undefined
+    const version=other && JSON.parse(readFileSync(other,"utf8")).version
+    if (!other || realpathSync(other)!==realpathSync(runtime.manifest) || (pin && pin!==runtime.version)) {
+      throw Error("Shared runtime conflict in "+pkg.name+"@"+pkg.version+": "+
+        runtime.name+"@"+runtime.version+" ("+runtime.manifest+") vs "+
+        (version ?? "missing")+" ("+(other ?? pkg.manifest)+")"+(pin?" peer "+pin:"")+
+        ". Install a single matching runtime and deduplicate the dependency tree.")
+    }
+  }
+}

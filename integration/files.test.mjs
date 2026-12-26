@@ -57,10 +57,10 @@ test("per-file jsinfer export adapters use the same npm Pair class and preserve 
   const src=join(root,"src"),dist=join(root,"dist"),runtime=join(root,"node_modules/@evil-kt/stdlib")
   mkdirSync(src)
   mkdirSync(runtime,{recursive:true})
-  await extract({file:join(repo,"examples/klib/consumer/vendor/evil-kt-stdlib-2.5.0.tgz"),cwd:runtime,strip:1})
-  write(join(root,"package.json"),{name:"records",type:"module",dependencies:{"@evil-kt/stdlib":"2.5.0"}})
+  await extract({file:join(repo,"examples/klib/consumer/vendor/evil-kt-stdlib-0.0.1-2.5.0.tgz"),cwd:runtime,strip:1})
+  write(join(root,"package.json"),{name:"records",type:"module",dependencies:{"@evil-kt/stdlib":"0.0.1-2.5.0"}})
   write(join(root,"kotlin.json"),{name:"records",platform:["kotlin","es"],compilerOptions,
-    output:{type:"library",dir:"dist",stdlib:"@evil-kt/stdlib"}})
+    output:{type:"library",dir:"dist"}})
   copyFileSync(join(repo,"examples/klib/records/src/Records.kt"),join(src,"Records.kt"))
   write(join(src,"caller.ts"),`import {record, preset, entry} from "./Records.kt"
 const x: number = record(["user", preset()]).user.meta.rank
@@ -194,7 +194,7 @@ package core
 
 test("ordinary Kotlin files on a direct-import shelf emit one implementation while retaining all adapters",async t=>{
   const root=temporary(t), out=join(root,".kjs/dev")
-  stageShelf(root,true,true,true)
+  stageShelf(root,{direct:true})
   execFileSync("npm",["install","--include=dev","--ignore-scripts","--no-fund","--no-audit"],{cwd:root})
   const session=developmentSession(root)
   try {
@@ -243,7 +243,7 @@ test("ordinary Kotlin files on a direct-import shelf emit one implementation whi
 
 test("two interleaved component files update atomically and unsafe changes reset the graph",async t=>{
   const root=temporary(t)
-  stageShelf(root,true,true)
+  stageShelf(root)
   execFileSync("npm",["install","--include=dev","--ignore-scripts","--no-fund","--no-audit"],{cwd:root})
   const s=developmentSession(root)
   const header=join(root,"src/ShelfHeader.kt"),cover=join(root,"src/BookCover.kt")

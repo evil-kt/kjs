@@ -56,7 +56,7 @@ export async function pluginDir(tools, runner = false) {
 
 export async function compileWithInference(api, sources, name, work, out, extra) {
   const runtime = extra?.tools?.sharedStdlib
-  if (extra?.tools?.compilerOptions.freeCompilerArgs?.includes("-Xir-per-file") &&
+  if (extra?.tools?.perFile &&
       !extra.discoverOnly && ["application","library"].includes(extra.kind)) {
     const split = join(work,"files")
     const index = await compileModule(api,sources,name,work,split,{...extra,perFile:true})

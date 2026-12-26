@@ -1,22 +1,76 @@
 # kjs 开发 TODO
 
-从 `0.12.0-jso.1` 开始跟踪。当前原型为 `0.35.0-exports.1`。本清单维护整个 kjs 的开发任务。[路线图](ROADMAP.md)记录设计取舍，[排查记录](docs/interop-findings.md)保留已验证的现象和实验边界。
+从 `0.12.0-jso.1` 开始跟踪。当前原型为 `0.0.1`。本清单维护整个 kjs 的开发任务。[路线图](ROADMAP.md)记录设计取舍，[排查记录](docs/interop-findings.md)保留已验证的现象和实验边界。
 
 **范围只覆盖 kjs。** KVUE 保持 Kotlin Multiplatform，继续兼容 Maven / KMP 与 npm / kjs 两条消费路径。只用已有的 KVUE 包、书架、`jso` 和 ElTable 评估效果，不修改 KVUE 源码、组件声明、导入器、KSP、编译器插件或制包方式。
 
 ## 从哪里开始
 
-本轮优先完成跨模块与语言互操作 9 项、标准库与运行时 5 项。详见[示例、约束和测量结果](docs/interop-round.md)。运行 `npm run test:interop` 检查跨包消费、双向引用、Vue 绑定和运行时行为。`npm run bench:members` 复现共享标准库的体积对照。RT-04 和 COL-08 是评估任务，结论为保留共享类成员和显式值转换。
+**0.0.1 Preview 优先保证功能正确。** 先修正新工程混编、分文件缓存、工作区标准库解析和独立 TypeScript 检查，再验证从安装到开发、构建、运行和出错恢复的完整过程。[KVUE 书架体积](benchmarks/kvue-esm/README.md)只用作对照，标准库体积优化留到 P3。
 
-本清单 168 项中已完成 134 项，56 项 P0 均已验收。[协程与 JavaScript 异步互操作](#11-协程与-javascript-异步互操作)覆盖 COR-01 至 COR-08。运行 `npm run demo:coroutines` 体验[异步书架](examples/async-books)，或阅读[安装说明、测试数据和编译器边界](docs/coroutines.md)。首个 Preview 的发布工作仍暂缓。
+### 优先级
 
-[COL-05 原生 Map 与 Set](docs/native-interop.md#原生-map-与-set)已实现，可运行 `npm run demo:collections` 体验[双向调用](examples/native-collections)。COL-01、IDE-01 与 SVC-01 的专项入口分别是 `npm run test:array`、`npm run test:diagnostics` 配合 `npm run test:idea:diagnostics`、`npm run test:snapshots`。发布与调试等暂缓事项仍按[文末范围](#暂缓范围)处理。
+| 等级 | 含义 | 未完成 | 当前范围 |
+| --- | --- | ---: | --- |
+| P0 | 立刻修正 | 4 | [ENV-07、INC-09、WS-06](#第一组-工程与构建正确性) 和 [TS-23](#第二组-typescript-与-idea-开发体验) |
+| P1 | 优先完善 | 18 | 工程与构建 7 项、TypeScript 与 IDEA 4 项、[真实消费端验收](#第三组-真实消费端验收) 7 项 |
+| P2 | 随演示版本逐步修正 | 13 | IDEA 导航与类型覆盖、配置排错、增量失效和常用工作区布局 |
+| P3 | 演示阶段稳定后开始逐步考虑 | 12 | [标准库输出研究](#4-集合与运行时)、深层重构、编译性能与多工程协作 |
+| P10 | 正式版之前准备 | 3 | [工具链版本管理](#9-工程配置与依赖)、[库作者发布与配套工具](#p10-正式版之前准备) |
+| P100 | 未来路线 | 6 | [公共核心、语言服务、反射、对象语义与生成器](#p100-未来路线) |
+
+共 **190** 项，已验收 **134** 项，待办 **56** 项。优先级统计只包含未勾选项。已勾选项保留验收时的编号和原优先级。首次 npm 发布仍使用 [`@evil-kt/kjs@0.0.1` 和 `latest`](docs/npm-release.md)。
+
+## 首个 Preview 的三组工作
+
+先复现并修正四项 P0，再用第三组的消费端场景验证结果。P1 可与修复并行推进。每项只在一处勾选，原有任务沿用原编号。涉及增量编译时，可以先完整重建以保证结果正确。
+
+### 第一组 工程与构建正确性
+
+- [ ] **ENV-07 · P0** **默认工程能直接加入首个 TS 文件。** 目前 `kjs init` 生成的纯 `kotlin` 环境在引入 `src/main.ts` 后报 TS2318，缺少 `Array` 等全局类型。让安装钩子与 `kjs init` 在未指定平台时默认提供 Kotlin 和 ES，验证纯 Kotlin、TS 调用 `Book.kt` 及 JS 混编。保留显式平台、`none` 和用户已有配置。关联 ENV-01、ENV-03。
+- [ ] **INC-09 · P0** **修复分文件缓存误命中。** 删除 `.kjs/current/kotlin_app/Book.mjs` 后，`kjs compile` 仍成功，Node 运行时报 `ERR_MODULE_NOT_FOUND`。按实际产物记录并校验实现模块、导出适配器、入口、声明、映射、KLIB、绑定和模块索引。缺失或损坏时自动恢复，恢复失败应报告错误。覆盖单环境、多环境、输出目录和离线重编。
+- [ ] **WS-06 · P0** **修复提升依赖找不到标准库。** 在真实 npm workspace 中，`apps/web` 直接导入 `@evil-kt/stdlib` 成功，根目录的 `@kjs-example/records` 却无法解析它。按实际导入方校验运行时路径，验证 `records.entry`、`lookup.isEntry` 与应用共用同一份 `Pair`。保留用户已有链接和安装，无法统一时由 `kjs setup` 或构建提前指出冲突。关联 WS-02、WS-05。
+- [ ] **CLI-01 · P1** **明确命令的输出边界。** 当前配置 `output.dir` 后，`kjs check` 也会写入 `dist`。允许检查生成必要的内部缓存和声明，保留正式输出目录原样。核对 `compile` 的分文件产物、`build` 的 Vite 与独立构建路径，以及失败后上一版产物能否继续运行。
+- [ ] **ENV-01 · P1** 统一配置加载器、JSON Schema、TypeScript 配置类型、IDEA 模型和 CLI 帮助。核对默认值、继承、已移除选项的迁移提示，以及拼错插件筛选字段的诊断。
+- [ ] **ENV-04 · P1** 对照 `dependencies`、`ksp`、`compilerPlugins` 和 `plugins` 的省略、空数组及显式列表。让 CLI 与 IDEA 对内置投影、`trustedPlugins` 和旧工程执行相同规则，安装或升级不得静默扩大插件执行范围。
+- [ ] **ENV-05 · P1** 在启动编译器前定位 Kotlin 版本、语言与 API 级别、KLIB、KSP 和插件的兼容性问题。缺少 Node、JRE、工具链缓存、镜像认证失败或包校验失败时，给出具体原因与恢复步骤。评估统一的 `kjs doctor` 入口。
+- [ ] **INC-05 · P1** 监听 `kotlin.json`、继承配置、平台 JSON、`tsconfig`、npm 依赖和外部声明。修改后让 CLI、Vite 和 IDEA 使用新配置及类型，失败后可修复或撤销，避免监听生成目录导致同步循环。缩小重建范围见 INC-10。
+- [ ] **VITE-04 · P1** 分别追踪配置环境、浏览器环境及其依赖。更新 `vite.config.kt` 或其依赖后重新加载配置，核对新配置生效、错误恢复和未受影响的应用缓存复用。
+- [ ] **VITE-06 · P1** 对齐 `vite`、`kjs vite` 与 `kjs compile` 对本地 API、外部依赖和公开声明的解析。验证 JS/TS 重导出和循环调用，直接执行 Node 或 Bun 的独立产物时不能依赖 Vite 虚拟地址。更细的 HMR 范围见 VITE-11。
+
+### 第二组 TypeScript 与 IDEA 开发体验
+
+- [ ] **TS-23 · P0** **让独立 TypeScript 工具找到 Kotlin 声明。** 同一份 `./Book.kt` 和 `virtual:kotlin` 导入能通过 `kjs check`，原生 `tsc --noEmit` 却报 TS2307。提供不覆盖已有配置的声明准备与映射方案，覆盖 `tsconfig.json`、`tsconfig.app.json`、多环境具名入口和首次运行 `tsc -b && vite build`。从空缓存验证正确导入、错误字段诊断和删除导出后的失效。关联 ENV-01、VITE-06、IDE-07e。
+- [ ] **IDE-02 · P1** 让 CLI 和 IDEA 使用同一套求值、回退和权限规则。沿用 IDE-07c 的 `Book` 示例，验证未保存的属性和函数增删、类型修改、撤销及错误恢复。连续输入时丢弃过期响应，保存前不影响 Vite 输出。复杂类型扩展见 IDE-07e。
+- [ ] **IDE-03b · P1** 补齐 npm 子路径枚举和表达式位置自动导入。输入未导入的 `ref` 时展示 Vue、其他 npm 包与 Kotlin 同名候选，选择后插入正确的 import，已有别名继续有效。
+- [ ] **IDE-04 · P1** 优先覆盖常用函数的参数名、可选参数、重载、字面量键与 Lambda 参数。快速文档对照 Kotlin 视图、原始 TS 签名和 JSDoc。
+- [ ] **IDE-08 · P1** 缺少依赖时指出来源和适用的安装命令，由开发者主动触发。依赖就绪后重新同步，确认补全与诊断恢复。
+
+### 第三组 真实消费端验收
+
+用[发布流程](docs/npm-release.md)产出的同一组三个 npm 构件，在仓库外的临时工程中验证。记录构件版本与摘要、环境、命令和结果。已有测试可复用，以下勾选表示修复后在候选构件上复验通过。
+
+- [ ] **PRE-01 · P1** **空工程。** 只安装 `@evil-kt/kjs`，核对自动初始化与手动 `init`。运行纯 Kotlin，再加入 TS 调用 `Book.kt`。验证 `check`、`compile`、Node 执行及预期类型错误。覆盖 ENV-07、CLI-01。
+- [ ] **PRE-02 · P1** **已有 Vite + Vue + TypeScript 工程。** 保留原配置，从空缓存接入插件，验证 `virtual:kotlin`、直接导入 `.kt`、双向调用、独立 `tsc` 和生产构建。改动共享 TS 模块及 `vite.config.kt` 后验证重新加载。覆盖 TS-23、VITE-04、VITE-06。
+- [ ] **PRE-03 · P1** **[KVUE 书架](examples/kvue-vite)。** 在浏览器验证目标组件更新、搜索词、筛选、未保存页码和焦点。覆盖首次编译失败、错误浮层、跳转、修复和撤销。复用[浏览器测量脚本](benchmarks/kvue-esm/measure.mjs)，体积和耗时只作记录。
+- [ ] **PRE-04 · P1** **[两个独立 npm 库](examples/klib)。** Kotlin 侧只用 KLIB 恢复 `jsinfer`，TS 侧只用 ESM 和声明验证泛型、错误键及挂起调用。分别在独立工程和 npm 提升布局中双向验证 `Pair` 身份，覆盖 WS-06。
+- [ ] **PRE-05 · P1** **五种包管理器。** 通过 npm、pnpm、Yarn、Bun、Deno 分别验证镜像认证、精确版本、按需获取标准库与协程、校验失败及缓存命中。检查应用清单与锁文件不被取包过程改写。沿用[包管理器测试](integration/registry.test.mjs)和当前 Node.js 运行要求。
+- [ ] **PRE-06 · P1** **[IntelliJ IDEA](idea/README.md)。** 从无 Gradle、无预生成产物的工程开始，验证原生导入、依赖恢复、自动导入、参数提示、跳转、属性重命名和撤销。不开 Vite，核对未保存的 Kotlin 修改能实时影响 TS 补全和检查。覆盖第二组。
+- [ ] **PRE-07 · P1** **重装、离线与故障恢复。** 覆盖禁用安装脚本、已有 `kotlin.json`、重装清理软链接、离线命中和缺失缓存。分别模拟运行时包损坏与分文件产物缺失，验证自动恢复或明确报错，修复后无需手动清空整个缓存。覆盖 INC-09、INC-05、ENV-05。
+
+## 已验收能力与专题索引
+
+此前已完成跨模块与语言互操作 9 项、标准库与运行时 5 项。详见[示例、约束和测量结果](docs/interop-round.md)。运行 `npm run test:interop` 检查跨包消费、双向引用、Vue 绑定和运行时行为。`npm run bench:members` 复现共享标准库的体积对照。RT-04 和 COL-08 是评估任务，结论为保留共享类成员和显式值转换。
+
+[协程与 JavaScript 异步互操作](#11-协程与-javascript-异步互操作)覆盖 COR-01 至 COR-08。运行 `npm run demo:coroutines` 体验[异步书架](examples/async-books)，或阅读[安装说明、测试数据和编译器边界](docs/coroutines.md)。
+
+[COL-05 原生 Map 与 Set](docs/native-interop.md#原生-map-与-set)已实现，可运行 `npm run demo:collections` 体验[双向调用](examples/native-collections)。COL-01、IDE-01 与 SVC-01 的专项入口分别是 `npm run test:array`、`npm run test:diagnostics` 配合 `npm run test:idea:diagnostics`、`npm run test:snapshots`。库作者发布工具与调试等暂缓事项仍按[文末范围](#暂缓范围)处理。
 
 [第二轮 JavaScript 原生互操作](#第二轮-javascript-原生互操作)的实现包括原生数组、公开属性、命名类型和 JS 类，详见[书架容器](examples/native-store)与[实测结果](benchmarks/native-interop/README.md)。第一轮已验证的 [IDEA 跨语言引用与重构](#6-idea-开发体验)继续作为回归基线。
 
-编号用于追踪依赖，章节顺序不限制并行工作。`P0` 先解决当前阻塞，`P1` 补齐高频开发路径，`P2` 在基础能力稳定后推进。[已有能力](ROADMAP.md#目前能用到哪里)单独记录。只在正式实现满足完成条件后勾选，临时实验通过的条目继续保留。
+[已有能力](ROADMAP.md#目前能用到哪里)单独记录。任务编号用于追踪依赖，同一优先级内可并行推进。实现满足验收条件后再勾选，临时实验通过的条目继续保留。
 
-| 已验证的方向 | 相关 P0 任务 | 可见成果 |
+| 已验证的方向 | 相关任务 | 可见成果 |
 | --- | --- | --- |
 | 前端类型推断（已验证） | TS-01 → (TS-02 + TS-05) → TS-03 → TS-04，TS-02 后可做 TS-08 | `identity`、`keyof`、`T[K]` 和静态键 `jso` 在 JVM 本地求解，错误字段仍然标红，读写权限不丢失 |
 | 跨模块类型（已验证） | KL-01 与 KL-02 → KL-03 | 删除上游源码后，下游能重新包装并写回 `preset().meta.rank` |
@@ -29,6 +83,7 @@
 
 | 工作清单 | 需要解决的问题 |
 | --- | --- |
+| [首个 Preview 的三组工作](#首个-preview-的三组工作) | 工程与构建、TypeScript 与 IDEA、真实消费端验收 |
 | [第二轮 JavaScript 原生互操作](#第二轮-javascript-原生互操作) | 两条实施路线、六个阶段及联合验收 |
 | [1 TypeScript 类型系统](#1-typescript-类型系统) | 本地求值、延迟展开、回退与类型精度 |
 | [2 跨模块与 KLIB](#2-跨模块与-klib) | 类型契约的归属、复用与失效 |
@@ -68,14 +123,14 @@
 
 ### 阶段一 独立标准库
 
-现有 [@evil-kt/stdlib](packages/stdlib/README.md) 已支持共享和 Tree Shaking。[打包器](packages/stdlib/pack.mjs)使用从锁定源码重建的 kjs KLIB。
+[kjs 标准库](docs/shared-stdlib.md)支持共享和 Tree Shaking，ESM 默认按文件输出并复用 kjs 从 npm 获取的运行时。[打包器](packages/stdlib/pack.mjs)使用从锁定源码重建的 kjs KLIB。
 
 - [x] **STD-01 · P0** 锁定上游 Kotlin 标准库源码版本，分开维护 kjs 补丁，记录可复现的应用与升级步骤。
 - [x] **STD-02 · P0** 根据 ARR-01 的结果，验证在编译标准库时替换指定 JS `actual` 实现，保留公共 `expect` 契约，避免同名声明重复进入依赖图。
 - [x] **STD-03 · P0** 由修改后的源码生成标准库 KLIB，再由同一份 KLIB 生成相匹配的 JS 运行时。校验产物版本与摘要。
 - [x] **STD-04 · P0** 统一 CLI、IDEA、Vite 及常驻 FIR / IR 的标准库选择。切换实现时使旧的库会话、编译缓存和链接结果失效。
 - [x] **STD-05 · P1** 为 kjs 标准库定义独立于 Kotlin 编译器版本的 ABI 标识。让生产者记录所需 ABI，消费端在链接前核对。
-- [x] **STD-06 · P1** 回归内联和共享运行时、按模块和按文件输出、Tree Shaking 与 HMR。核对同一共享运行时的构造器身份、初始化顺序和生产包体积。
+- [x] **STD-06 · P1** 回归共享运行时、按模块和按文件输出、Tree Shaking 与 HMR。核对同一共享运行时的构造器身份、初始化顺序和生产包体积。
 - [x] **STD-07 · P1** 使用传统 KLIB 验证接口调用、直接成员、继承、类型判断及已展开的 `inline` 调用。重点记录对旧父类 `AbstractMutableList` 的依赖，诊断包含来源包和不兼容原因，避免静默切换运行时。
 
 ### 阶段二 ArrayList 原生化
@@ -201,9 +256,11 @@ val title: String = store.find(1.0).title
 - [真实浏览器与表格](benchmarks/native-interop/README.md)记录 Vite 生产包体积、20 次成员热更新以及 Element Plus 的代理与原值对照。
 - [IDEA 测试](idea/test/ShelfStarter.kt)验证导入、补全、错误和重导出导航。[既有重命名用例](idea/test/SourceReferencesTest.kt)继续核对跨语言查找用法、行内重命名及撤销。
 
-本轮的原生数组保证限于使用新标准库的 `ArrayList` 及实际走该实现的工厂。原有 KVUE 的 `ElTable.data` 和插槽类型未变化。共享运行时下书架的生产 JS 仍比内联版大，后续优化见 RT-04。首次引用缺失的外部 IR 符号会触发完整重建，后续跟踪见 INC-08。
+本轮的原生数组保证限于使用新标准库的 `ArrayList` 及实际走该实现的工厂。原有 KVUE 的 `ElTable.data` 和插槽类型未变化。共享运行时下书架的生产 JS 仍比内联版大，评估结果见 RT-04，后续研究见 RT-05。首次引用缺失的外部 IR 符号会触发完整重建，后续跟踪见 INC-08。
 
 ## 1 TypeScript 类型系统
+
+独立 TypeScript 工具的声明接入见[第二组 TS-23](#第二组-typescript-与-idea-开发体验)。
 
 **已在 0.17 接入共享类型。** [正式实现](docs/type-system.md)覆盖 CLI、Vite 和 IDEA。`TsType` 统一了原来的类型树，`TsView` 参与 K2 的泛型传递、结构检查、成员解析和可空合并。勾选范围限于列出的验收场景。[136 项迁移对照](benchmarks/vue-types/README.md)未发现逐项差异。
 
@@ -264,11 +321,12 @@ val title: String = store.find(1.0).title
 
 共享和裁剪的现有成果见 RT-01 至 RT-03a。替换平台实现与新运行时的验证见[阶段一](#阶段一-独立标准库)和[阶段二](#阶段二-arraylist-原生化)。
 
-- [x] **RT-01 · P0** [独立共享标准库](docs/shared-stdlib.md)。两个单独链接的 ES 模块通过 npm peer 复用同一运行时，验证 Kotlin 类、接口、异常与单例身份。保留内联链接作为默认路径。
-- [x] **RT-02 · P1** [共享标准库的 Tree Shaking](docs/shared-stdlib.md#tree-shaking)。保留 Kotlin 2.5.0 的跨模块符号和初始化顺序。用 `npm run bench:stdlib` 对比内联、原始共享及优化后共享的体积与类型身份，另测同版本多实例。
+- [x] **RT-01 · P0** [独立共享标准库](docs/shared-stdlib.md)。两个单独链接的 ES 模块通过 npm peer 复用同一运行时，验证 Kotlin 类、接口、异常与单例身份。默认按文件输出，最终裁剪交给 JS 构建工具。
+- [x] **RT-02 · P1** [共享标准库的 Tree Shaking](docs/shared-stdlib.md#tree-shaking)。保留 Kotlin 2.5.0 的跨模块符号和初始化顺序。用 `npm run bench:stdlib` 对比标准库 ESM 整理前后的打包体积与类型身份，另测同版本多实例。
 - [x] **RT-03a · P1** [KVUE 书架共享运行时](benchmarks/kvue-stdlib.md)。验证生产包大小、常驻 FIR/IR、热更新后的筛选、搜索和未保存草稿。
 - [x] **RT-03b · P1** 共享模块检查实际路径、版本和身份。覆盖[模块替换及重复安装](test/stdlib-hmr.test.mjs)、[会话重建与损坏回滚](integration/collection-vite.test.mjs)和宿主卸载。
 - [x] **RT-04 · P1** [书架实测](docs/interop-round.md#共享标准库与成员裁剪)覆盖集合、数值转换和正则。共享版比内联版多 21,704 gzip 字节。动态键和其他消费者可能使用同一原型，本轮保留完整共享 ABI。
+- [ ] **RT-05 · P3** 演示阶段稳定后再评估如何利用 Kotlin 编译器生成更便于 JS 打包器裁剪的 `@evil-kt/stdlib`。保留 JS/TS 可直接使用的公开导出、跨模块类型身份和初始化语义。由最终打包器根据应用依赖图决定保留哪些代码。
 
 原 COL-02 的存储方案已选定为原生数组子类，实施见 ARR-01 至 ARR-07。原 COL-03 的增删、下标和迭代规则见 ARR-03 至 ARR-05、ARR-08。原 COL-04 的行对象与 Vue 对照见 ARR-10 和[阶段六](#阶段六-综合验证)。
 
@@ -301,89 +359,88 @@ val title: String = store.find(1.0).title
 
 ## 6 IDEA 开发体验
 
+IDE-02、IDE-03b、IDE-04 与 IDE-08 见[第二组](#第二组-typescript-与-idea-开发体验)。实际 IDEA 工程的复验见[第三组 PRE-06](#第三组-真实消费端验收)。
+
 已有[原生工程导入](idea/README.md)、分环境分析和 [jso 补全](examples/kvue-jso/README.md)。先以[跨语言重构示例](examples/idea-references)验证 IDE 所需的声明来源、引用、编辑快照和事务。公共层提取以另一个宿主也有实际用例为前提。
 
 - [x] **IDE-01 · P0** [投影诊断](docs/type-system.md#投影错误如何定位)显示原始变量、路径、期望和实际结构。`user.address.postal.email` 只标记 `email`，宽对象可指出摘要之外的已知差异。CLI 用 Kotlin 2.4.21 和 2.5.0 核对各自原生范围，[IDEA](idea/test/ProjectionDiagnosticsTest.kt) 验证七处未保存错误和纠错恢复。
-- [ ] **IDE-02 · P1** 让 CLI 和 IDEA 使用同一套求值、回退和权限规则。编辑时保留未保存文档的独立版本，快速连续输入时丢弃过期响应，文件保存前不影响 Vite 输出。
 - [x] **IDE-03a · P1** 在 import 位置按环境提示模块和具名值，支持未保存的新导入、别名和撤销。真实书架测试覆盖 Vue 与未参与编译的本地 JS。
-- [ ] **IDE-03b · P1** 补齐 npm 子路径枚举与表达式位置自动导入。未导入的 `ref` 同时显示 Vue、其他 npm 包和 Kotlin 声明来源，选择后插入正确 import。
-- [ ] **IDE-04 · P1** 展示参数名、可选参数、可用重载、期望的字面量键和 Lambda 参数。快速文档同时给出 Kotlin 视图、原始 TS 签名和 JSDoc。
 - [x] **IDE-05a · P0** 在当前模块中，从 Kotlin 具名导入跳过生成的 external，定位到本地 TS 源声明。JS、TS 及 Vue 模板从静态属性访问跳到真实的 Kotlin 属性。支持 `virtual:kotlin` 和分文件的 `./Book.kt`。
-- [ ] **IDE-05b · P1** 穿透 npm 声明映射、KLIB 来源、投影成员和组件派生事件。区分目标声明与显式别名，展示多个候选。
-- [ ] **IDE-06 · P1** 在同一份源码所属的多个环境之间切换时，刷新当前补全、诊断、平台全局对象和库来源。选中的环境必须可见，旧环境的类型不能残留。
+- [ ] **IDE-05b · P2** 穿透 npm 声明映射、KLIB 来源、投影成员和组件派生事件。区分目标声明与显式别名，展示多个候选。
+- [ ] **IDE-06 · P2** 在同一份源码所属的多个环境之间切换时，刷新当前补全、诊断、平台全局对象和库来源。选中的环境必须可见，旧环境的类型不能残留。
 - [x] **IDE-07a · P0** Kotlin 导出类的属性接入原生引用搜索与重命名。覆盖 JS、TS、Vue、解构、字面量键、固定 `@JsName`、未保存修改、歧义拦截与撤销重做。由 `npm run test:idea:references` 验证。
 - [x] **IDE-07b · P0** 在 JS、TS、Vue 脚本和模板里从静态引用发起 Kotlin 导出属性的重命名。由 IDEA 选择目标，复用 Kotlin 原生对话框和重构事务。仅处理声明归属 Kotlin 的符号，外部声明的重命名继续交给对应语言插件。
 - [x] **IDE-07c · P0** [未保存的 Kotlin 导出实时更新 TS](docs/live-typescript.md)。K2 FIR 按受影响的导出和查找依赖增量读取类型，IDEA TS 服务和跨语言引用索引共用内存声明。`Book` 的属性、方法、顶层函数、跨文件推断、两端草稿、连续编辑和错误恢复通过验证。慢刷新或服务不可用时提供状态与恢复入口。见[延迟记录](benchmarks/idea-live/README.md)。
-- [ ] **IDE-07d · P1** 扩展 Kotlin 声明的重构范围，覆盖方法、类型、顶层函数、跨环境来源、虚拟文档上的派生名称以及保存与预览并发时的冲突处理。
-- [ ] **IDE-07e · P1** 在 IDE-07c 的基础上扩展实时导出对继承、嵌套类型、复杂约束、`jsinfer` 和跨环境类型的覆盖。检查更多 TS 工程解析路径，并缩短首次同步期间等待正式声明的时间。
-- [ ] **IDE-08 · P1** 缺少依赖时给出明确安装建议，由开发者主动触发。
+- [ ] **IDE-07d · P3** 扩展 Kotlin 声明的重构范围，覆盖方法、类型、顶层函数、跨环境来源、虚拟文档上的派生名称以及保存与预览并发时的冲突处理。
+- [ ] **IDE-07e · P2** 在 IDE-07c 的基础上扩展实时导出对继承、嵌套类型、复杂约束、`jsinfer` 和跨环境类型的覆盖。检查更多 TS 工程解析路径，并缩短首次同步期间等待正式声明的时间。
 
 ## 7 Vite 与热更新
 
+VITE-04 与 VITE-06 见[第一组](#第一组-工程与构建正确性)。循环依赖和共享 TS 模块先验证更新正确，再通过 VITE-11 缩小重载范围。
+
 - [x] **VITE-12 · P1** [无状态类的成员级 HMR](docs/member-hmr.md)。根据 Kotlin 方法变化和 K2 查找选择直接调用方，随后由 Vite 沿 ESM 向上传播。核对正反向隔离、类内转调、封面 DOM 身份和 Vue 挂载计数。
-- [ ] **VITE-13 · P1** 在可证明安全时扩大成员筛选范围，覆盖保存的实例、跨文件返回对象和共享状态。需要验证构造器身份与实例生命周期。
+- [ ] **VITE-13 · P3** 在可证明安全时扩大成员筛选范围，覆盖保存的实例、跨文件返回对象和共享状态。需要验证构造器身份与实例生命周期。
 
 - [x] **VITE-10 · P1** [Vite 原生错误浮层](docs/vite-diagnostics.md)。首次 Kotlin 编译失败仍能启动开发服务，显示编译器给出的文件、位置和源码，点击可跳到当前 kjs IDEA 项目。验证修复、直接撤销、状态保留和生产构建失败。
 
 - [x] **VITE-07 · P1** [按文件生成 ESM](docs/per-file.md)。接入 `-Xir-per-file`、共享标准库、常驻单文件输出和 Vite 组件级热替换。验证书架文案、页头与封面逻辑修改、错误恢复和草稿保留。
 - [x] **VITE-08 · P1** [普通 Kotlin 函数与跨语言热更新](docs/kt-imports.md)。支持单文件函数体、常见推断返回类型的复核、多个组件共享函数，以及 Kotlin → TS → Kotlin 的更新传播。
 - [x] **VITE-09 · P1** [跨文件 ABI 与 ESM 增量链接](docs/abi-invalidation.md)。普通顶层函数、显式导入和现有导出文件的简单签名变化按 K2 查找记录失效。复用未重编文件的 JS 片段更新导出，在一批 Vite HMR 中发布。
-- [ ] **VITE-11 · P1** 继续验证复杂的重新导出与循环依赖。细化共享 TS 模块的更新范围，减少根组件重载。
+- [ ] **VITE-11 · P2** 继续验证复杂的重新导出与循环依赖。细化共享 TS 模块的更新范围，减少根组件重载。
 
 [现有插件](tool/vite.mjs)已支持直接注册、`virtual:kotlin`、具名环境和组件 HMR。`vite.config.kt` 继续由 `kjs vite` 在 Vite 载入配置前引导。
 
 - [x] **VITE-01 · P1** 分文件模式允许 TS 直接 `import { bookshelf } from "./App.kt"`。按源码归属和公开声明解析导出，多环境重叠时要求明确选择。
 - [x] **VITE-02 · P1** 文件路径、具名入口和 `virtual:kotlin` 统一到同一环境的同一运行时模块。验证同一函数与计数状态，使用 `rootDirs` 与逐文件声明支持 TS 工具。
 - [x] **VITE-03 · P1** 分文件模式下 TS 实现改动走 Vite 的模块更新，签名未变时复用 Kotlin 输出。确认书架同时重载根组件与书卡时使用了最新逻辑，后续细化共享模块影响范围见 VITE-11。
-- [ ] **VITE-04 · P1** 分别追踪配置环境、浏览器环境及其依赖。修改 `vite.config.kt` 后重新加载配置，未受影响的应用编译缓存仍可复用。
 - [x] **VITE-05 · P1** [源码文件增删与移动](docs/source-tree.md)。普通源文件在同一环境下更新模块图、公开入口和逐文件声明，删除旧导出。失败时保留上一版，修复后恢复更新。组件定义增删仍通过 KSP 重建处理，后续局部更新见 INC-04。
-- [ ] **VITE-06 · P2** 对齐 `vite`、`kjs vite` 和非 Vite 的 `kjs compile` 对本地 API、外部依赖和公开声明的解析。输出到 Node/Bun 的独立产物不能依赖 Vite 虚拟地址。
 
 ## 8 编译服务与增量编译
 
 ### 推断服务
 
 - [x] **SVC-01 · P0** 按版本复用 [TS 文件快照](docs/type-system.md#typescript-文件版本)。虚拟调用独立更新，源码、声明、配置和锁文件按内容替换。新旧语义上下文隔离，替换失败保留上次可用版本。[Vite 验证](integration/snapshots.test.mjs)包括首次失败和外部声明修复。[实测](benchmarks/ts-snapshots/README.md)单份声明变动时复用 82/83 份文本快照。
-- [ ] **SVC-02 · P1** 合并独立的 TS 回退请求，按依赖分层处理嵌套调用，保留 Lambda 输入与输出两轮推断。每条诊断仍能映射回正确的 Kotlin 参数。依赖 SVC-01。
-- [ ] **SVC-03 · P1** 分离精确调用缓存与结果结构复用。`jso("name" to "Ada")` 和 `jso("name" to "Bob")` 可共用同一字段结构，依赖字面量的 `signals("save")` 与 `signals("delete")` 不能被错误合并。
-- [ ] **SVC-04 · P1** 在声明快照就绪时延迟启动 TS Worker。合并相同的并发查询，支持取消、超时和服务重启。常见调用可本地完成时不建立查询连接。依赖 TS-04、TS-05。
-- [ ] **SVC-05 · P1** 先共享 Node 侧依赖图、导出索引和只读快照，再评估 JVM 编译器进程池。按工程、环境、版本和插件组合隔离可变状态。IDEA 自身的 FIR Session 留在 IDE 内。
+- [ ] **SVC-02 · P3** 合并独立的 TS 回退请求，按依赖分层处理嵌套调用，保留 Lambda 输入与输出两轮推断。每条诊断仍能映射回正确的 Kotlin 参数。依赖 SVC-01。
+- [ ] **SVC-03 · P3** 分离精确调用缓存与结果结构复用。`jso("name" to "Ada")` 和 `jso("name" to "Bob")` 可共用同一字段结构，依赖字面量的 `signals("save")` 与 `signals("delete")` 不能被错误合并。
+- [ ] **SVC-04 · P2** 在声明快照就绪时延迟启动 TS Worker。合并相同的并发查询，支持取消、超时和服务重启。常见调用可本地完成时不建立查询连接。依赖 TS-04、TS-05。
+- [ ] **SVC-05 · P3** 先共享 Node 侧依赖图、导出索引和只读快照，再评估 JVM 编译器进程池。按工程、环境、版本和插件组合隔离可变状态。IDEA 自身的 FIR Session 留在 IDE 内。
 
 ### 增量失效
 
-- [ ] **INC-01 · P1** 记录跨语言符号依赖。能从 TS 导出追到 Kotlin 调用者，也能从 Kotlin 公开签名追到 TS 使用方。区分声明变化与纯实现变化。
-- [ ] **INC-02 · P1** 从完整 KLIB 内容失效逐步细化到 ABI。普通内部实现改动尽量只重链接，公开签名、inline 函数体、常量和 friend 可见成员要正确影响下游。依赖 INC-01、KL-04。
-- [ ] **INC-03 · P1** 继续处理星号导入、继承与重写、构造器、投影形状变化。普通函数和显式 import 见 VITE-09，源文件见 VITE-05，普通类成员见 INC-07。
+缓存完整性 INC-09 和配置变更 INC-05 见[第一组](#第一组-工程与构建正确性)。
+
+- [ ] **INC-01 · P2** 记录跨语言符号依赖。能从 TS 导出追到 Kotlin 调用者，也能从 Kotlin 公开签名追到 TS 使用方。区分声明变化与纯实现变化。
+- [ ] **INC-02 · P3** 从完整 KLIB 内容失效逐步细化到 ABI。普通内部实现改动尽量只重链接，公开签名、inline 函数体、常量和 friend 可见成员要正确影响下游。依赖 INC-01、KL-04。
+- [ ] **INC-03 · P2** 继续处理星号导入、继承与重写、构造器、投影形状变化。普通函数和显式 import 见 VITE-09，源文件见 VITE-05，普通类成员见 INC-07。
 - [x] **INC-07 · P1** [普通类的成员级失效](docs/source-tree.md)。按所属类型与成员名记录方法和属性引用，验证重载、默认参数、属性类型变化、同名成员隔离和调用方出错后的恢复。
-- [ ] **INC-04 · P1** 跟踪 KSP 输入与生成文件的归属。支持精确依赖的处理器按受影响输入更新，聚合型或依赖未知的处理器保留安全的全量路径。
-- [ ] **INC-05 · P1** 以环境为单位监听 `kotlin.json`、继承配置、平台 JSON、`tsconfig`、npm 依赖和外部声明。只重建受影响的环境与下游，避免生成目录触发同步循环。
-- [ ] **INC-06 · P2** 在 [现有 HMR 测量](benchmarks/README.md) 的基础上分开记录首次准备、JVM 命中、TS 回退、KSP、FIR、IR、链接和 DOM 回执耗时。把编辑器补全延迟与构建耗时分别呈现。
-- [ ] **INC-08 · P1** [首次引用新依赖符号](benchmarks/native-interop/README.md#链接顺序与重建边界)时尝试按需装载缺失的 IR。用 `uppercase()` 首次出现的单文件修改对照内联和共享标准库，核对导入顺序、初始化副作用、输出字节与浏览器状态。依赖无法安全补入时仍走完整重建。
+- [ ] **INC-04 · P2** 跟踪 KSP 输入与生成文件的归属。支持精确依赖的处理器按受影响输入更新，聚合型或依赖未知的处理器保留安全的全量路径。
+- [ ] **INC-10 · P2** 完成 INC-05 后，按环境及依赖关系计算最小重建范围。修改一个环境的配置时，仅重建该环境和受影响的下游，验证无关环境仍命中缓存。
+- [ ] **INC-06 · P3** 在 [现有 HMR 测量](benchmarks/README.md) 的基础上分开记录首次准备、JVM 命中、TS 回退、KSP、FIR、IR、链接和 DOM 回执耗时。把编辑器补全延迟与构建耗时分别呈现。
+- [ ] **INC-08 · P3** [首次引用新依赖符号](benchmarks/native-interop/README.md#链接顺序与重建边界)时尝试按需装载缺失的 IR。用 `uppercase()` 首次出现的单文件修改对照按模块和按文件输出，核对导入顺序、初始化副作用、输出字节与浏览器状态。依赖无法安全补入时仍走完整重建。
 
 ## 9 工程配置与依赖
 
-[kotlin.json](schemas/kotlin.schema.json)、[平台定义](schemas/platform.schema.json)、npm 安装初始化、`kjs env` 和 `kjs deps` 已有实现。以下任务补齐配置变化和排错体验。
+[kotlin.json](schemas/kotlin.schema.json)、[平台定义](schemas/platform.schema.json)、npm 安装初始化、`kjs env` 和 `kjs deps` 已有实现。默认初始化 ENV-07、命令行为 CLI-01 和 ENV-01、ENV-04、ENV-05 见[第一组](#第一组-工程与构建正确性)。
 
-- [ ] **ENV-01 · P1** 统一实际解析结果、JSON Schema、TypeScript 配置类型、IDEA 模型与 CLI 帮助。新增选项必须说明默认值和继承行为，拼错的插件筛选字段要直接报错。
-- [ ] **ENV-02 · P1** 为 `kjs env`、`kjs deps` 补充来源追踪，能回答某个类型、KLIB、处理器或插件由谁引入、为何启用或跳过、哪个配置覆盖了它。评估按包查询的 `kjs why`。
-- [ ] **ENV-03 · P1** 保持平台组合和依赖选择相互独立。诊断内置平台、本地 JSON、npm 具名平台之间的重复、循环和冲突。`none` 不隐式注入标准库，缺失基础声明时提示可选的修复路径。
-- [ ] **ENV-04 · P1** 保留 `dependencies`、`ksp`、`compilerPlugins` 各自的省略、空数组和显式列表语义。说明内置投影是否启用、可选 `trustedPlugins` 与旧工程规则，避免安装或升级后悄悄改变执行范围。
-- [ ] **ENV-05 · P1** 在启动编译器前定位 Kotlin 版本、语言/API 级别、KLIB、KSP 和插件的兼容性问题。对缺失缓存、JRE、Node 和不兼容版本给出可执行的建议，评估统一的 `kjs doctor` 入口。
-- [ ] **ENV-06 · P2** 让工具链版本扩展独立于应用升级，保留精确版本与校验摘要。首次安装、禁用脚本、重装、离线和 workspace 提升场景共用初始化规则，不覆盖用户配置。
+- [ ] **ENV-02 · P2** 为 `kjs env`、`kjs deps` 补充来源追踪，能回答某个类型、KLIB、处理器或插件由谁引入、为何启用或跳过、哪个配置覆盖了它。评估按包查询的 `kjs why`。
+- [ ] **ENV-03 · P2** 保持平台组合和依赖选择相互独立。诊断内置平台、本地 JSON、npm 具名平台之间的重复、循环和冲突。`none` 不隐式注入标准库，缺失基础声明时提示可选的修复路径。
+- [ ] **ENV-06 · P10** 让工具链版本扩展独立于应用升级，保留精确版本与校验摘要。首次安装、禁用脚本、重装、离线和 workspace 提升场景共用初始化规则，不覆盖用户配置。
 
 ## 10 工作区与本地协作
 
-- [ ] **WS-01 · P1** 从 monorepo 根目录发现多个含 `kotlin.json` 的应用和库。定义项目边界、同名环境的全限定标识、共享源码归属及循环依赖诊断。CLI 和 IDEA 展示相同项目图。
-- [ ] **WS-02 · P1** 保留 npm 提升、嵌套安装和软链接解析，覆盖 pnpm、Bun 的工作区布局。区分同包多版本与同文件多路径，避免重复注册和错误复用。
-- [ ] **WS-03 · P1** 支持在 kjs 消费侧引用已有的本地 KMP JS 产物。声明或 KLIB 更新后通知相应环境、IDEA 和 Vite。无需改动 KVUE 或要求重新发布依赖。依赖 KL-04、INC-05。
-- [ ] **WS-04 · P1** 从工作区根目录一次导入多个应用，按需启动与释放对应服务。切换应用时隔离平台、版本、生成源码和未保存编辑。依赖 WS-01、IDE-02。
-- [ ] **WS-05 · P2** 把本地链接、工程内 `dependsOn` 和 npm 包的类型来源统一到解析图。不同来源指向同一份 JS 实现时保持单例身份，冲突时显示完整来源链。
+提升依赖的标准库解析见[第一组 WS-06](#第一组-工程与构建正确性)，可独立于完整的多工程模型修复。
+
+- [ ] **WS-01 · P3** 从 monorepo 根目录发现多个含 `kotlin.json` 的应用和库。定义项目边界、同名环境的全限定标识、共享源码归属及循环依赖诊断。CLI 和 IDEA 展示相同项目图。
+- [ ] **WS-02 · P2** 保留 npm 提升、嵌套安装和软链接解析，覆盖 pnpm、Bun 的工作区布局。区分同包多版本与同文件多路径，避免重复注册和错误复用。
+- [ ] **WS-03 · P2** 支持在 kjs 消费侧引用已有的本地 KMP JS 产物。声明或 KLIB 更新后通知相应环境、IDEA 和 Vite。无需改动 KVUE 或要求重新发布依赖。依赖 KL-04、INC-05。
+- [ ] **WS-04 · P3** 从工作区根目录一次导入多个应用，按需启动与释放对应服务。切换应用时隔离平台、版本、生成源码和未保存编辑。依赖 WS-01、IDE-02。
+- [ ] **WS-05 · P3** 把本地链接、工程内 `dependsOn` 和 npm 包的类型来源统一到解析图。不同来源指向同一份 JS 实现时保持单例身份，冲突时显示完整来源链。
 
 ## 11 协程与 JavaScript 异步互操作
 
-**8 项均已实现并验收。** [异步书架](examples/async-books)验证 JS 等待 Kotlin 结果、Kotlin 显式等待 Promise 和两种回调。基础路径只使用 Kotlin/JS 标准库和 kjs 自带 KLIB。作用域、取消与 Flow 通过[可选包](packages/coroutines)按需启用。详见[运行说明和限制](docs/coroutines.md)。
+**8 项均已实现并验收。** [异步书架](examples/async-books)验证 JS 等待 Kotlin 结果、Kotlin 显式等待 Promise 和两种回调。基础路径只使用 Kotlin/JS 标准库和 kjs 自带 KLIB。作用域、取消与 Flow 由 `kotlin.json` 的 `coroutines: true` 按环境启用。[托管依赖测试](integration/coroutine-managed.test.mjs)验证跨模块链接和 IDEA 模型。详见[运行说明和限制](docs/coroutines.md)。
 
-### P0 导出、导入与回调
+### 已验收的导出、导入与回调
 
 [跨包验证](integration/coroutine-exports.test.mjs)覆盖独立 KLIB 与 ESM 消费端。[回调和等待](integration/coroutine-inputs.test.mjs)、[Vite](integration/coroutine-vite.test.mjs)以及 IDEA 的 [Kotlin](idea/test/ShelfStarter.kt) 和 [TS](idea/live-test/src/ShelfStarter.kt) 用例分别验证类型检查、运行时行为和编辑器更新。
 
@@ -420,15 +477,15 @@ onBook { log(it) }
 2. 让两个宿主分别忽略结果、接收 Promise 并捕获拒绝。前者验证未处理拒绝的风险提示，后者验证只报告一次。用同一份已保存的回调先注册再移除，确认之后不再触发。
 3. 在 Lambda 内补全 `it.title`，拒绝 `it.email`。普通类型错误不能触发挂起转换。若仍有重载歧义，提示显式指定回调类型，不能静默改变调用方式。
 
-### P1 与 P2 运行时扩展
+### 已验收的运行时扩展
 
 [运行时测试](integration/coroutine-runtime.test.mjs)使用实际 npm 归档。两份业务 KLIB 在同一链接图中共享调度器。按文件模式的最小 Vite 示例在未安装和安装后未调用时 gzip 分别为 10,631 和 10,632 字节，调用 `delay` 后为 59,404 字节。Vue 卸载和 Vite 模块替换分别释放所属任务。COR-08 仅覆盖异步拉取，COL-06 的同步迭代协议仍独立跟踪。
 
-- [x] **COR-06 · P1** 评估可选的 `@evil-kt/coroutines`，通过 npm 提供匹配的 `kotlinx.coroutines` JS KLIB 与运行时。验证 `CoroutineScope`、`Job`、`launch`、`async`、`Deferred` 与 Promise 的转换、共享实例和裁剪。未安装时 COR-01 至 COR-05 仍能工作。
+- [x] **COR-06 · P1** 由 kjs 按需获取 `@evil-kt/coroutines` 中的 `kotlinx.coroutines` JS KLIB 和预编译适配层，保留旧版 npm 归档兼容测试。验证 `CoroutineScope`、`Job`、`launch`、`async`、`Deferred` 与 Promise 的转换、共享实例和裁剪。未安装时 COR-01 至 COR-05 仍能工作。
 - [x] **COR-07 · P1** 建立显式取消与生命周期约定。区分取消等待、取消 Kotlin 任务和中止底层 JS 操作。验证已中止及执行中的 `AbortSignal`、`Job` 取消、完成竞态、监听器清理、组件卸载和 HMR。通过 `KotlinBinding` 为宿主预留作用域与错误处理入口。仅取消当前作用域拥有的任务，KVUE 只作对照。依赖 COR-06。
 - [x] **COR-08 · P2** 结合 COL-06 与 COR-07 评估 `Flow<T>` 和 `AsyncIterable<T>` 双向转换。验证按需拉取、背压、异常、正常结束、`for await…of` 提前退出及 `return()` 释放资源。
 
-### Preview 联合验收
+### 协程联合验收记录
 
 Kotlin 2.4.21 和 2.5.0 已验证[协程调用边界](docs/coroutines.md#js-传入挂起回调)。挂起函数返回非空 `Unit` 时，协程[直接完成原始 Promise](docs/coroutines.md#unit-的完成时序)，JS 等待得到 `undefined`。JS 挂起回调只收到声明的参数。真实 IDEA 在不保存和不启动 Vite 的情况下更新声明。Vue 136 个代表调用的离线集合不变，73 个反例全部拒绝，[对照清单](benchmarks/vue-types/README.md)记录了 `nextTick` 等三项视图改进。
 
@@ -438,10 +495,20 @@ Kotlin 2.4.21 和 2.5.0 已验证[协程调用边界](docs/coroutines.md#js-传�
 
 ## 暂缓范围
 
-以下工作继续暂缓。
+以下方向保留优先级，首个 Preview 暂不展开实施。工作区和工具链中需要提前验证的部分仍按各自编号跟踪。
 
-- 生成器的自定义 next 输入、完成值和 throw 转发，基础值的全局隐式替换。常用拉取协议和转换评估见 COL-06、COL-08。
-- 完整 `@JsObject`、KModuleMetadata 反射体系。OBJ-07 与 OBJ-10 仅明确导出边界和评估必要性。
-- [evil-kt 公共核心](docs/evil-kt-core.md)提取、其他宿主移植、TypeScript 7 / ts-go 和独立 LSP。
+### P10 正式版之前准备
 
-库作者制包与发布体系、Maven/npm 双渠道发布及版本同步、调试器和断点、测试框架接入、上线部署继续暂缓。KVUE 自身的代码改造不在本清单中。
+工具链版本扩展与安装兼容性见[工程配置与依赖 ENV-06](#9-工程配置与依赖)。
+
+- [ ] **REL-01 · P10** 明确库作者的制包和发布约定，涵盖 Kotlin Multiplatform 的 Maven 与 npm 双渠道发布、依赖版本对应关系以及兼容性说明。KVUE 继续作为评估对象，由原项目管理其构建和发布。
+- [ ] **REL-02 · P10** 正式版前确认调试器与断点、测试框架接入和上线部署的支持范围。暂不细分实现任务。
+
+### P100 未来路线
+
+- [ ] **FUT-01 · P100** 结合 kjs、kgo 和 KSharp 的实际需求，评估[evil-kt 公共核心](docs/evil-kt-core.md)的提取和其他宿主适配。
+- [ ] **FUT-02 · P100** 评估 TypeScript 7、ts-go 及其他语言服务的接入，保留 TypeScript 6 的互操作用例作对照。
+- [ ] **FUT-03 · P100** 评估独立 LSP 的能力范围和跨语言来源追踪，保持 IntelliJ 平台内的原生开发体验。
+- [ ] **FUT-04 · P100** 评估基于 KModuleMetadata 的 Kotlin 反射体系，区分运行时元数据和编译期类型契约。
+- [ ] **FUT-05 · P100** 按 OBJ-07、OBJ-10 和 COL-08 的评估结果，继续研究完整 `@JsObject` 与基础值的全局隐式转换。
+- [ ] **FUT-06 · P100** 在现有迭代协议基础上，评估生成器的自定义 `next` 输入、完成值与 `throw` 转发。参见 COL-06 和 COR-08。

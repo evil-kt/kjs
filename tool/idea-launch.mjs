@@ -141,7 +141,7 @@ if (mode === "build") {
       isolateTestConsumer(project, temp)
       // Resolve compiler and IDE sources relative to the installed npm
       // module, even when the launcher is invoked in an unrelated directory.
-      invoke(process.execPath, [join(project,"node_modules/kjs/bin/kjs.mjs"),"idea","--prepare"], { cwd:project })
+      invoke(process.execPath, [join(project,"node_modules/@evil-kt/kjs/bin/kjs.mjs"),"idea","--prepare"], { cwd:project })
     } else {
       const files = diagnostics ? ["src","edits.txt"] : bindings ? ["src","adapter"] : jso || typeSystem || references || store || collections || coroutines ? ["src"] : environments ? ["base.json", "host.json", "host.d.ts", "cli", "shared", "web"] : ["src", "vendor"]
       if (jso || bindings) cpSync(join(root, "examples/kvue-vite/vendor"), join(temp, "kvue-vite/vendor"), { recursive: true })
@@ -156,7 +156,7 @@ if (mode === "build") {
         if (process.env.KJS_LIVE_MODULE==="1") {
           const config=join(project,"kotlin.json")
           const options=JSON.parse(read(config))
-          delete options.compilerOptions
+          options.compilerOptions={freeCompilerArgs:["-Xir-per-module"]}
           writeFileSync(config,JSON.stringify(options,null,2))
           for (const name of ["probe.ts","catalog.ts","BookCard.vue","reader.js"]) {
             const file=join(project,"src",name)
@@ -199,7 +199,7 @@ fun invalid() = choose(false)
         const {stageStoreLibrary}=await import("../scripts/idea-store.mjs")
         await stageStoreLibrary(project,sample)
       }
-      sample.devDependencies.kjs = "file:../kjs-" + pkg.version + ".tgz"
+      sample.devDependencies[pkg.name] = "file:../" + pkg.name.slice(1).replace("/", "-") + "-" + pkg.version + ".tgz"
       writeFileSync(join(project, "package.json"), JSON.stringify(sample, null, 2))
       invoke("npm", ["install", "--no-fund", "--no-audit", "--ignore-scripts", "--package-lock=false"], {cwd:project})
     }
@@ -250,7 +250,7 @@ fun invalid() = choose(false)
     // Add the TypeScript editor config only after IDEA imported the bare manifest.
     if (references && !live) {
       cpSync(join(project,".kjs/renamed"),join(project,"src"),{recursive:true})
-      invoke(process.execPath,[join(project,"node_modules/kjs/bin/kjs.mjs"),"check","--force"],{cwd:project})
+      invoke(process.execPath,[join(project,"node_modules/@evil-kt/kjs/bin/kjs.mjs"),"check","--force"],{cwd:project})
       console.log("[references] renamed sources pass Kotlin and TypeScript checks")
     }
     if (klib) {

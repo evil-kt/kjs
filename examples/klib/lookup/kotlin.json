@@ -3,7 +3,7 @@
   "platform": ["kotlin", "es"],
   "ksp": [],
   "compilerPlugins": ["kjs"],
-  "compilerOptions": { "freeCompilerArgs": ["-Xdts-use-unknown-instead-any"] },
+  "compilerOptions": { "freeCompilerArgs": ["-Xir-per-module", "-Xdts-use-unknown-instead-any"] },
   "typescript": { "fallback": "error" },
-  "output": { "type": "library", "dir": "dist", "includeKlib": true, "stdlib": "@evil-kt/stdlib" }
+  "output": { "type": "library", "dir": "dist", "includeKlib": true }
 }

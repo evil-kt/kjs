@@ -24,15 +24,15 @@ npm run preview
 
 ### 协程与异步回调
 
-在仓库根目录运行 `npm run demo:coroutines`。打开 [Main.kt](../examples/async-books/src/Main.kt) 可查看 `Promise.await()`、可空的 `suspend` 导出和事件处理器。用 `npm run idea:coroutines` 验证未保存的代码，使用 `npm run pack:async-books` 生成独立工程。可选包安装、生命周期和异步迭代见[协程与 Promise](coroutines.md)。
+在仓库根目录运行 `npm run demo:coroutines`。打开 [Main.kt](../examples/async-books/src/Main.kt) 可查看 `Promise.await()`、可空的 `suspend` 导出和事件处理器。用 `npm run idea:coroutines` 验证未保存的代码，使用 `npm run pack:async-books` 生成独立工程。按环境启用结构化并发、生命周期和异步迭代见[协程与 Promise](coroutines.md)。
 
 ## IntelliJ IDEA 原生工程支持
 
-从 `0.35.0-exports.1` 起，Kotlin 公开声明默认导出。升级时可用 `@JsIgnore` 隐藏单项，或在文件顶部加 `@file:dev.kjs.JsIgnore` 保留旧的显式导出方式。详见[导出说明](typescript-exports.md#默认导出与主动隐藏)。
+从 `0.0.1` 起，Kotlin 公开声明默认导出。升级时可用 `@JsIgnore` 隐藏单项，或在文件顶部加 `@file:dev.kjs.JsIgnore` 保留旧的显式导出方式。详见[导出说明](typescript-exports.md#默认导出与主动隐藏)。
 
 [跨包互操作和运行时说明](interop-round.md)涵盖双向引用、文件级导出、结构重载、同步迭代和共享运行时检查。
 
-当前版本 `0.35.0-exports.1` 的启动器适配 IDEA 2026.3（263.*）。npm 负责依赖，`kotlin.json` 描述 Kotlin/JS 模块。首次导入可以没有 `.idea`、`.iml`、Kotlin 构建产物和 Vite 服务。请只信任你认可的项目，受信任后插件会启动该工程的 Node 导入程序。
+当前版本 `0.0.1` 的启动器适配 IDEA 2026.3（263.*）。npm 负责依赖，`kotlin.json` 描述 Kotlin/JS 模块。首次导入可以没有 `.idea`、`.iml`、Kotlin 构建产物和 Vite 服务。请只信任你认可的项目，受信任后插件会启动该工程的 Node 导入程序。
 
 1. 在书架模板目录执行 `npm ci`。在本仓库开发时只需在仓库根目录安装。
 2. 在应用目录运行 `npx kjs idea`。仅准备配套编译器和插件时用 `npx kjs idea --prepare`。保留 IDEA 自带的 Java 和 Kotlin 插件。
@@ -65,17 +65,17 @@ npm run preview
 
 从 0.24.0 起，分文件开发模式可以在同一环境内处理[文件增删、移动和类成员 ABI 变化](source-tree.md)。终端会区分 Kotlin 重编、JS 重新链接和旧输出清理。源码集合变化不会自动触发整页刷新。
 
-启用 `-Xir-per-file` 后，kjs 可以[跨文件计算 ABI 失效范围](abi-invalidation.md)。新增顶层函数、修改签名或显式导入时，K2 根据名字查找记录选择受影响的文件。只为提供新导出而改变的 JS 文件，可以复用 Kotlin 编译结果。下面是默认按模块输出时的基本行为。
+默认的 ESM 输出可以[跨文件计算 ABI 失效范围](abi-invalidation.md)。新增顶层函数、修改签名或显式导入时，K2 根据名字查找记录选择受影响的文件。只为提供新导出而改变的 JS 文件，可以复用 Kotlin 编译结果。下面是开发模式的基本行为。
 
 KVUE 开发服务器默认启用。[Node 工作线程](../tool/incremental.mjs) 持有 TS 推断服务，通过标准输入输出驱动[常驻 Kotlin 编译器](../compiler/dev/Incremental.kt)。每个开发会话有独立的编译缓存。使用锁定的 Kotlin 2.5.0 内部 API，升级编译器时需要重新验证。手动注册 Vite 插件时可用 `kotlinJs({ incremental: false })` 切回全量编译。
 
 | 终端标记 | 触发条件 | 执行内容 |
 | --- | --- | --- |
 | `cold` | 启动服务、增删源码或声明变化 | 建立 KLIB 和 JS 缓存。输入未变时可复用 KSP 生成物。局部记录变化无需预先发现投影接口 |
-| `incremental` | `override val body = RenderFun { … }` 内的逻辑或类中非 inline 块体函数的实现变化 | 用 Kotlin PSI 核对声明，复用 KSP 生成物和常驻 FIR，编译变更的文件，按模块输出 ESM |
+| `incremental` | `override val body = RenderFun { … }` 内的逻辑或类中非 inline 块体函数的实现变化 | 用 Kotlin PSI 核对声明，复用 KSP 生成物和常驻 FIR，编译变更的文件，按源文件更新 ESM |
 | `text` | 改动仅涉及 IR 确认的 KVUI 普通字符串实参 | 对照上次 KLIB 源码和编译器标记的范围更新字符串值。此时无需调用 Kotlin 编译器，下一轮逻辑编译会一并处理这些改动 |
 
-文案路径只接受不含转义、插值和控制字符的普通字符串。表达式和传给 TS 的字符串走 Kotlin 检查。JS 链接器的 DCE 只在检查和生产构建中启用。详见 [Kotlin/JS 开发构建的增量缓存](https://kotlinlang.org/docs/js-ir-compiler.html#incremental-compilation-for-development-binaries)。
+文案路径只接受不含转义、插值和控制字符的普通字符串。表达式和传给 TS 的字符串走 Kotlin 检查。开发、检查和生产编译都不运行 Kotlin 整程序 DCE。详见 [Kotlin/JS 开发构建的增量缓存](https://kotlinlang.org/docs/js-ir-compiler.html#incremental-compilation-for-development-binaries)。
 
 终端的 `KLIB` 和 `link` 分别记录 Kotlin 前端及 JS 链接用时。`Vite → Vue DOM → ack` 从 Vite 收到变更算到浏览器在 Vue `nextTick` 后发回回执，包含本地通信，不含文件监听前的等待和屏幕绘制。独立跑 `npm run bench:hmr -- 6` 会复制书架到临时目录，依次测量 6 次文案修改及 6 次表达式修改，检查编译文件列表和报错后恢复。这组数据只含构建和工作线程通信。
 
@@ -131,7 +131,9 @@ KVUE 开发服务器默认启用。[Node 工作线程](../tool/incremental.mjs) 
 
 ## 从 npm 加载 Kotlin/JS 包
 
-需要跨两个独立 ESM 库共享运行时时，参见 [output.stdlib](shared-stdlib.md)。省略该项时仍按原方式链接。
+Kotlin 2.5.0 的 ES2015、ES2020 ESM 产物统一引用 [`@evil-kt/stdlib`](shared-stdlib.md)。默认产物包含源文件实现、公开导出适配器和模块入口。发布 npm 库时将整个输出目录加入 `files`。只分发一个业务 ESM 的项目可显式传 `-Xir-per-module`，仍然引用外部标准库。`klib` 和 `check` 不生成 JS。
+
+kjs 不执行整程序 DCE，使用 Rolldown 连接本地 TS/JS 时也关闭 Tree Shaking。最终应用交给 Vite、Bun 或 esbuild 按完整依赖图打包。迁移旧项目时删除 `output.stdlib`。ES5、非 ESM 及 Kotlin 2.4.21 属于兼容路径，不使用 Kotlin 2.5.0 的共享 JS ABI。
 
 在仓库根目录运行 `node bin/kjs.mjs deps examples/kvue-vite`。独立模板里用 `npx kjs deps`。输出包含每个 Kotlin 包的来源、KLIB 模块名、JAR 服务入口、授权状态和文件摘要。这个命令只读取文件，不启动 JVM，可以在授权插件前运行。
 
@@ -157,7 +159,7 @@ KVUE 开发服务器默认启用。[Node 工作线程](../tool/incremental.mjs) 
 
 ## kotlin.json 工程配置
 
-在仓库根目录运行 `npm pack`，把生成的压缩包复制到目标项目后执行 `npm install -D ./kjs-0.35.0-exports.1.tgz`。npm 直接安装到工程时，安装脚本会读取已有配置并预取工具链，首次使用默认写入 `platform: "kotlin"` 和编译器版本。可通过 `KJS_PLATFORM=browser KJS_KOTLIN_VERSION=2.5.0 npm install -D ./kjs-0.35.0-exports.1.tgz` 指定初始值。安装脚本不覆盖已有文件。禁用安装脚本、使用工作区提升或预取失败时，可显式执行以下命令。
+运行 `npm run test:npm`，把 `release/npm/` 中验证过的压缩包复制到目标项目后执行 `npm install -D ./evil-kt-kjs-0.0.1.tgz`。npm 直接安装到工程时，安装脚本会读取已有配置并预取工具链，首次使用默认写入 `platform: "kotlin"` 和编译器版本。可通过 `KJS_PLATFORM=browser KJS_KOTLIN_VERSION=2.5.0 npm install -D ./evil-kt-kjs-0.0.1.tgz` 指定初始值。安装脚本不覆盖已有文件。禁用安装脚本、使用工作区提升或预取失败时，可显式执行以下命令。
 
 ```sh
 npx kjs init --platform browser --kotlin-version 2.5.0
@@ -172,12 +174,12 @@ npx kjs compile
 
 ```json
 {
-  "$schema": "./node_modules/kjs/schemas/kotlin.schema.json",
+  "$schema": "./node_modules/@evil-kt/kjs/schemas/kotlin.schema.json",
   "platform": "browser"
 }
 ```
 
-默认名称为 `app`，匹配 `src/**/*.kt`。书架的 [kotlin.json](../examples/kvue-vite/kotlin.json) 还声明了本地 TS 入口和 Vue 函数。配置格式见[工程 Schema](../schemas/kotlin.schema.json) 和[平台 Schema](../schemas/platform.schema.json)。CLI 会拒绝未知字段。
+默认名称为 `app`，匹配 `src/**/*.kt`。书架的 [kotlin.json](../examples/kvue-vite/kotlin.json) 只设置模块名、平台和源文件范围。配置格式见[工程 Schema](../schemas/kotlin.schema.json) 和[平台 Schema](../schemas/platform.schema.json)。CLI 会拒绝未知字段。
 
 ### 多模块
 
@@ -230,6 +232,8 @@ node bin/kjs.mjs check examples/environments --env web
 
 ### 自定义平台
 
+需要 `Job`、`Flow` 或可取消的任务时，在环境中加 `"coroutines": true`。kjs 会通过[项目的包管理器](npm-release.md#项目如何取包)获取 `@evil-kt/coroutines`，校验 KLIB 并合入编译依赖。`dependsOn` 下游自动继承，其他环境独立选择。`kjs env` 的 `runtimeLibraries` 列出各自选定的版本。`dependencies: []` 控制 npm 包的发现，不会取消显式选择的运行时库。
+
 `platform` 支持字符串或数组。`["browser", "node"]` 让一个模块同时使用两套 API。若要分别验证两种宿主，可让两个环境使用同一批源文件。省略、`[]` 和 `"none"` 都不自动注入标准库。此时基础声明也必须由项目提供。想保留 Kotlin 的 `Int` 等类型可用 `"kotlin"`。内置平台包括 `kotlin`、`es`、`dom`、`browser`（别名 `web`）、`node`、`bun`，见 [platforms](../platforms)。Node 和 Bun 类型跟随工具打包，声明不会在运行时注入全局变量。
 
 ```json
@@ -255,17 +259,17 @@ node bin/kjs.mjs check examples/environments --env web
 
 ### Vite
 
-在 `-Xir-per-file` 开发模式中，插件默认根据 K2 成员查找和 Vite 实际导入关系筛选无状态类方法的更新。`LabelsForShelf.title` 改动只重载页头。可用 `kotlinJs({ memberHmr: false })` 关闭筛选，保留增量编译和原有模块级 HMR。详见[适用条件和对照结果](member-hmr.md)。
+在默认的分文件开发模式中，插件默认根据 K2 成员查找和 Vite 实际导入关系筛选无状态类方法的更新。`LabelsForShelf.title` 改动只重载页头。可用 `kotlinJs({ memberHmr: false })` 关闭筛选，保留增量编译和原有模块级 HMR。详见[适用条件和对照结果](member-hmr.md)。
 
 开发服务器会将 Kotlin 编译器的错误位置和源码传给 [Vite 错误浮层](vite-diagnostics.md)。配套 IDEA 工程导入完成后，点击位置可直接跳转。首次编译出错仍能打开页面，修复或撤销后自动恢复。`kjs check` 和生产构建继续以非零退出码报告编译失败。
 
-可在 `compilerOptions.freeCompilerArgs` 中加入 `-Xir-per-file`。TypeScript 可以写 `import { bookshelf } from "./App.kt"`。kjs 保存嵌套的 ESM 与类型声明，普通 Kotlin 函数体改动也可以只编译一个文件，Vite 沿实际导入关系定位接收更新的组件或 TS 模块。参见[直接导入、类型配置和实测](kt-imports.md)以及[首轮分文件对照](per-file.md)。
+默认 ESM 配置中，TypeScript 可以写 `import { bookshelf } from "./App.kt"`。kjs 保存嵌套的 ESM 与类型声明，普通 Kotlin 函数体改动也可以只编译一个文件，Vite 沿实际导入关系定位接收更新的组件或 TS 模块。参见[直接导入、类型配置和实测](kt-imports.md)以及[首轮分文件对照](per-file.md)。
 
 `kjs dev` 和 `kjs build` 自动注册 Vite 插件。没有 HTML 或 Vite 配置文件的项目可直接使用 `kjs compile`。指定 `--env NAME` 可以选择默认环境，`virtual:kotlin/<环境名>` 可以显式引用另一个有 JS 产物的环境。已有 Vite 工程也可以直接使用 Vite 命令，在配置中手动注册一次插件。
 
 ```ts
 import { defineConfig } from "vite"
-import { kotlinJs } from "kjs/vite"
+import { kotlinJs } from "@evil-kt/kjs/vite"
 
 export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 ```
@@ -274,7 +278,7 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 
 ## 构建过程
 
-1. [工具链](../src/toolchain.ts) 按 [toolchain.lock.json](../toolchain.lock.json) 校验 JRE、编译器、标准库和按需启用的 KSP 引擎，缺失项从 Maven Central 或 Azul 下载。应用 KLIB 和插件由 npm 安装。显式添加的 Maven KLIB 仍需提供固定版本和摘要。
+1. [工具链](../src/toolchain.ts) 按 [toolchain.lock.json](../toolchain.lock.json) 校验 JRE、编译器和按需启用的 KSP 引擎，缺失项从 Maven Central 或 Azul 下载。Kotlin 2.5.0 原生标准库及可选协程包通过项目选定的包管理器获取。应用 KLIB 和插件由 npm 安装。显式添加的 Maven KLIB 仍需提供固定版本和摘要。
 2. [TS 前端](../tool/api.mjs) 提取声明、解析 npm 类型，生成 Kotlin 外部入口。遇到双向依赖，先提取独立声明，链接后再用真实类型执行完整检查。
 3. [KSP](../tool/ksp.mjs) 调用 `KSPJsMain` 处理组件。K2 通过[编译器覆盖层](../compiler/overlay/Overlay.kt)使用共享类型属性，调用 JVM 求值器，复杂调用按配置向 TS 6 工作线程请求帮助。单轮 FIR 完成后，[IR 插件](../compiler/fir/LowerJsMembers.kt)将临时属性和方法调用改写为 JS 操作。
 4. Kotlin 后端链接出 ESM 和 `.d.mts`，kjs 根据 [TsType 和泛型签名](../tool/declarations.mjs)补全显式导出的结构类型。TS 检查通过后才替换产物。KVUE 开发构建写入 `.kjs/dev/`，检查和生产构建写入 `.kjs/current/`。组件注册与版本数据只进入开发构建。Vite 解析 Kotlin 导入的 TS 入口，负责浏览器模块、样式、开发服务器和生产产物。
@@ -315,8 +319,8 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 | `npm run test:idea:overlay` | 通过 Vite 的文件链接端点，检查无界面 IDEA 中选中的 Kotlin 文件和光标位置 |
 | `KJS_COLD=1 npm run test:vite` | 使用空工具缓存和新 HOME 下载 JRE、Kotlin、KSP。KVUE 从本地 npm 包安装。系统 Java、Gradle、Maven 与 Webpack 都放置失败哨兵 |
 | `npm run bench:hmr` | 隔离测量开发构建中的文案更新、文件级增量、错误恢复 |
-| `npm run bench:shelf` | [书架对照](../benchmarks/kvue-stdlib.md)，三份生产产物与两种开发模式的交替增量测量 |
-| `npm run bench:shelf:live -- shared` | 启动临时书架，浏览器配合测量写文件到 Vue 回执的时间。换为 `inline` 可测内联基线，换为 `file` 可测分文件更新 |
+| `npm run bench:shelf` | [书架对照](../benchmarks/kvue-esm/README.md)，对比按模块与按文件输出的生产体积和增量耗时 |
+| `npm run bench:shelf:live -- file` | 通过浏览器测量写文件到 Vue 回执的时间，换为 `module` 可测按模块输出 |
 | `npm run bench:files` | 对照共享标准库下按模块与按文件生成 JS 的耗时、产物和体积 |
 | `npm run test:files:verify` | 验证分文件库、声明和组件热更新，并与独立 K2JS 编译对照 |
 | `npm run pack:shelf:files` | 生成含分文件配置和共享运行时的 `release/kvue-vite-files-starter.tar.gz` |
@@ -346,8 +350,8 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 | `npm run test:fir` | 从同一份 Kotlin 源码独立构建两次，对照常驻 FIR 与常规增量编译，覆盖跨文件调用、类型错误和恢复 |
 | `npm run test:coroutines` | 验证协程与 TS 双向调用、跨包声明、Vite 和可选包的生命周期 |
 | `npm run test:idea:coroutines` | 在真实 IDEA 中验证等待、回调推断、补全和诊断 |
-| `npm run pack:coroutines` | 生成可选的 `release/evil-kt-coroutines-1.10.2-kjs.1.tgz` |
-| `npm run build:idea` | 生成 `release/kjs-idea-0.35.0-exports.1.zip`。日常使用请通过 `npx kjs idea` 启动配套的 K2 副本 |
+| `npm run pack:coroutines` | 生成独立的 `release/evil-kt-coroutines-0.0.1-1.10.2.tgz` |
+| `npm run build:idea` | 生成 `release/kjs-idea-0.0.1.zip`。日常使用请通过 `npx kjs idea` 启动配套的 K2 副本 |
 | `npm run idea:shelf` | 在隔离 IDEA 中打开书架源码 |
 | `npm run idea:references` | 打开 Kotlin、JS、TS 与 Vue 的属性重构示例 |
 | `npm run test:idea:references` | 在临时项目验证原生导航、查找、重命名、撤销与重做 |
@@ -357,6 +361,6 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 | `npm run pack:references` | 生成可独立安装的 `release/idea-references-starter.tar.gz` |
 | `npm run test:idea:shelf` | 在仓库外安装打包后的 npm 依赖，在禁用 Gradle 的真实 IDEA 中打开清单，执行工程模型、诊断、补全和反向 TS 检查 |
 | `npm run pack:kvue` | 生成 `examples/kvue-vite/vendor/icecreamqaq-kvue-0.0.2.tgz` |
-| `npm run pack:starter` | 生成 `release/kjs-0.35.0-exports.1.tgz` 和 `release/kvue-vite-starter.tar.gz` |
+| `npm run pack:starter` | 生成 `release/evil-kt-kjs-0.0.1.tgz` 和 `release/kvue-vite-starter.tar.gz` |
 
 [早期实验](../EXPERIMENTS.md)保留了静态转换、CLI FIR 和旧版 IDEA 补全实验。之前的 Gradle 工程仅保留作历史参考。上面的新插件、书架导入、验收和应用构建均可独立运行。

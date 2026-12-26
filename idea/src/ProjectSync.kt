@@ -286,12 +286,22 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         val pkg = manifest(root)
         if (!isProject(root)) return
         check(IdeaHooks.install()) { "This kjs version requires the FIR runtime. Launch the project with npx kjs idea." }
-        check(listOf("dependencies", "devDependencies").any { pkg.getAsJsonObject(it)?.has("kjs") == true }) {
-            "Declare kjs in package.json and run npm ci."
+        val tool = "@evil-kt/kjs"
+        val dependencies = listOf("dependencies","devDependencies","optionalDependencies")
+            .mapNotNull { pkg.getAsJsonObject(it) }
+        // Older kjs starters installed the local CLI under the unscoped name.
+        // Never run a different package from the public unscoped namespace.
+        val name = listOf(tool,"kjs").firstOrNull { id -> dependencies.any { it.has(id) } }
+            ?: error("Declare $tool in package.json and run npm ci.")
+        val home = generateSequence(root) { it.parentFile }.map { File(it, "node_modules/$name") }
+            .firstOrNull { File(it, "package.json").isFile }
+        val installed = home?.let(::manifest)
+        val bridge = home?.resolve("tool/idea.mjs")
+        check(bridge != null && bridge.isFile && (installed?.get("name")?.asString == tool ||
+            name == "kjs" && installed?.getAsJsonObject("repository")?.get("url")?.asString ==
+                "git+https://github.com/evil-kt/kjs.git")) {
+            "Install $tool with npm ci, then use Tools → Sync kjs Project."
         }
-        val bridge = generateSequence(root) { it.parentFile }.map { File(it, "node_modules/kjs") }
-            .firstOrNull { File(it, "package.json").isFile }?.resolve("tool/idea.mjs")
-        check(bridge != null && bridge.isFile) { "Install kjs with npm ci, then use Tools → Sync kjs Project." }
         val node = System.getenv("KJS_NODE") ?: PathEnvironmentVariableUtil.findInPath("node")?.absolutePath ?: "node"
         val child = ProcessBuilder(node, bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
             environment()["KJS_IDEA_NAVIGATION"] = "1"

@@ -16,7 +16,7 @@ npm ci
 npm run dev
 ```
 
-模板使用 `vite`、`vite build` 和 `@evil-kt/stdlib`，复用原 KVUE 包和书架资源。新增的测试源码由 [shelf-tree.mjs](../scripts/shelf-tree.mjs) 写入临时副本。普通书架模板的启动方式保持不变。
+模板使用 `vite`、`vite build` 和 kjs 的共享标准库，复用原 KVUE 包和书架资源。新增的测试源码由 [shelf-tree.mjs](../scripts/shelf-tree.mjs) 写入临时副本。普通书架模板的启动方式保持不变。
 
 书架中 `HeaderTitle.kt` 用 `decorate(Any)` 格式化标题。在 `src/Accent.kt` 中加入一个更具体的重载并保存。
 

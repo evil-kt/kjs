@@ -1,0 +1,116 @@
+name: npm release
+run-name: "npm release · ${{ inputs.publish && 'publish' || 'verify' }} · ${{ github.ref_name }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified standard library, coroutines and kjs to npm
+        type: boolean
+        default: false
+      version:
+        description: Exact package version (required only to publish)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kjs-npm-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.manifest.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check the requested release
+        id: manifest
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [[ "$PUBLISH" == "true" ]]; then
+            [[ "$GITHUB_REPOSITORY" == "evil-kt/kjs" && "$GITHUB_REF" == "refs/heads/master" ]] || {
+              echo "::error::Publish from evil-kt/kjs master only"
+              exit 1
+            }
+            [[ "$EXPECTED_VERSION" == "$version" ]] || {
+              echo "::error::Enter the exact version from package.json"
+              exit 1
+            }
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run release:check
+      - name: Upload the three tested packages and checksums
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: npm-release-${{ steps.manifest.outputs.version }}
+          path: |
+            release/npm/evil-kt-kjs-${{ steps.manifest.outputs.version }}.tgz
+            release/npm/evil-kt-kjs-${{ steps.manifest.outputs.version }}.tgz.sha256
+            release/npm/evil-kt-stdlib-${{ steps.manifest.outputs.version }}-*.tgz
+            release/npm/evil-kt-stdlib-${{ steps.manifest.outputs.version }}-*.tgz.sha256
+            release/npm/evil-kt-coroutines-${{ steps.manifest.outputs.version }}-*.tgz
+            release/npm/evil-kt-coroutines-${{ steps.manifest.outputs.version }}-*.tgz.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: package
+    if: inputs.publish && github.repository == 'evil-kt/kjs' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: npm-release-${{ needs.package.outputs.version }}
+      - name: Verify all artifacts and publish the runtimes before kjs
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          cli="evil-kt-kjs-$VERSION.tgz"
+          sha256sum --check "$cli.sha256"
+          tar -xOzf "$cli" package/lib/runtime.lock.json > runtime.lock.json
+          node <<'NODE'
+          const fs = require("node:fs")
+          const assert = require("node:assert/strict")
+          const {createHash} = require("node:crypto")
+          const lock = require("./runtime.lock.json")
+          const files = ["stdlib","coroutines"].map(kind => {
+            const {name,version,sha512} = lock[kind]
+            assert.equal(name, "@evil-kt/"+kind)
+            assert.ok(version.startsWith(process.env.VERSION+"-") && /^[0-9.-]+$/.test(version))
+            const file = "evil-kt-"+kind+"-"+version+".tgz"
+            assert.equal(createHash("sha512").update(fs.readFileSync(file)).digest("hex"),sha512)
+            return file
+          })
+          fs.writeFileSync("runtimes.txt",files.join("\n")+"\n")
+          NODE
+          mapfile -t runtimes < runtimes.txt
+          for archive in "${runtimes[@]}"; do
+            sha256sum --check "$archive.sha256"
+          done
+          for archive in "${runtimes[@]}" "$cli"; do
+            npm publish "./$archive" --tag latest --ignore-scripts --registry=https://registry.npmjs.org/ --access public
+          done

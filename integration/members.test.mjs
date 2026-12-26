@@ -12,7 +12,7 @@ import { treeShelf, memberEdits } from "../scripts/shelf-tree.mjs"
 test("Vite selects the right real shelf factories for member edits, including recovery and shared callers",async t=>{
   const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs members ")))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
-  stageShelf(root,true,true,true)
+  stageShelf(root,{direct:true})
   treeShelf(root)
   execFileSync("npm",["install","--include=dev","--no-fund","--no-audit","--ignore-scripts"],{cwd:root})
   const server=await createServer({root,logLevel:"silent",base:"/shelf/",server:{host:"127.0.0.1",port:0}})

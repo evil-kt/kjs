@@ -1,3 +1,4 @@
+import { linkedOutput } from "./linked-output.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -16,7 +17,7 @@ const write = (file, value) => writeFileSync(file,typeof value==="string"?value:
 const stdlib = "@evil-kt/stdlib"
 const environment = name => ({
   name, platform:"kotlin", compilerPlugins:[], ksp:[],
-  output:{type:"library",dir:"dist",stdlib}
+  output:{type:"library",dir:"dist"}
 })
 const sources = {
   producer:`
@@ -110,23 +111,21 @@ test("shared ESM ABI across independent Kotlin/JS link jobs", async t=>{
     }
   })
 
-  async function build(shared) {
+  async function build(perFile) {
     const loaded = []
     for (const name of Object.keys(sources)) {
       const config = environment(name)
-      if (!shared) delete config.output.stdlib
+      if (!perFile) config.compilerOptions={freeCompilerArgs:["-Xir-per-module"]}
       const path = project(name)
       write(join(path,"kotlin.json"),config)
       const result = await compileProject(path)
       assert.equal(result.changed,true)
       assert.equal((await compileProject(path)).changed,false)
-      const js = readFileSync(result.js,"utf8")
-      assert.equal(js.includes(stdlib),shared)
-      if (shared) {
-        assert.doesNotMatch(readFileSync(result.types,"utf8"),/StdlibPairLayout|class Pair/)
-        assert.doesNotMatch(js,/kotlin-kotlin-stdlib|class Pair |class IllegalArgumentException /)
-      }
-      loaded.push(await import(pathToFileURL(result.js).href+"?shared="+shared))
+      const js = linkedOutput(result.js)
+      assert.ok(js.includes(stdlib))
+      assert.doesNotMatch(linkedOutput(result.types),/StdlibPairLayout|class Pair/)
+      assert.doesNotMatch(js,/kotlin-kotlin-stdlib|class Pair |class IllegalArgumentException /)
+      loaded.push(await import(pathToFileURL(result.js).href+"?files="+perFile))
     }
     return loaded
   }
@@ -143,21 +142,21 @@ test("shared ESM ABI across independent Kotlin/JS link jobs", async t=>{
         b.isUnit(a.unit()),b.first(a.boxed()),a.unit() === a.unit()]))`),
       ["hello-world","1","sample",true,"name",true])
   })
-  await t.test("the same sources with default embedded runtimes have distinct identities",async()=>{
+  await t.test("module and per-file outputs share the same constructors and singleton state",async()=>{
+    const {producer,reader}=Object.fromEntries(await Promise.all(Object.keys(sources).map(async name=>
+      [name,await import(pathToFileURL(join(project(name),"dist",name+".mjs")))])))
     const [a,b]=await build(false)
-    assert.equal(b.msg(a.problem()),"missing")
-    assert.equal(b.isUnit(a.unit()),false)
-    assert.equal(b.first(a.boxed()),"missing")
+    assert.equal(reader.msg(a.problem()),"sample")
+    assert.equal(b.isUnit(producer.unit()),true)
+    assert.equal(reader.first(a.boxed()),"name")
   })
   await t.test("reject unsupported configurations and modified runtimes before compilation",()=>{
     const app = project("reader")
     const config = environment("reader")
-    for (const compilerOptions of [{target:"es2020"},{version:"2.4.21"},{moduleKind:"commonjs"}]) {
-      write(join(app,"kotlin.json"),{...config,compilerOptions})
-      assert.throws(()=>projectAt(app),/Incompatible|ESM/)
+    for (const flag of ["-Xir-dce","-Xir-minimized-member-names"]) {
+      write(join(app,"kotlin.json"),{...config,compilerOptions:{freeCompilerArgs:[flag]}})
+      assert.throws(()=>projectAt(app),/JS bundler/)
     }
-    write(join(app,"kotlin.json"),{...config,compilerOptions:{freeCompilerArgs:["-Xir-dce"]}})
-    assert.throws(()=>projectAt(app),/whole-program Kotlin DCE/)
     write(join(app,"kotlin.json"),config)
     write(join(app,"package.json"),{name:"reader",peerDependencies:{[stdlib]:"^2.5.0"}})
     assert.throws(()=>projectAt(app),/Pin the/)

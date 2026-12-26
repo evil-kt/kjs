@@ -1,17 +1,22 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
+    version: { type: "boolean", short: "v" },
     port: { type: "string" }, host: { type: "string" }, env: { type: "string", short: "e" },
     "kotlin-version": { type: "string" }, platform: { type: "string", multiple: true },
     prepare: { type: "boolean" }, offline: { type: "boolean" }, force: { type: "boolean" }, help: { type: "boolean", short: "h" },
   },
 })
+if (values.version) {
+  console.log(JSON.parse(readFileSync(new URL("../package.json",import.meta.url),"utf8")).version)
+  process.exit(0)
+}
 let [cmd = "help", dir = "."] = positionals
 if (cmd === "vite") {
   cmd = positionals[1] ?? "dev"
@@ -21,6 +26,7 @@ if (values.offline) process.env.KJS_OFFLINE = "1"
 const { projectRoot } = await import("../tool/config.mjs")
 try {
   if (values.help || cmd === "help") {
+    console.log("kjs --version")
     console.log("kjs <init|deps|env|setup|idea|check|compile|dev|build|preview|vite> [root] [--env NAME] [--offline] [--force] [--host HOST] [--port PORT]")
     console.log("kjs init [root] [--platform NAME]... [--kotlin-version VERSION]")
     console.log("kjs idea [root] [--prepare]  Launch IDEA 2026.3 with isolated kjs FIR support")
@@ -41,11 +47,23 @@ try {
       const { inspectKotlinPackages } = await import("../lib/packages.js")
       console.log(JSON.stringify(inspectKotlinPackages(root), null, 2))
     } else if (cmd === "deps" || cmd === "env") {
+      const {runtimeVersions} = await import("../lib/toolchain.js")
+      const {nativeVersion} = await import("../lib/native-stdlib.js")
+      const {packageManager} = await import("../lib/runtime-packages.js")
+      const manager = cmd === "env" ? packageManager(root).id : undefined
       const graph = environmentsAt(root, { inspect: true })
       const chosen = env ? [selectProject(graph, env)] : graph
       const data = chosen.map(p => cmd === "deps" ? { name: p.name, packages: p.tools.packages } : {
         name: p.name, platforms: p.platform.names, ...sources(p, { allowEmpty: true }),
         dependsOn: p.dependsOn, friends: p.friends, output: p.outputDir ?? p.output, kind: p.kind,
+        packageManager:manager, perFile:p.perFile,
+        runtimeLibraries: {
+          ...(p.tools.platforms.includes("kotlin") ? {stdlib: {
+            ...(p.tools.sharedStdlib ? {package:p.tools.sharedStdlib.name} : {}), version:p.tools.sharedStdlib?.version ??
+              (p.tools.kotlin===nativeVersion && p.tools.compilerOptions.target!=="es5" ? runtimeVersions.stdlib : p.tools.kotlin)
+          }} : {}),
+          ...(p.tools.coroutines ? {coroutines:runtimeVersions.coroutines} : {})
+        },
         inputs: p.watches, types: p.platform.types, typescript: { fallback: p.fallback }, options: p.tools.compilerOptions,
         libraries: p.tools.platformLibraries, packages: p.tools.packages })
       console.log(JSON.stringify(cmd === "deps" && chosen.length === 1 ? data[0].packages : data, null, 2))
@@ -73,7 +91,7 @@ try {
         if (!js) throw new Error("vite.config.kt requires JS output")
         const module = await import(pathToFileURL(js).href)
         const config = module.config ?? module.default
-        if (!config) throw new Error("Export config() or config in vite.config.kt with @JsExport")
+        if (!config) throw new Error("Define a public config() or config in vite.config.kt")
         base = typeof config === "function" ? await config({ command: cmd === "build" ? "build" : "serve",
           mode: cmd === "dev" ? "development" : "production" }) : config
         base = { ...base, configFile: false }

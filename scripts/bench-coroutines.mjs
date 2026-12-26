@@ -1,13 +1,13 @@
 // Measure the file watcher and Vite WebSocket as well as the resident compiler.
 // No browser or DOM update is included in these measurements.
 import assert from "node:assert/strict"
-import {mkdtempSync,realpathSync,rmSync} from "node:fs"
-import {join} from "node:path"
+import {mkdirSync,mkdtempSync,realpathSync,rmSync,symlinkSync} from "node:fs"
 import {tmpdir} from "node:os"
+import {join} from "node:path"
 import {setTimeout as pause} from "node:timers/promises"
 import {createServer} from "vite"
 import {kotlinJs} from "../tool/vite.mjs"
-import {examples,fixture,install,stdlib,text} from "../integration/coroutine-fixture.mjs"
+import {examples,fixture,text} from "../integration/coroutine-fixture.mjs"
 
 const count=Number(process.argv[2]??12)
 assert(Number.isSafeInteger(count) && count>0 && count<=100)
@@ -15,9 +15,12 @@ const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-async-hmr-")))
 const warmup=3
 let server,socket
 try {
-  const app=fixture(root,"shelf",{"@evil-kt/stdlib":"2.5.0"},{platform:"browser",
-    compilerOptions:{freeCompilerArgs:["-Xir-per-file"]},output:{type:"library",stdlib:"@evil-kt/stdlib"}})
-  await install(root,"@evil-kt/stdlib",stdlib)
+  // Keep sources outside the .kjs directories ignored by the Vite watcher.
+  const modules=join(root,"node_modules/@evil-kt")
+  mkdirSync(modules,{recursive:true})
+  symlinkSync(join(import.meta.dirname,".."),join(modules,"kjs"),"dir")
+  const app=fixture(root,"shelf",{},{platform:"browser",
+    output:{type:"library"}})
   const source=i=>`@file:OptIn(kotlin.js.ExperimentalJsExport::class)
 import local.catalog.fetchBook
 @JsExport suspend fun title(): String = fetchBook(1.0).await().title + " ${i}"

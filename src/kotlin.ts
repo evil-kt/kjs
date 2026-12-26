@@ -16,14 +16,14 @@ export function suspendLambdaExports(tools: Toolchain) {
 
 export function compilerFlags(tools: Toolchain) {
   const c = tools.compilerOptions
-  const perFile = c.freeCompilerArgs?.includes("-Xir-per-file") ?? false
+  const perFile = tools.perFile ?? c.freeCompilerArgs?.includes("-Xir-per-file") ?? false
   const suspendLambdas = suspendLambdaExports(tools) &&
     !c.freeCompilerArgs?.some(v=>v.split("=")[0]==="-Xsuspend-lambda-exporting")
   const common = ["-target", c.target ?? "es2015", "-module-kind", c.moduleKind ?? "es",
     ...(c.languageVersion ? ["-language-version", c.languageVersion] : []),
     ...(c.apiVersion ? ["-api-version", c.apiVersion] : []),
     ...(suspendLambdas ? ["-Xsuspend-lambda-exporting"] : []),
-    ...(c.optIn ?? []).map(v => "-opt-in=" + v), ...(c.freeCompilerArgs ?? []).filter(v=>v!=="-Xir-per-file")]
+    ...(c.optIn ?? []).map(v => "-opt-in=" + v), ...(c.freeCompilerArgs ?? []).filter(v=>v!=="-Xir-per-file" && v!=="-Xir-per-module")]
   const frontend = tools.friends.length ? ["-Xfriend-modules=" + tools.friends.join(delimiter)] : []
   for (const [id, map] of Object.entries(tools.compilerPluginOptions)) {
     for (const [k, v] of Object.entries(map)) frontend.push("-P", `plugin:${id}:${k}=${v}`)
@@ -124,9 +124,8 @@ export async function compileKotlin(files: string[], name: string, work: string,
   if (extra.discoverOnly) return
   const klib = join(klibs, name + ".klib")
   if (extra.kind !== "klib" && extra.kind !== "check") {
-    // Whole-program Kotlin DCE also rewrites constructor and method names.
-    // Separately compiled modules need the unoptimized ABI on both sides.
-    const mode = tools.sharedStdlib ? (flags.perFile ? [] : ["-Xir-per-module"]) : ["-Xir-dce"]
+    // The final JS bundler owns reachability, including non-Kotlin callers.
+    const mode = tools.sharedStdlib && !flags.perFile ? ["-Xir-per-module"] : []
     compile("link", ["-Xir-produce-js", ...mode,
       ...flags.link, "-Xinclude=" + klib, "-ir-output-dir", out], [await jsBackend(tools),...tools.compiler].join(delimiter))
   }

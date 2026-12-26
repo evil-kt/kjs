@@ -1,3 +1,4 @@
+import { linkedOutput } from "./linked-output.mjs"
 import test from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
@@ -110,21 +111,21 @@ test("local records, TS callbacks, Vue brands, deferred members and single-pass 
   assert.ok(!calls.some(r=>["typescript","member","expand","dynamic"].includes(r.route)), JSON.stringify(calls))
   assert.ok(!calls.some(r => r.stage === "materialize"))
   assert.equal(hasProjection(path(".kjs/current/types.klib")), false)
-  const declarations = read(path("dist/types.d.mts"))
-  const js = read(path("dist/types.mjs"))
+  const declarations = linkedOutput(path("dist/types.d.mts"))
+  const js = linkedOutput(path("dist/types.mjs"))
   assert.doesNotMatch(js, /IrLinkageError|Shape_[0-9a-f]{24}/)
   assert.match(js, /\.greet\(name, 'ok'\)/)
   await compile()
   check()
   assert.ok(routes().every(r => r.stage === "resolve"))
   assert.equal(hasProjection(path(".kjs/current/types.klib")), false)
-  assert.equal(read(path("dist/types.d.mts")), declarations)
+  assert.equal(linkedOutput(path("dist/types.d.mts")), declarations)
   // Force every call, including the object constructor and nested hand-offs,
   // through TS. This checks the protocol in addition to the local rules.
   process.env.KJS_INFERENCE_MODE = "checker"
   await compile()
   check()
-  assert.equal(read(path("dist/types.d.mts")), declarations)
+  assert.equal(linkedOutput(path("dist/types.d.mts")), declarations)
   assert.ok(!routes().some(r => ["prepared", "local", "dynamic"].includes(r.route)))
   delete process.env.KJS_INFERENCE_MODE
   put("src/Bad.kt", `
@@ -319,7 +320,7 @@ test("string indices, callable records, literal events and rest arguments work w
       render(){return h(child,null,{default:(text,n)=>[h("b",text),h("i",String(n))]})}
     }))
     assert.equal(html,"<span>2</span>")
-    assert.doesNotMatch(read(path("dist/app.mjs")),/IrLinkageError|\.invoke\(/)
+    assert.doesNotMatch(linkedOutput(path("dist/app.mjs")),/IrLinkageError|\.invoke\(/)
   }
   await verify("erase")
   put("src/Spread.kt",`
@@ -378,8 +379,10 @@ test("declaration origins survive type argument transfer, named component views 
   put("kotlin.json",env)
   put("src/api.ts",read(path("src/api.ts"))+`
     import type * as V from "vue"
-    export declare function opts(): V.RendererOptions<Node,Element>
-    export declare function container(): Element
+    // ESM instantiates every static import, even those referenced only by
+    // an unused Kotlin function. Keep the type probes valid at runtime.
+    export function opts(): V.RendererOptions<Node,Element> {throw Error("unexpected renderer")}
+    export function container(): Element {throw Error("unexpected renderer")}
     const marker:unique symbol = Symbol("src")
     export interface Source<T> { readonly [marker]: true; label:string }
     export interface Target<T> { check(value:T, tag?:string): boolean; name:string }
@@ -695,7 +698,7 @@ test("on the local-only path: optional vs nullable, explicit type arguments, res
   const binary = unzipSync(readFileSync(path(".kjs/current/app.klib")))
   const index = JSON.parse(Buffer.from(binary["default/resources/kjs/projections.json"]).toString())
   assert.ok(index.symbols.some(s=>s.name.endsWith("exposed") && s.types.length))
-  assert.doesNotMatch(read(path("dist/app.mjs")), /KjsUndefined|KjsNullish|IrLinkageError/)
+  assert.doesNotMatch(linkedOutput(path("dist/app.mjs")), /KjsUndefined|KjsNullish|IrLinkageError/)
   put("tsconfig.json", {compilerOptions:{strict:true,exactOptionalPropertyTypes:true,noUnusedLocals:true},include:["src"]})
   put("src/App.kt", source + `
     fun bad() {

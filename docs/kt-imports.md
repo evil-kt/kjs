@@ -16,7 +16,7 @@ npm ci
 npm run dev
 ```
 
-模板复用[原书架](../examples/kvue-vite/src)，[替换应用入口并提取普通函数](../scripts/shelf-project.mjs)。[Vite 配置](../examples/kvue-vite/direct/vite.config.ts)注册一次 `kotlinJs()`。模板使用本地 npm 包提供的 KVUE 0.0.2 和 `@evil-kt/stdlib@2.5.0`，KVUE 源码未改动。
+模板复用[原书架](../examples/kvue-vite/src)，[替换应用入口并提取普通函数](../scripts/shelf-project.mjs)。[Vite 配置](../examples/kvue-vite/direct/vite.config.ts)注册一次 `kotlinJs()`。模板使用本地 npm 包提供的 KVUE 0.0.2 和 由 kjs 从 npm 获取的共享标准库，KVUE 源码未改动。
 
 [main.ts](../examples/kvue-vite/direct/src/main.ts) 直接导入两个 Kotlin 文件。它也展示了如何让普通 TypeScript 代码接收 Kotlin 模块更新。
 
@@ -39,13 +39,11 @@ if (import.meta.hot) {
 
 ## 接入已有工程
 
-在浏览器环境的 `kotlin.json` 中合并以下选项。保留已有的编译参数。共享标准库需要安装带 `./per-file` 子路径的新包，普通工程也可省略 `output.stdlib` 使用内联标准库。
+浏览器环境默认启用按文件输出和共享标准库。最小配置如下。
 
 ```json
 {
-  "platform": "browser",
-  "compilerOptions": { "freeCompilerArgs": ["-Xir-per-file"] },
-  "output": { "stdlib": "@evil-kt/stdlib" }
+  "platform": "browser"
 }
 ```
 
@@ -53,7 +51,7 @@ if (import.meta.hot) {
 
 ```ts
 import { defineConfig } from "vite"
-import { kotlinJs } from "kjs/vite"
+import { kotlinJs } from "@evil-kt/kjs/vite"
 
 export default defineConfig({ plugins: [kotlinJs()] })
 ```

@@ -19,7 +19,7 @@ const runtime=json(join(repo,"packages/stdlib/package.json"))
 const filename="evil-kt-stdlib-"+runtime.version+".tgz"
 const pairs=[
   [resolve(oldCli),resolve(oldStdlib)],
-  [join(repo,"release","kjs-"+cliVersion+".tgz"),join(repo,"release",filename)]
+  [join(repo,"release","evil-kt-kjs-"+cliVersion+".tgz"),join(repo,"release",filename)]
 ]
 const rows=[]
 for (const mode of ["inline","shared","files"]) {
@@ -31,13 +31,13 @@ for (const mode of ["inline","shared","files"]) {
       const manifest=join(root,"package.json")
       const pkg=json(manifest)
       cpSync(cli,join(root,"vendor/kjs.tgz"))
-      pkg.devDependencies.kjs="file:./vendor/kjs.tgz"
+      pkg.devDependencies["@evil-kt/kjs"]="file:./vendor/kjs.tgz"
       if (mode!=="inline") cpSync(stdlib,join(root,"vendor",filename))
       writeFileSync(manifest,JSON.stringify(pkg,null,2))
       const npm=(...args)=>execFileSync("npm",args,{cwd:root,env:{...process.env,NODE_PATH:""},encoding:"utf8"})
       npm("install","--ignore-scripts","--no-audit","--no-fund",...(process.env.KJS_OFFLINE==="1"?["--offline"]:[]))
       const lock=json(join(root,"package-lock.json")).packages
-      const libs=Object.entries(lock).filter(([name])=>name && !["node_modules/kjs","node_modules/"+runtime.name].includes(name))
+      const libs=Object.entries(lock).filter(([name])=>name && !["node_modules/@evil-kt/kjs","node_modules/"+runtime.name].includes(name))
         .map(([name,p])=>[name,p.version,p.integrity])
       const files=readdirSync(join(root,"src"),{recursive:true,withFileTypes:true})
         .filter(f=>f.isFile()).map(f=>relative(root,join(f.parentPath,f.name)))
@@ -51,7 +51,7 @@ for (const mode of ["inline","shared","files"]) {
       const chunks=readdirSync(assets).filter(n=>n.endsWith(".js")).map(n=>readFileSync(join(assets,n)))
       assert(chunks.length)
       for (const chunk of chunks) assert(!/IrLinkageError|__webpack_require__|virtual:kjs-api/.test(chunk.toString()))
-      rows.push({mode,cli:lock["node_modules/kjs"].version,js:chunks.length,
+      rows.push({mode,cli:lock["node_modules/@evil-kt/kjs"].version,js:chunks.length,
         raw:chunks.reduce((sum,c)=>sum+c.length,0),gzip:chunks.reduce((sum,c)=>sum+gzipSync(c).length,0),
         inputs:control})
     } finally {rmSync(root,{recursive:true,force:true})}

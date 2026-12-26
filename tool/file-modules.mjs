@@ -145,7 +145,9 @@ export function declarationLinks(split,runtime,save,files) {
   return function link(path,body) {
     if (!body) return body
     const imports=new Map(), refs=new Set(), local=new Set()
-    const file=parse(path,body)
+    // The owner may be an .export.mjs path. Parse its declaration text
+    // as TypeScript, including generic expressions in heritage clauses.
+    const file=parse(path.replace(/\.mjs$/,".d.mts"),body)
     for (const s of file.statements) {
       if (s.name) local.add(s.name.text)
       if (ts.isImportDeclaration(s)) for (const e of s.importClause?.namedBindings?.elements ?? []) local.add(e.name.text)
@@ -165,7 +167,7 @@ export function declarationLinks(split,runtime,save,files) {
       if (!source) throw Error("Ambiguous Kotlin type "+name+" in "+path+". Use @JsName to disambiguate it.")
       let target=source
       if (runtime && source.startsWith(stdlibDir)) {
-        if (name==="Pair") target=null
+        if (name==="Pair" || runtime.collectionViews && /^Kt(?:Mutable)?(?:Map|List|Set)$/.test(name)) target=null
         else {
           // A shared runtime can have a different set of collection types
           // than this link. Retain the compiler's exact brands and setters.
@@ -280,6 +282,51 @@ if (import.meta.hot) {
   import.meta.hot.accept(${JSON.stringify(source)}, next => {
     if (!next?.__kjsFileCell) return import.meta.hot.invalidate("Missing Kotlin component boundary")
     __kjsFileReplace(import.meta.hot,next.__kjsFileCell,next.__kjsFile,__kjsFileTick,${JSON.stringify(name)})
+  })
+}
+`
+}
+
+// A public component also reaches virtual:kotlin through its .export.mjs
+// adapter. Keep that ESM binding live without reloading the whole barrel.
+// Only accept the compiler's class-only adapter shape. Mixed public APIs
+// must propagate to their ordinary Vite importers.
+export function componentExports(code,path,implementation,names) {
+  const source=specifier(path,implementation)
+  const imported=new Set(), locals=new Set(), exports=[]
+  for (const s of parse(path,code).statements) {
+    if (ts.isImportDeclaration(s) && s.moduleSpecifier.text===source) {
+      const bindings=s.importClause?.namedBindings
+      if (!bindings || !ts.isNamedImports(bindings)) return code
+      for (const b of bindings.elements) imported.add(b.name.text)
+    } else if (ts.isVariableStatement(s) && !s.modifiers?.length &&
+               !(s.declarationList.flags & ts.NodeFlags.Const)) {
+      for (const d of s.declarationList.declarations) {
+        const init=d.initializer
+        if (!ts.isIdentifier(d.name) || !init || !ts.isCallExpression(init) || init.arguments.length ||
+            !ts.isIdentifier(init.expression) || !imported.has(init.expression.text)) return code
+        locals.add(d.name.text)
+      }
+    } else if (ts.isExportDeclaration(s) && !s.moduleSpecifier && s.exportClause && ts.isNamedExports(s.exportClause)) {
+      exports.push(...s.exportClause.elements)
+    } else return code
+  }
+  const classes=names.map(name=>name.split(".").at(-1))
+  const assignments=[]
+  for (const e of exports) {
+    const local=(e.propertyName ?? e.name).text
+    const index=classes.indexOf(e.name.text)
+    if (index<0 || !locals.has(local)) return code
+    assignments.push(local+" = update.getters["+index+"]()")
+  }
+  if (!assignments.length || assignments.length!==classes.length) return code
+  return code + `
+if (import.meta.hot) {
+  import.meta.hot.accept(${JSON.stringify(source)}, next => {
+    const update = next?.__kjsFile
+    if (!update || JSON.stringify(update.names) !== ${JSON.stringify(JSON.stringify(names))})
+      return import.meta.hot.invalidate("Kotlin component exports changed")
+    ${assignments.join("\n    ")}
   })
 }
 `

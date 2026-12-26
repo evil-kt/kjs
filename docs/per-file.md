@@ -18,16 +18,7 @@ npm run dev
 
 在浏览器中选择「在读」，搜索「海风」，打开「记录进度」，输入 197 并保留草稿。将 `src/ShelfHeader.kt` 中的 `"私人阅读空间"` 改为 `"edition 8".uppercase()`，或将 `src/BookCover.kt` 中处理副标题的表达式改为 `subtitle.uppercase() + " · 8"`。Vite 日志应显示对应组件的 `.mjs` 路径。检查新文案、筛选条件、搜索框、焦点和未保存的页码。可另外运行 `npm run check` 和 `npm run build`。
 
-仓库内的 [KVUE 示例](../examples/kvue-vite) 保留原配置。分文件模板使用相同的应用源码，额外安装本地 `@evil-kt/stdlib`，并将以下配置合并到 `kotlin.json` 的目标环境中。
-
-```json
-{
-  "output": { "stdlib": "@evil-kt/stdlib" },
-  "compilerOptions": { "freeCompilerArgs": ["-Xir-per-file"] }
-}
-```
-
-已有其他编译参数时将该开关追加到数组中。当前验证的组合为 Kotlin 2.5.0、ES2015、ESM 与 kjs 0.20.0-files.1。模板自带的 `@evil-kt/stdlib@2.5.0` 提供 `./per-file` 子路径，较早的同版本本地包需要换成新包。这个入口把分文件代码需要的延迟访问器连接到共享构造器。Vite 生产构建仍可裁剪未使用的标准库代码。
+仓库内的 [KVUE 示例](../examples/kvue-vite) 和分文件模板现在都默认按文件生成 ESM。Kotlin 2.5.0、ES2015 及以上目标通过 `@evil-kt/stdlib/per-file` 访问标准库构造器。最终的代码裁剪由 Vite 负责。迁移时删除 `output.stdlib`，无需手动添加 `-Xir-per-file`。详见[新版对照](../benchmarks/kvue-esm/README.md)。
 
 ## 从保存源码到组件重载
 

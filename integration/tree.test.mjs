@@ -17,9 +17,9 @@ function fixture(t,shelf=false) {
   const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-tree-")))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const src=join(root,"src"), out=join(root,".kjs/dev")
-  const options={name:"plain",platform:"browser",compilerOptions:{freeCompilerArgs:["-Xir-per-file"]}}
+  const options={name:"plain",platform:"browser"}
   if (shelf) {
-    stageShelf(root,true,true,true)
+    stageShelf(root,{direct:true})
     execFileSync("npm",["install","--ignore-scripts","--include=dev","--no-fund","--no-audit"],{cwd:root})
   } else {
     mkdirSync(src)

@@ -1,5 +1,5 @@
 import { defineConfig } from "vite"
-import { kotlinJs } from "kjs/vite"
+import { kotlinJs } from "@evil-kt/kjs/vite"
 
 export default defineConfig({
   plugins: [kotlinJs()],

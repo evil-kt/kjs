@@ -1,5 +1,5 @@
 {
-  "$schema": "./node_modules/kjs/schemas/kotlin.schema.json",
+  "$schema": "./node_modules/@evil-kt/kjs/schemas/kotlin.schema.json",
   "name": "consumer",
   "platform": "kotlin",
   "ksp": [],

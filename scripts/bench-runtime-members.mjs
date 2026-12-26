@@ -5,7 +5,6 @@ import assert from "node:assert/strict"
 import {appendFileSync,mkdirSync,mkdtempSync,realpathSync,rmSync} from "node:fs"
 import {join} from "node:path"
 import {gzipSync} from "node:zlib"
-import {extract} from "tar"
 import ts from "typescript"
 import {build} from "vite"
 import {kotlinJs} from "../tool/vite.mjs"
@@ -36,9 +35,9 @@ function members(code) {
 }
 try {
   const rows=[]
-  for (const shared of [false,true]) {
-    const mode=shared?"shared":"inline", root=join(tmp,mode)
-    stageShelf(root,shared)
+  for (const mode of ["module","file"]) {
+    const root=join(tmp,mode)
+    stageShelf(root,{module:mode==="module"})
     // Force the paths of interest even if the shelf UI later changes.
     appendFileSync(join(root,"src/Progress.kt"),`
 @OptIn(kotlin.js.ExperimentalJsExport::class)
@@ -50,16 +49,11 @@ try {
 }
 `)
     appendFileSync(join(root,"src/main.ts"),'\nimport { inspectPages } from "virtual:kotlin"\ndocument.title = inspectPages(location.search)\n')
-    if (shared) {
-      const cwd=join(root,"node_modules/@evil-kt/stdlib")
-      mkdirSync(cwd,{recursive:true})
-      await extract({cwd,file:join(root,"vendor/evil-kt-stdlib-2.5.0.tgz"),strip:1})
-    }
     const bundle=async minify=>{
       const result=await build({root,logLevel:"error",plugins:[kotlinJs()],build:{minify,write:false}})
       const chunks=result.output.filter(x=>x.type==="chunk")
-      const entries=chunks.flatMap(c=>c.moduleIds).filter(id=>id.endsWith("/@evil-kt/stdlib/dist/stdlib.mjs"))
-      assert.equal(entries.length,shared?1:0)
+      const entries=chunks.flatMap(c=>c.moduleIds).filter(id=>id.endsWith("/dist/stdlib.mjs"))
+      assert.equal(entries.length,1)
       assert.ok(!chunks.some(c=>c.code.includes("IrLinkageError")))
       return chunks.map(x=>x.code)
     }

@@ -134,3 +134,53 @@ test("TS projection workers use the environment types and bind objects and node:
     assert.throws(()=>check(bad),/Cannot find name|Property .* does not exist/)
   }
 })
+
+test("managed coroutine selection follows KLIB dependencies and keeps unrelated environments isolated", t=>{
+  const {root,config,put}=app(t)
+  put("base.json",{platform:"kotlin",coroutines:true,dependencies:[]})
+  const core={name:"core",include:["core/*.kt"],extends:"base.json",output:{type:"klib"}}
+  const main={name:"app",include:["app/*.kt"],platform:"browser",dependsOn:["core"]}
+  const other={name:"other",extends:"base.json",include:["other/*.kt"],coroutines:false}
+  config([main,core,other])
+  const graph=environmentsAt(root)
+  assert.deepEqual(graph.map(p=>[p.name,p.tools.coroutines]),[["core",true],["app",true],["other",false]])
+  assert.ok(graph.every(p=>!p.tools.packages.length))
+  assert.deepEqual(graph.map(p=>p.perFile),[false,true,true])
+  assert.deepEqual(graph.map(p=>p.tools.sharedStdlib?.name),[undefined,"@evil-kt/stdlib","@evil-kt/stdlib"])
+  config([core,{...main,coroutines:false}])
+  assert.throws(()=>environmentsAt(root),/disables coroutines required by core/)
+  for (const env of [{},{platform:"none"},{platform:"kotlin",compilerOptions:{version:"2.4.21"}},
+      {platform:"kotlin",compilerOptions:{target:"es5"}}]) {
+    config({...env,coroutines:true})
+    assert.throws(()=>projectAt(root),/coroutines requires/)
+  }
+  config({platform:"kotlin",coroutines:"latest"})
+  assert.throws(()=>projectAt(root),/coroutines.*boolean/)
+  config({platform:"none",output:{stdlib:"shared"}})
+  assert.throws(()=>projectAt(root),/output.stdlib has been removed/)
+})
+
+test("ESM links files to the standard library by default, leaving whole-program optimizations to the host",t=>{
+  const {root,config}=app(t)
+  for(const target of ["es2015","es2020"]) {
+    config({platform:"kotlin",compilerOptions:{target}})
+    const p=projectAt(root)
+    assert.equal(p.perFile,true)
+    assert.equal(p.tools.perFile,true)
+    assert.equal(p.tools.sharedStdlib.name,"@evil-kt/stdlib")
+    assert.ok(p.tools.sharedStdlib.perFile.endsWith("/dist/per-file.mjs"))
+  }
+  config({platform:"browser",compilerOptions:{freeCompilerArgs:["-Xir-per-module"]}})
+  const module=projectAt(root)
+  assert.equal(module.perFile,false)
+  assert.equal(module.tools.sharedStdlib.name,"@evil-kt/stdlib")
+  for (const type of ["klib","check"]) {
+    config({platform:"kotlin",output:{type}})
+    assert.equal(projectAt(root).tools.sharedStdlib,undefined)
+    assert.equal(projectAt(root).perFile,false)
+  }
+  for(const flag of ["-Xir-dce","-Xir-dce=true","-Xir-minimized-member-names"]) {
+    config({platform:"kotlin",compilerOptions:{freeCompilerArgs:[flag]}})
+    assert.throws(()=>projectAt(root),/JS bundler/)
+  }
+})

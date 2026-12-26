@@ -79,8 +79,8 @@ test("optional structured concurrency installed from npm",async t=>{
       fun child(parent: Job): Job = Job(parent)
     `)
     await lib.compile()
-    const app=fixture(join(root,"consumer"),"opt",{...deps,dispatcher:"1.0.0","@evil-kt/stdlib":"2.5.0"},
-      {platform:"browser",output:{type:"library",stdlib:"@evil-kt/stdlib",dir:"dist"}})
+    const app=fixture(join(root,"consumer"),"opt",{...deps,dispatcher:"1.0.0","@evil-kt/stdlib":"0.0.1-2.5.0"},
+      {platform:"browser",output:{type:"library",dir:"dist"}})
     await install(app.root,pkg,archive)
     await install(app.root,"@evil-kt/stdlib",stdlib)
     const producer=join(app.root,"node_modules/dispatcher")
@@ -112,9 +112,9 @@ test("optional structured concurrency installed from npm",async t=>{
     const sizes={}
     for(const mode of ["basic","unused","active"]) {
       const use=mode==="active"
-      const app=fixture(join(root,mode),"app",{"@evil-kt/stdlib":"2.5.0",...(mode==="basic"?{}:deps)},
-        {platform:"browser",compilerOptions:{freeCompilerArgs:["-Xir-per-file"]},
-          output:{type:"library",stdlib:"@evil-kt/stdlib"}})
+      const app=fixture(join(root,mode),"app",{"@evil-kt/stdlib":"0.0.1-2.5.0",...(mode==="basic"?{}:deps)},
+        {platform:"browser",
+          output:{type:"library"}})
       await install(app.root,"@evil-kt/stdlib",stdlib)
       if (mode!=="basic") await install(app.root,pkg,archive)
       app.put("src/Main.kt",`@file:OptIn(kotlin.js.ExperimentalJsExport::class)

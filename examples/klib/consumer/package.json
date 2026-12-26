@@ -8,5 +8,5 @@
     "@kjs-example/records": "file:./vendor/kjs-example-records-1.0.0.tgz",
     "@kjs-example/lookup": "file:./vendor/kjs-example-lookup-1.0.0.tgz"
   },
-  "devDependencies": { "kjs": "file:../../.." }
+  "devDependencies": { "@evil-kt/kjs": "file:../../.." }
 }

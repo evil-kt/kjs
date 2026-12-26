@@ -33,11 +33,11 @@ function entry(perFile) {
   `
 }
 
-for(const mode of ["shared module","shared per-file","inline per-file"]) test("Vite "+mode+" links Kotlin suspend exports and TS imports",async t=>{
+for(const mode of ["shared module","shared per-file","managed per-file"]) test("Vite "+mode+" links Kotlin suspend exports and TS imports",async t=>{
   const files=mode.endsWith("per-file"), shared=mode.startsWith("shared")
-  const app=fixture(temp(t),"shelf",shared?{"@evil-kt/stdlib":"2.5.0"}:{},{platform:"browser",
-    compilerOptions:{freeCompilerArgs:files?["-Xir-per-file"]:[]},
-    output:{type:"library",...(shared?{stdlib:"@evil-kt/stdlib"}:{})}})
+  const app=fixture(temp(t),"shelf",shared?{"@evil-kt/stdlib":"0.0.1-2.5.0"}:{},{platform:"browser",
+    compilerOptions:{freeCompilerArgs:files?[]:["-Xir-per-module"]},
+    output:{type:"library"}})
   if (shared) await install(app.root,"@evil-kt/stdlib",stdlib)
   app.put("src/catalog.ts",text(join(examples,"async-books/src/catalog.ts")))
   app.put("src/Main.kt",main)
@@ -47,7 +47,7 @@ for(const mode of ["shared module","shared per-file","inline per-file"]) test("V
   const bundle=await build({root:app.root,configFile:false,logLevel:"error",plugins:[kotlinJs()],
     build:{lib:{entry:input,formats:["es"]},write:false,minify:true}})
   const chunk=[bundle].flat().flatMap(b=>b.output).find(c=>c.isEntry)
-  assert.equal(chunk.moduleIds.filter(id=>id.endsWith("/@evil-kt/stdlib/dist/stdlib.mjs")).length,shared?1:0)
+  assert.equal(chunk.moduleIds.filter(id=>id.endsWith("/dist/stdlib.mjs")).length,1)
   app.put("built.mjs",chunk.code)
   const verify=`
     ${directCompletion}

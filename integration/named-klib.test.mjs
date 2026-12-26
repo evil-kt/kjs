@@ -22,7 +22,7 @@ test("TS named types and callable class operations survive npm and a KLIB-only b
   t.after(()=>rmSync(root,{force:true,recursive:true}))
   const npm=join(root,"node_modules"), runtime=join(npm,shared)
   mkdirSync(runtime,{recursive:true})
-  await extract({file:join(import.meta.dirname,"../examples/klib/consumer/vendor/evil-kt-stdlib-2.5.0.tgz"),cwd:runtime,strip:1})
+  await extract({file:join(import.meta.dirname,"../examples/klib/consumer/vendor/evil-kt-stdlib-0.0.1-2.5.0.tgz"),cwd:runtime,strip:1})
   const models=join(npm,"models")
   put(join(models,"package.json"),{name:"models",version:"1.0.0",type:"module",
     exports:{".":{types:"./index.d.mts",import:"./index.mjs"}}})
@@ -73,11 +73,11 @@ test("TS named types and callable class operations survive npm and a KLIB-only b
   const project=(base,name,dependencies)=> {
     put(join(base,"package.json"),{name,version:"1.0.0",type:"module",files:["dist"],
       exports:{".":{types:"./dist/"+name+".d.mts",import:"./dist/"+name+".mjs"}},
-      dependencies:{[shared]:"2.5.0",...dependencies},
+      dependencies:{[shared]:"0.0.1-2.5.0",...dependencies},
       kjs:{format:1,kotlin:"2.5.0",requires:["kotlin"],libraries:["./dist/"+name+".klib"]}})
     put(join(base,"kotlin.json"),{name,platform:["kotlin","es"],typescript:{fallback:"error"},
-      compilerOptions:{freeCompilerArgs:["-Xklib-relative-path-base="+base]},
-      output:{type:"library",dir:"dist",includeKlib:true,stdlib:shared}})
+      compilerOptions:{freeCompilerArgs:["-Xir-per-module","-Xklib-relative-path-base="+base]},
+      output:{type:"library",dir:"dist",includeKlib:true}})
   }
   project(dir,"books",{models:"1.0.0"})
   put(join(dir,"src/Books.kt"),`@file:OptIn(kotlin.js.ExperimentalJsExport::class)

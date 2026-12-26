@@ -1,6 +1,6 @@
 # 跨模块互操作与运行时
 
-适用于 kjs `0.35.0-exports.1`。在仓库根目录运行 `npm run test:interop` 可复现跨包、绑定插件、共享运行时和集合互操作的用例。`npm run bench:members` 单独构建书架样例，测量生产包。
+适用于 kjs `0.0.1`。在仓库根目录运行 `npm run test:interop` 可复现跨包、绑定插件、共享运行时和集合互操作的用例。`npm run bench:members` 单独构建书架样例，测量生产包。
 
 ## Kotlin 与本地 TS 互相引用
 
@@ -128,7 +128,7 @@ fun book(title: String) = jsObject(
 
 共享运行时要求同一物理模块。依赖树里另一份同版本的模块也会创建不同的类和单例。发现活动的 Kotlin 包引用另一份标准库时，诊断给出两侧清单和版本。常驻链接缓存随运行时内容变化失效，损坏的替换不会覆盖当前产物。可用的新版本进入新编译会话，普通 Kotlin 编辑继续复用 FIR 和 IR。
 
-[测量脚本](../scripts/bench-runtime-members.mjs)在临时副本里给 KVUE 书架增加 `ArrayList`、`HashMap`、`Regex.find` 和 `toLongOrNull` 调用。两组均使用 Kotlin 2.5.0 和 Vite 8。字节数只包含压缩后的 JS，gzip 按每个块分别计算。成员统计来自关闭压缩后的同一构建，排除构造器。
+[测量脚本](../scripts/bench-runtime-members.mjs)在临时副本里给 KVUE 书架增加 `ArrayList`、`HashMap`、`Regex.find` 和 `toLongOrNull` 调用。两组均使用 Kotlin 2.5.0 和 Vite 8。字节数只包含压缩后的 JS，gzip 按每个块分别计算。成员统计来自关闭压缩后的同一构建，排除构造器。以下是历史对照。当前脚本对比同一外部运行时的按模块和按文件输出。
 
 | 模式 | JS 字节 | gzip 字节 | ArrayList | HashMap | Long | Regex |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

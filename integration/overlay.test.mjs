@@ -11,7 +11,7 @@ import { stageShelf } from "../scripts/shelf-project.mjs"
 test("Vite serves a broken shelf, replays native diagnostics, and recovers from edits and exact undos",async t=>{
   const root = realpathSync(mkdtempSync(join(tmpdir(),"kjs overlay ")))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
-  stageShelf(root,true,true,true)
+  stageShelf(root,{direct:true})
   execFileSync("npm",["install","--include=dev","--ignore-scripts","--no-fund","--no-audit"],{cwd:root})
   const source = join(root,"src/HeaderTitle.kt"), api=join(root,"src/catalog.ts")
   const good = readFileSync(source,"utf8"), catalog=readFileSync(api,"utf8")

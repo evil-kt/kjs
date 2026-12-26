@@ -6,7 +6,7 @@
 
 用 `npm run pack:starter` 生成并解压 `release/kvue-vite-starter.tar.gz`，进入模板目录运行 `npm ci` 和 `npx kjs idea`，等待 KSP 和索引完成。也可以使用 `npx kjs idea /绝对路径/kotlin.json` 打开指定工程。无需启动 Vite 或配置 Gradle。
 
-插件只为已信任的 `kotlin.json` 工程和旧式 `package.json.kjs` 工程启动本地 `node_modules/kjs/tool/idea.mjs`。该程序读取 npm 包清单、执行配置启用的 KSP 处理器并启动项目专用的 TypeScript 6 推断服务。Kotlin 编译器插件在生成反向声明的编译进程运行。IDEA 索引 KLIB 与生成源码。新环境默认自动发现匹配的 npm 处理器和编译器插件。可用 `trustedPlugins` 限制允许执行的包。重新安装依赖后可以使用 **Tools → Sync kjs Project**。缺少 Node 时，在启动 IDEA 的环境中指定 `KJS_NODE` 绝对路径。
+插件只为已信任的 `kotlin.json` 工程和旧式 `package.json.kjs` 工程启动本地 `node_modules/@evil-kt/kjs/tool/idea.mjs`。该程序读取 npm 包清单、执行配置启用的 KSP 处理器并启动项目专用的 TypeScript 6 推断服务。Kotlin 编译器插件在生成反向声明的编译进程运行。IDEA 索引 KLIB 与生成源码。新环境默认自动发现匹配的 npm 处理器和编译器插件。可用 `trustedPlugins` 限制允许执行的包。重新安装依赖后可以使用 **Tools → Sync kjs Project**。缺少 Node 时，在启动 IDEA 的环境中指定 `KJS_NODE` 绝对路径。
 
 ## 从 Vite 跳转
 

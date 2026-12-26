@@ -8,12 +8,7 @@
   "exports": { ".": { "types": "./dist/lookup.d.mts", "import": "./dist/lookup.mjs" } },
   "types": "./dist/lookup.d.mts",
   "scripts": { "build": "kjs compile" },
-  "peerDependencies": { "@evil-kt/stdlib": "2.5.0" },
-  "peerDependenciesMeta": { "@evil-kt/stdlib": { "optional": true } },
-  "devDependencies": {
-    "kjs": "file:../../..",
-    "@evil-kt/stdlib": "file:../consumer/vendor/evil-kt-stdlib-2.5.0.tgz"
-  },
+  "devDependencies": { "@evil-kt/kjs": "file:../../.." },
   "kjs": {
     "format": 1,
     "kotlin": "2.5.0",

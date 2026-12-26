@@ -3,7 +3,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs"
 import { basename, join, relative } from "node:path"
 import { compile, developmentSession } from "./index.mjs"
 import { environmentsAt, matches, selectProject, sources } from "./project.mjs"
-import { componentModule, factoryModule } from "./file-modules.mjs"
+import { componentExports, componentModule, factoryModule } from "./file-modules.mjs"
 import { kotlinImports, importError } from "./imports.mjs"
 import { diagnostics } from "./diagnostics.mjs"
 import { editorMiddleware } from "./idea-navigation.mjs"
@@ -190,7 +190,7 @@ export function kotlinJs(options = {}) {
     },
     config: () => ({
       server: { watch: { ignored: ["**/.kjs/**", "**/.kjs-idea/**"] } },
-      optimizeDeps: { exclude: ["virtual:kotlin", "virtual:kjs-api", "virtual:kjs-linked", "virtual:kjs-hmr",
+      optimizeDeps: { exclude: ["@evil-kt/stdlib", "@evil-kt/kjs/stdlib", "virtual:kotlin", "virtual:kjs-api", "virtual:kjs-linked", "virtual:kjs-hmr",
         "virtual:kjs-file-hmr", "virtual:kjs-register", "virtual:kjs-components"] },
     }),
     configResolved(config) {
@@ -243,7 +243,7 @@ export function kotlinJs(options = {}) {
         if (!owners.length) throw Error("Kotlin file is outside the configured source sets: "+source)
         const p = owners.length === 1 ? owners[0] : options.env && owners.find(p=>p.name===options.env)
         if (!p) throw Error("Ambiguous Kotlin import "+id+" in "+owners.map(p=>p.name).join(", ")+". Select an env in kotlinJs({ env }).")
-        if (!p.perFile) throw Error("Direct .kt imports require -Xir-per-file in "+p.name)
+        if (!p.perFile) throw Error("Direct .kt imports require per-file ESM output in "+p.name)
         if (issues.failed(p) && !ready.has(p)) return "\0virtual:kjs-pending"
         await (builds.get(p) ?? rebuild(p,options.force))
         const entry = adapters.get(p).get(normalizePath(relative(p.root,source)))
@@ -289,7 +289,12 @@ export function kotlinJs(options = {}) {
     },
     transform(code,id) {
       const registration = registrations.get(id)
-      if (registration) return {code:`import "virtual:kjs-register/${registration}"\n`+code,map:null}
+      if (registration) {
+        const implementation=id.replace(/\.export\.mjs$/,".mjs")
+        const component=files.get(implementation)
+        if (component) code=componentExports(code,id,implementation,component.names)
+        return {code:`import "virtual:kjs-register/${registration}"\n`+code,map:null}
+      }
       const factory = factories.get(id)
       if (factory) return {code:factoryModule(code,id,factory),map:null}
       const target = files.get(id)

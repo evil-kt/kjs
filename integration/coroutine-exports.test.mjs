@@ -258,8 +258,8 @@ test("ES5 completes exported Unit directly and retains the internal result",asyn
 })
 
 test("only direct Unit exports need a newer shared promise helper",async t=>{
-  const app=fixture(temp(t),"compat",{"@evil-kt/stdlib":"2.5.0"},{
-    compilerPlugins:[],output:{type:"library",dir:"dist",stdlib:"@evil-kt/stdlib"}
+  const app=fixture(temp(t),"compat",{"@evil-kt/stdlib":"0.0.1-2.5.0"},{
+    compilerPlugins:[],output:{type:"library",dir:"dist"}
   })
   const path=join(await install(app.root,"@evil-kt/stdlib",stdlib),"package.json")
   const pkg=JSON.parse(readFileSync(path,"utf8"))
@@ -274,11 +274,11 @@ test("only direct Unit exports need a newer shared promise helper",async t=>{
   assert.equal(app.read("dist/compat.mjs"),previous)
 })
 
-for (const layout of ["shared","shared per-file","inline per-file"]) test(layout+" preserves the complete async public surface",async t=>{
+for (const layout of ["shared","shared per-file","managed per-file"]) test(layout+" preserves the complete async public surface",async t=>{
   const shared=layout.startsWith("shared")
-  const app=fixture(temp(t),"catalog",shared?{"@evil-kt/stdlib":"2.5.0"}:{},{
-    compilerOptions:{freeCompilerArgs:layout.endsWith("per-file")?["-Xir-per-file"]:[]},
-    output:{type:"library",dir:"dist",includeKlib:true,...(shared?{stdlib:"@evil-kt/stdlib"}:{})}
+  const app=fixture(temp(t),"catalog",shared?{"@evil-kt/stdlib":"0.0.1-2.5.0"}:{},{
+    compilerOptions:{freeCompilerArgs:layout.endsWith("per-file")?[]:["-Xir-per-module"]},
+    output:{type:"library",dir:"dist",includeKlib:true}
   })
   if(shared) await install(app.root,"@evil-kt/stdlib",stdlib)
   const model = "@JsExport class Book(val id:Int, val title:String)"
@@ -319,7 +319,8 @@ for (const layout of ["shared","shared per-file","inline per-file"]) test(layout
 
 test("independent npm consumers use only KLIB or only ESM and .d.mts for the same suspend exports",async t=>{
   const root=temp(t)
-  const producer=fixture(join(root,"producer"),"catalog")
+  const producer=fixture(join(root,"producer"),"catalog",{},{
+    compilerOptions:{freeCompilerArgs:["-Xir-per-module"]}})
   producer.put("src/Catalog.kt",library)
   await producer.compile()
   const [lib]=projectionLibraries([join(producer.root,"dist/catalog.klib")])
@@ -345,6 +346,7 @@ test("independent npm consumers use only KLIB or only ESM and .d.mts for the sam
     clients[name]=consumer
   }
   const js=clients.typescript
+  await install(js.root,"@evil-kt/stdlib",stdlib)
   assert.deepEqual(readdirSync(join(js.root,"node_modules/catalog/dist")).sort(),["catalog.d.mts","catalog.mjs"])
   tsCheck(js.put("client.mts",`
     import * as api from "catalog"

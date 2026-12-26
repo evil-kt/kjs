@@ -1,3 +1,4 @@
+import { linkedOutput } from "./linked-output.mjs"
 import test from "node:test"
 import assert from "node:assert/strict"
 import {copyFileSync,cpSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from "node:fs"
@@ -142,7 +143,7 @@ fun overloads() {
   mod.verify()
   assert.equal(mod.readingList().get("js").title,"JavaScript (90)")
   assert.equal(mod.readingList().get("js").title,"JavaScript (90)")
-  const dts=read(result.types)
+  const dts=linkedOutput(result.types)
   assert.match(dts,/KtMutableMap<string, number> & Map<string, number>/)
   assert.match(dts,/KtMutableSet<string> & Set<string>/)
   assert.match(dts,/readingList\(\): Map<string, Book>/)

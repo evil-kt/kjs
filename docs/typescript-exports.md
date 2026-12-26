@@ -1,6 +1,6 @@
 # 从 Kotlin 向 TypeScript 导出 jsinfer
 
-从 kjs `0.35.0-exports.1` 起，JS 和 TS 默认可见当前环境中可导出的 Kotlin 公共声明。一个 npm 包同时为三种消费者提供入口。Node 或打包工具读取 `.mjs`，TypeScript 6 读取 `.d.mts`，Kotlin 读取含投影索引的 `.klib`。运行 `npm run pack:klib` 并解压 `release/typescript-consumer.tar.gz` 后，在 `typescript-consumer` 目录运行 `npm ci` 和 `npm run demo` 即可看到 `Ada/4 KJS/7 editor`。
+从 kjs `0.0.1` 起，JS 和 TS 默认可见当前环境中可导出的 Kotlin 公共声明。一个 npm 包同时为三种消费者提供入口。Node 或打包工具读取 `.mjs`，TypeScript 6 读取 `.d.mts`，Kotlin 读取含投影索引的 `.klib`。运行 `npm run pack:klib` 并解压 `release/typescript-consumer.tar.gz` 后，在 `typescript-consumer` 目录运行 `npm ci` 和 `npm run demo` 即可看到 `Ada/4 KJS/7 editor`。
 
 从 0.19 起，这两个包也能通过 [@evil-kt/stdlib](shared-stdlib.md) 传递有 Kotlin 类身份的 `Pair`，并在另一个包里验证类型。
 

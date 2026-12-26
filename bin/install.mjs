@@ -5,16 +5,19 @@ import { basename, dirname, join, resolve } from "node:path"
 
 const env = process.env
 const read = path => JSON.parse(readFileSync(path, "utf8"))
-const declares = pkg => pkg.dependencies?.kjs || pkg.devDependencies?.kjs || pkg.optionalDependencies?.kjs
-function isTransitive(modules) {
+function dependsOn(pkg, name, kinds) {
+  return kinds.some(kind => Object.hasOwn(pkg[kind] ?? {}, name))
+}
+function isTransitive(modules, name) {
   for (const entry of readdirSync(modules)) {
-    if (entry.startsWith(".") || entry === "kjs") continue
+    if (entry.startsWith(".")) continue
     const children = entry.startsWith("@") ? readdirSync(join(modules, entry)).map(child => join(entry, child)) : [entry]
     for (const child of children) {
+      if (child === name) continue
       const path = join(modules, child, "package.json")
       if (!existsSync(path)) continue
       const pkg = read(path)
-      if (pkg.dependencies?.kjs || pkg.optionalDependencies?.kjs || pkg.peerDependencies?.kjs) return true
+      if (dependsOn(pkg, name, ["dependencies","optionalDependencies","peerDependencies"])) return true
     }
   }
   return false
@@ -22,16 +25,21 @@ function isTransitive(modules) {
 async function install() {
   if (!env.INIT_CWD || env.npm_config_global === "true" || env.KJS_SKIP_INSTALL === "1") return
   const home = resolve(import.meta.dirname, "..")
-  const modules = dirname(home)
-  if (basename(modules) !== "node_modules" || basename(home) !== "kjs") return
+  // npm can install a scoped package or an explicit alias. Use the name
+  // under node_modules when inspecting the consumer's dependency graph.
+  const parent = dirname(home)
+  const scoped = basename(parent).startsWith("@")
+  const modules = scoped ? dirname(parent) : parent
+  if (basename(modules) !== "node_modules") return
+  const name = scoped ? basename(parent)+"/"+basename(home) : basename(home)
   const root = realpathSync(env.INIT_CWD)
   const manifest = join(root, "package.json")
   if (!existsSync(manifest)) return
   const pkg = read(manifest)
-  if (pkg.name === "kjs" || pkg.kjs?.format) return
+  if (pkg.name === read(join(home,"package.json")).name || pkg.kjs?.format) return
   const existing = existsSync(join(root, "kotlin.json"))
-  if (!declares(pkg) && !(existing || (root === dirname(modules) && env.npm_command === "install" &&
-      !pkg.workspaces && !isTransitive(modules)))) return
+  if (!dependsOn(pkg,name,["dependencies","devDependencies","optionalDependencies"]) &&
+      !(root === dirname(modules) && env.npm_command === "install" && !pkg.workspaces && !isTransitive(modules,name))) return
   if (root !== dirname(modules) && !root.startsWith(dirname(modules) + "/")) return
   if (!existing && !(pkg.kjs && !pkg.kjs.platforms)) {
     const { initialize } = await import("../tool/init.mjs")

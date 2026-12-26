@@ -1,6 +1,6 @@
 # 拾页 · KVUE + Vite
 
-用 Node.js 22.14+ 和 npm 在 macOS 或 Linux 上运行。独立模板的 `vendor/` 内含 kjs 和 KVUE 本地 npm 包。共享版还包含 `@evil-kt/stdlib`。首次编译需要联网下载 Kotlin 工具链、私有 JRE 21 和 KSP 引擎，无需预装 Java、Kotlin、Gradle、Maven 或 Webpack。
+用 Node.js 22.14+ 和 npm 在 macOS 或 Linux 上运行。独立模板的 `vendor/` 内含 kjs 和 KVUE 本地 npm 包。共享版由 kjs 通过项目包管理器自动获取标准库。首次编译需要联网下载 Kotlin 工具链、私有 JRE 21 和 KSP 引擎，无需预装 Java、Kotlin、Gradle、Maven 或 Webpack。
 
 ```sh
 npm ci
@@ -71,15 +71,9 @@ internal fun formatLabel(text: String, suffix: String = "!"): String =
 
 启动前就有编译错误时，开发服务仍会启动，首次修复后页面自动加载。已打开的应用遇到函数体错误时会继续使用上一次成功编译的产物。若你使用的模板没有 `HeaderTitle.kt`，可以在 `ShelfHeader.kt` 内将字符串替换为未定义的函数调用。
 
-## 标准库模式
-
-仓库示例默认由 Kotlin 在生产构建中内联标准库。要体验共享版，在 kjs 仓库根目录运行 `npm run pack:shelf:shared`，解压 `release/kvue-vite-shared-starter.tar.gz`，进入 `kvue-vite-shared` 后运行上面的命令。两版使用相同的 Kotlin 和 TypeScript 源码。
-
-共享版在 `kotlin.json` 设置 `output.stdlib` 为 `@evil-kt/stdlib`，在 `package.json` 直接依赖对应的 npm 包。开发时应用和 KVUE 经同一份 ESM 转发到该包。生产包由 Vite 做 Tree Shaking。要在共享版上复测内联模式，可以删除 `output.stdlib` 后重启开发服务或重新构建。
-
 ## 按 Kotlin 文件生成 ESM
 
-`npm run pack:shelf:files` 在 kjs 仓库生成 `release/kvue-vite-files-starter.tar.gz`。解压后的 `kvue-vite-files` 已经启用共享标准库，并设置 `compilerOptions.freeCompilerArgs` 为 `["-Xir-per-file"]`。在该目录运行 `npm ci` 和 `npm run dev` 即可测试。
+默认配置按文件编译。应用和 KVUE 共用 `@evil-kt/stdlib`，Vite 负责生产包的 Tree Shaking。旧配置里的 `output.stdlib` 已移除。`npm run pack:shelf:files` 和 `npm run pack:shelf:shared` 保留为独立模板的兼容命令。
 
 在分文件版中，修改 `ShelfHeader.kt` 的渲染逻辑后，编译器只替换 `ShelfHeader.mjs`。Vite 终端显示接收更新的 `ShelfHeaderKVueGenerated.mjs`，浏览器调试日志会同时显示这两个路径。`shelf.mjs` 是稳定的导出入口。模块之间的依赖由 Vite 沿实际 ESM 导入跟踪，组件的替换使用 Vue HMR。修改接口或新增需要其他模块提供的导出可能导致重新编译与整页刷新。
 

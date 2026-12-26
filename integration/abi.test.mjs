@@ -40,7 +40,7 @@ function compiled(result,files) {
 
 test("shelf ABI edits, new JS exports and invalid callers are published as complete groups",async t=>{
   const {root,out,read,write,snapshot}=project(t)
-  stageShelf(root,true,true,true)
+  stageShelf(root,{direct:true})
   execFileSync("npm",["install","--include=dev","--no-fund","--no-audit","--ignore-scripts"],{cwd:root})
   const session=developmentSession(root)
   try {
@@ -112,8 +112,7 @@ test("an inferred return propagates to a fixed signature, overloads are reselect
   const {root,write,current,snapshot}=project(t)
   mkdirSync(join(root,"src"))
   writeFileSync(join(root,"package.json"),'{"name":"plain","type":"module"}')
-  writeFileSync(join(root,"kotlin.json"),JSON.stringify({name:"plain",platform:"browser",
-    compilerOptions:{freeCompilerArgs:["-Xir-per-file"]}}))
+  writeFileSync(join(root,"kotlin.json"),JSON.stringify({name:"plain",platform:"browser"}))
   const producer=`package model
 internal fun item() = "sample"
 internal fun render(x: Any): String = "any:" + x.toString()`

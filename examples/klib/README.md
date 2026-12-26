@@ -4,7 +4,7 @@
 
 每个包包含 `package.json` 和 `dist/` 下的 `.klib`、`.mjs`、`.d.mts`。三个文件均由一次 `kjs compile` 生成。包中没有 Kotlin 源码和手写声明。
 
-两个库在不同目录各自编译。`records.entry` 创建 Kotlin `Pair`，`lookup.isEntry` 执行 Kotlin 的 `is Pair<*, *>`，`lookup.entryRank` 读取数值。两份 ESM 都依赖 [@evil-kt/stdlib](../../docs/shared-stdlib.md)，TypeScript 应用只安装一个实例。
+两个库在不同目录各自编译。`records.entry` 创建 Kotlin `Pair`，`lookup.isEntry` 执行 Kotlin 的 `is Pair<*, *>`，`lookup.entryRank` 读取数值。两个示例为了只发布一个业务 ESM，显式使用 `-Xir-per-module`，仍共用 [`@evil-kt/stdlib`](../../docs/shared-stdlib.md)。`npm run demo:klib` 与 IDEA 示例只通过 kjs 获取标准库。`npm run demo:ts` 和 `pack:klib` 另行验证完全没有 kjs 的纯 TypeScript 消费端，在临时目录安装相同版本的独立运行时。
 
 | 消费端 | 使用的文件 | 期望输出 |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ npm run test:idea:klib
 
 在已安装 IDEA 2026.3 的机器上，`npm run idea:klib` 会在独立目录打开配套的 Kotlin 消费端。修改过上游后，先用 `npm run pack:klib` 刷新两个本地包。
 
-要复测 Vite 的最终体积，执行 `npm run bench:stdlib -- --pack`。解压 `release/stdlib-vite.tar.gz` 后，在 `stdlib-vite` 中运行 `npm ci` 和 `npm run bench`。三组对照使用相同的 [TypeScript 入口](vite/compare.ts)，详见[运行说明](vite/README.md)。
+要复测 Vite 的最终体积，执行 `npm run bench:stdlib -- --pack`。解压 `release/stdlib-vite.tar.gz` 后，在 `stdlib-vite` 中运行 `npm ci` 和 `npm run bench`。两组对照使用相同的 [TypeScript 入口](vite/compare.ts)，详见[运行说明](vite/README.md)。
 
 ## 在仓库外使用
 

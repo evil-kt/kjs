@@ -18,11 +18,11 @@ test("Vite links the native store and the resident compiler keeps its declaratio
   cpSync(join(demo,"src"),join(root,"src"),{recursive:true})
   const runtime=join(root,"node_modules/@evil-kt/stdlib")
   mkdirSync(runtime,{recursive:true})
-  await extract({file:join(repo,"examples/klib/consumer/vendor/evil-kt-stdlib-2.5.0.tgz"),cwd:runtime,strip:1})
+  await extract({file:join(repo,"examples/klib/consumer/vendor/evil-kt-stdlib-0.0.1-2.5.0.tgz"),cwd:runtime,strip:1})
   const json=(name,obj)=>writeFileSync(join(root,name+".json"),JSON.stringify(obj))
-  json("package",{name:"book-store",type:"module",dependencies:{"@evil-kt/stdlib":"2.5.0"}})
+  json("package",{name:"book-store",type:"module",dependencies:{"@evil-kt/stdlib":"0.0.1-2.5.0"}})
   json("kotlin",{...JSON.parse(read(join(demo,"kotlin.json"))),platform:"browser",
-    compilerOptions:{freeCompilerArgs:["-Xir-per-file"]},output:{type:"library",stdlib:"@evil-kt/stdlib"}})
+    output:{type:"library"}})
   const entry=join(root,"src/entry.ts")
   writeFileSync(entry,`import { demo,edit } from "./Main.kt"
 import BookStore from "./store.js"

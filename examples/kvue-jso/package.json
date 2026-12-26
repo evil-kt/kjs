@@ -11,5 +11,5 @@
     "@icecreamqaq/kvue": "file:../kvue-vite/vendor/icecreamqaq-kvue-0.0.2.tgz",
     "vue": "3.5.44"
   },
-  "devDependencies": { "kjs": "file:../.." }
+  "devDependencies": { "@evil-kt/kjs": "file:../.." }
 }

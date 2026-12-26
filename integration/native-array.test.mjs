@@ -105,10 +105,10 @@ test("Kotlin lists have native array identity and retain Kotlin semantics",async
   mkdirSync(dir,{recursive:true})
   await extract({file:join(root,"evil-kt-stdlib-2.5.0.tgz"),cwd:dir,strip:1})
   let previous
-  for (const mode of ["inline","shared","files"]) await t.test(mode,async t=>{
+  for (const mode of ["shared","files"]) await t.test(mode,async t=>{
     json("kotlin.json",{name:"arrays",platform:"kotlin",compilerPlugins:mode==="files"?["kjs"]:[],
-      compilerOptions:{freeCompilerArgs:mode==="files"?["-Xir-per-file"]:[]},
-      output:{type:"library",dir:"dist",stdlib:mode!=="inline"?shared:undefined}})
+      compilerOptions:{freeCompilerArgs:mode==="files"?[]:["-Xir-per-module"]},
+      output:{type:"library",dir:"dist"}})
     const {js,klib}=await compileProject(root)
     assert.equal(libraryRuntime(klib).abi,nativeAbi)
     const m=await import(pathToFileURL(js).href+"?"+mode)
@@ -151,8 +151,8 @@ test("Kotlin lists have native array identity and retain Kotlin semantics",async
     assert.equal(m.read(strings,3),undefined)
     assert.throws(()=>m.frozen().push(4),TypeError)
     for (const proxy of [true,false]) assert.deepEqual(await observe(m,proxy),await observe(null,proxy))
-    if (mode==="inline") {
-      assert.match(readFileSync(js,"utf8"),/class ArrayList extends Array/)
+    if (mode==="files") {
+      assert.doesNotMatch(readFileSync(js,"utf8"),/class ArrayList extends Array/)
       await t.test("50,000 mixed operations and large self-insertion",()=>checkMutations(m))
     }
   })

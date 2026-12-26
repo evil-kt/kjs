@@ -55,7 +55,7 @@ import node.path.basename as fileName
   for (const perFile of [false,true]) {
     const dir = perFile ? "out-files" : "out-module"
     put("kotlin.json",{name:"demo",platform:"node",output:{type:"library",dir},
-      compilerOptions:{freeCompilerArgs:perFile ? ["-Xir-per-file"]:[]}})
+      compilerOptions:{freeCompilerArgs:perFile?[]:["-Xir-per-module"]}})
     await compileProject(root)
     const result = execFileSync(process.execPath,["--input-type=module","-e",
       "import { display } from './"+dir+"/demo.mjs'; console.log(display())"],{cwd:root,encoding:"utf8"})

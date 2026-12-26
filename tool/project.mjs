@@ -28,6 +28,8 @@ function compilerSettings(platform, env) {
   }
   for (const key of ["optIn", "freeCompilerArgs"]) strings(compiler[key], key)
   for (const arg of compiler.freeCompilerArgs ?? []) {
+    if (/^-Xir-(?:dce(?:-|=|$)|minimized-member-names(?:=|$)|per-(?:file|module)=)/.test(arg))
+      throw Error("Managed JS linker argument "+arg+". Leave tree shaking and name minification to the JS bundler.")
     if (/^(?:@|-{1,2}(?:Xplugin|Xcompiler-plugin|P|libraries|ir-output-dir|ir-output-name|Xinclude|Xfriend-modules|Xir-produce-\S+|Xallow-kotlin-package)(?:=|$))/.test(arg)) {
       throw new Error("Managed compiler argument cannot be overridden: " + arg)
     }
@@ -66,10 +68,15 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
   const kind = enumValue("output.type", config.output?.type ?? "library", ["library", "application", "klib", "check"])
   const platform = resolvePlatforms(root, pkg, legacy ? ["browser"] : config.platform ?? [])
   const compiler = compilerSettings(platform, config)
-  const perFile = compiler.freeCompilerArgs?.includes("-Xir-per-file") ?? false
-  if (perFile && (compiler.moduleKind !== "es" || compiler.target === "es5" ||
-    compiler.freeCompilerArgs.includes("-Xir-per-module"))) throw Error("-Xir-per-file requires ESM, ES2015+ and no -Xir-per-module")
-  const sharedStdlib = config.output?.stdlib && resolveStdlib(root, pkg, config.output.stdlib, compiler, kind, platform.names)
+  const args = compiler.freeCompilerArgs ?? []
+  const esm = compiler.moduleKind === "es" && compiler.target !== "es5"
+  const linked = kind === "library" || kind === "application"
+  const moduleOutput = args.includes("-Xir-per-module")
+  if (args.includes("-Xir-per-file") && (!esm || moduleOutput))
+    throw Error("-Xir-per-file requires ESM, ES2015+ and no -Xir-per-module")
+  const perFile = linked && esm && !moduleOutput
+  const sharedStdlib = linked && esm && platform.names.includes("kotlin")
+    ? resolveStdlib(root, pkg, compiler, perFile) : undefined
   if (kind === "application" && !config.compilerOptions?.main) compiler.main = "call"
   const lists = {}
   for (const k of ["dependencies", "ksp", "compilerPlugins", "plugins", "trustedPlugins", "dependsOn", "friends"]) {
@@ -77,13 +84,13 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
   }
   const options = { ...lists, kotlin: compiler.version, platforms: platform.names, compilerPlugins: lists.compilerPlugins?.filter(id => id !== "kjs") }
   const packages = resolveKotlinPackages(root, pkg, legacy ? undefined : options, inspect)
-  verifyRuntimeGraph(sharedStdlib,packages)
+  if (!sharedStdlib?.managed) verifyRuntimeGraph(sharedStdlib,packages)
   const compilerPluginOptions = {}
   for (const [id, opts] of Object.entries(record(config.compilerPluginOptions ?? {}, "compilerPluginOptions"))) {
     if (!/^[\w.-]+$/.test(id)) throw new Error("Invalid compiler plugin id " + id)
     compilerPluginOptions[id] = stringMap(opts, id)
   }
-  const tools = { sharedStdlib, runtime: config.runtime ?? "managed", kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
+  const tools = { projectRoot:root, perFile, sharedStdlib, coroutines:config.coroutines, runtime: config.runtime ?? "managed", kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
     ksp: legacy ? config.ksp : undefined, packages, platforms: platform.names,
     libraries: config.libraries, platformLibraries: platform.libraries, compilerOptions: compiler,
     kspOptions: stringMap(config.kspOptions, "kspOptions"), compilerPluginOptions, projection: config.compilerPlugins === undefined ||
@@ -170,6 +177,14 @@ export function environmentsAt(path, { dev = false, inspect = false, aliases } =
       if (!dep || dep.kind === "check") throw new Error("Unknown or check-only dependency " + name + " of " + p.name)
       visit(dep)
       p.dependencies = [...new Set([...p.dependencies, ...dep.dependencies, dep])]
+    }
+    // A KLIB is not a fat archive. Its dependents need the same coroutine
+    // libraries at link time, even when they import no coroutine API directly.
+    const needsCoroutines = p.dependencies.find(dep => dep.tools.coroutines)
+    if (needsCoroutines) {
+      if (p.config.coroutines === false) throw Error(p.name+" disables coroutines required by "+needsCoroutines.name)
+      p.tools.coroutines = true
+      validateVersions(p.tools)
     }
     p.tools.moduleLibraries = p.dependencies.map(dep => dep.klib)
     if (new Set(p.dependencies.map(dep => dep.module)).size !== p.dependencies.length || p.dependencies.some(dep => dep.module === p.module)) {

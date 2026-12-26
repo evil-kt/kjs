@@ -78,3 +78,25 @@ test("KLIB consumers report nested duplicate or incompatible runtime identities"
       /Shared runtime conflict.*books@1.0.0.*books\/node_modules/.test(e.message))
   }
 })
+
+test("managed libraries must resolve the same physical standard library",t=>{
+  const root=mkdtempSync(join(tmpdir(),"kjs-managed-"))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const owner="@evil-kt/stdlib"
+  function install(dir) {
+    const base=join(dir,"node_modules",owner)
+    mkdirSync(base,{recursive:true})
+    const manifest=join(base,"package.json")
+    writeFileSync(manifest,JSON.stringify({name:owner,version:"0.0.1-2.5.0"}))
+    const runtime={name:owner,version:"0.0.1-2.5.0"}
+    return {...runtime,manifest,managed:true}
+  }
+  const runtime=install(root)
+  const dir=join(root,"node_modules/books")
+  mkdirSync(dir)
+  const lib={name:"books",version:"1.0.0",manifest:join(dir,"package.json")}
+  writeFileSync(lib.manifest,JSON.stringify({peerDependencies:{[owner]:"0.0.1-2.5.0"}}))
+  verifyRuntimeGraph(runtime,[lib])
+  install(dir)
+  assert.throws(()=>verifyRuntimeGraph(runtime,[lib]),/Shared runtime conflict in books/)
+})

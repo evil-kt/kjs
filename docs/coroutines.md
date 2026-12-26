@@ -70,7 +70,7 @@ console.assert(result === undefined)
 - **JS 到 Kotlin**。kjs 给 Kotlin 生成的挂起函数值添加不可枚举的 `Symbol.for("dev.kjs.suspend.v1")` 标记，原生 Kotlin 调用继续传递当前协程上下文。JS 回调只接收声明的参数，包括显式的扩展接收者。实际调用前只求值一次回调和各个参数。`startCoroutine` 和 `createCoroutine` 也支持这条路径，后者等到 `resume` 才执行回调。
 - **完成与异常**。JS 函数可以同步抛错或返回拒绝的 Promise。普通 Error 保留对象身份。Kotlin 协程运行时用空值表示无异常，因此回调抛出或拒绝 `null`、`undefined` 时，kjs 会将原值保存在错误的 `reason` 上。`suspend () -> Unit` 在 Kotlin 内部忽略 JS 的完成值并恢复为 `Unit`。
 
-Kotlin 2.4.21 和 2.5.0 都验证了零参、单参、双参、函数引用和延迟启动。[导出用例](../integration/coroutine-exports.test.mjs)还覆盖内联与共享标准库、按文件模式和独立 npm 消费端。[Vite 用例](../integration/coroutine-vite.test.mjs)运行热更新前后的真实模块。使用默认 ES2015 目标即可导出挂起 Lambda，传统 ES5 状态机仍受 Kotlin 编译器的导出限制。
+Kotlin 2.4.21 和 2.5.0 都验证了零参、单参、双参、函数引用和延迟启动。[导出用例](../integration/coroutine-exports.test.mjs)还覆盖共享运行时的两种输出布局与独立 npm 消费端。[Vite 用例](../integration/coroutine-vite.test.mjs)运行热更新前后的真实模块。使用默认 ES2015 目标即可导出挂起 Lambda，传统 ES5 状态机仍受 Kotlin 编译器的导出限制。
 
 ### Unit 的完成时序
 
@@ -78,7 +78,7 @@ Kotlin 2.4.21 和 2.5.0 都验证了零参、单参、双参、函数引用和�
 
 [时序检查](../integration/coroutine-fixture.mjs)在独立的 Node 进程里观察 Promise 的构造、原始解析参数和 JS 入口返回的对象。对只挂起一次、由 `queueMicrotask` 恢复的函数，旧版调用方在第二个嵌套微任务之后恢复，新版在两个微任务之间恢复。函数体主动发起的请求或等待仍有各自的调度。[异步书架](../examples/async-books/run.mjs)用可控的 JS 回调复现了这个顺序。
 
-使用内联标准库时，重新链接即可。使用 [`@evil-kt/stdlib`](shared-stdlib.md) 时，请安装本轮重新打包的共享运行时，确认其中的 `kjsStdlib.unitCompletion` 为 `1`。标准库 KLIB 和类型声明未改变。
+[共享标准库](shared-stdlib.md)支持直接完成 Unit。更新 kjs 后重新链接即可。旧式独立包需要具备 `kjsStdlib.unitCompletion: 1`。
 
 ## 事件回调
 
@@ -108,13 +108,18 @@ FIR 先按 TS 参数类型分析 Lambda。遇到已经解析到的挂起调用�
 
 ## 可选的结构化并发
 
-在仓库根目录运行 `npm run pack:coroutines`。将 `release/evil-kt-coroutines-1.10.2-kjs.1.tgz` 复制到目标项目后执行以下命令。
+在需要 `Job`、`CoroutineScope` 或 `Flow` 的 `kotlin.json` 环境里启用 `coroutines`。只需安装 kjs，`dependencies` 数组可以留空。
 
-```sh
-npm install ./evil-kt-coroutines-1.10.2-kjs.1.tgz
+```json
+{
+  "platform": "browser",
+  "coroutines": true
+}
 ```
 
-[可选包](../packages/coroutines)匹配 Kotlin 2.5.0 和 kjs 原生集合 ABI。保持 `kotlin` 平台启用。如果 `kotlin.json` 显式列出了 `dependencies`，加入 `@evil-kt/coroutines`。KLIB 和校验值由制包端提供，消费端沿用普通 npm 依赖发现。包内包含 kotlinx.coroutines 1.10.2、atomicfu 0.26.1、DOM 兼容库和 kjs 适配代码。DOM KLIB 用于满足上游依赖，不会改变项目选择的 TS 全局环境。
+kjs 0.0.1 选择 `@evil-kt/coroutines@0.0.1-1.10.2`，支持 Kotlin 2.5.0 的原生集合 ABI 和 ES2015 及以上目标。制包时按[锁文件](../packages/coroutines/artifacts.lock.json)获取 kotlinx.coroutines 1.10.2、atomicfu 0.26.1 和 Kotlin DOM 兼容库 2.5.0，并编译[适配层](../packages/coroutines/src)。应用运行 `kjs setup`、编译或导入 IDEA 时，kjs 通过[包管理器](npm-release.md#项目如何取包)下载这个 npm 包，校验并合入四个 KLIB。DOM KLIB 不改变项目选择的 TS 全局环境。缓存齐备后可用 `kjs compile --offline`。
+
+同一编译图按 KLIB 模块名和摘要去重，内容冲突会报错。通过 `dependsOn` 引用启用协程的环境会自动继承依赖，显式关闭会给出冲突提示。独立环境默认关闭。消费另一个 npm 包中的协程 KLIB 时，也要在最终应用启用 `coroutines`。`kjs env` 可以核对各环境的选择。
 
 ```kotlin
 import dev.kjs.coroutines.*

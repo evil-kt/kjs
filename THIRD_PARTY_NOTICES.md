@@ -28,7 +28,7 @@ The [records and lookup examples](examples/klib) include code from the Kotlin/JS
 
 ## Kotlin/JS runtime
 
-The CLI and the local `@evil-kt/stdlib` package include a rebuild of the
+The `@evil-kt/stdlib` package includes a rebuild of the
 [Kotlin 2.5.0 standard library](https://github.com/JetBrains/kotlin/tree/v2.5.0/libraries/stdlib).
 Copyright JetBrains s.r.o. and Kotlin contributors. Apache License 2.0.
 The [source lock](compiler/stdlib/sources.json) lists supplemental files
@@ -37,12 +37,11 @@ LinkedHashMap, HashSet and LinkedHashSet. It also changes array type checks,
 Map and Set factories, collection views and their JS bindings.
 See the [runtime notice](packages/stdlib/NOTICE).
 
-## Optional coroutine package
+## Optional coroutine libraries
 
-The [coroutine package](packages/coroutines) bundles unmodified Kotlin/JS
-libraries. Its [artifact lock](packages/coroutines/artifacts.lock.json)
-records their SHA-256 digests. The [notice](packages/coroutines/NOTICE) and
-Apache License 2.0 are included in the tarball.
+The `@evil-kt/coroutines` npm package includes these unmodified Kotlin/JS
+libraries, the compiled kjs adapters and the [notice](packages/coroutines/NOTICE).
+The [artifact lock](packages/coroutines/artifacts.lock.json) records their upstream digests.
 
 | Component | Source | License |
 | --- | --- | --- |

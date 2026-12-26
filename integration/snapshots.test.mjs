@@ -21,7 +21,7 @@ test("the resident TS worker pins a working generation while FIR changes declara
   const lock=put("package-lock.json",{lockfileVersion:3,version:"1.0.0"})
   const settings=put("base.json",{compilerOptions:{strict:true}})
   put("tsconfig.json",{extends:"./base.json",include:["src/**/*.ts"]})
-  put("kotlin.json",{name:"books",platform:"browser",compilerOptions:{freeCompilerArgs:["-Xir-per-file"]}})
+  put("kotlin.json",{name:"books",platform:"browser"})
   const original="export interface Book { title:string }"
   const dep=put("external/books.d.ts",original)
   const api=`import type { Book } from "../external/books.js"
@@ -87,8 +87,7 @@ test("Vite tracks a type-only input outside the source roots and restores its la
   const schema=join(root,"schema/profile.d.ts")
   const declaration="export interface Profile { address:{ postal:{ code:string } } }"
   writeFileSync(join(root,"package.json"),JSON.stringify({name:"sample",type:"module"}))
-  writeFileSync(join(root,"kotlin.json"),JSON.stringify({name:"sample",platform:"browser",
-    compilerOptions:{freeCompilerArgs:["-Xir-per-file"]}}))
+  writeFileSync(join(root,"kotlin.json"),JSON.stringify({name:"sample",platform:"browser"}))
   writeFileSync(schema,declaration.replace("code:string","code:"))
   writeFileSync(join(root,"src/api.ts"),`import type {Profile} from "../schema/profile.js"
 export function fetchUser():Profile { return {address:{postal:{code:"ok"}}} as unknown as Profile }`)

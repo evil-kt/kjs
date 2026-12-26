@@ -21,12 +21,12 @@ const summary = values => {
   return {samples:values.length, median:(sorted[Math.floor((sorted.length-1)/2)]+sorted[Math.floor(sorted.length/2)])/2,
     p90:sorted[Math.ceil(sorted.length*.9)-1], min:sorted[0], max:sorted.at(-1)}
 }
-const modes = process.argv.includes("--files") || (live && process.argv[3] === "file") ? ["shared","file"] : ["inline","shared"]
+const modes = ["module","file"]
 const tmp = realpathSync(mkdtempSync(join(tmpdir(),"kjs-shelf-")))
 function prepare(mode) {
   assert.ok(modes.includes(mode))
   const root = join(tmp,mode)
-  stageShelf(root,mode!=="inline",mode==="file")
+  stageShelf(root,{module:mode==="module"})
   execFileSync("npm",["install","--no-fund","--no-audit","--ignore-scripts"],{cwd:root,stdio:"inherit"})
   const p = projectAt(root,{dev:true})
   assert.ok(p.hmr)
@@ -67,7 +67,7 @@ function snapshot(app) {
   }))
 }
 function validate(app) {
-  const {p,mode} = app
+  const {p} = app
   if (p.perFile) {
     const files = snapshot(app)
     assert.ok(files.size>10)
@@ -78,8 +78,7 @@ function validate(app) {
     return files
   }
   const contents = read(join(p.output,splitStdlib))
-  if (mode === "shared") assert.equal(contents,'export * from "@evil-kt/stdlib";\n')
-  else assert.ok(contents.length > 10000)
+  assert.equal(contents,'export * from "@evil-kt/stdlib";\n')
   assert.doesNotMatch(read(p.types),/__kjs|class Pair|KtMutableMap|KtMutableList/)
   const v = revision(read(p.js))
   assert.equal(Object.keys(v.components).length,6)
@@ -87,7 +86,7 @@ function validate(app) {
 }
 const pause = ms=>new Promise(resolve=>setTimeout(resolve,ms))
 async function browser(app) {
-  const port = Number(process.argv[5] ?? (app.mode==="shared" ? 5292 : 5291))
+  const port = Number(process.argv[5] ?? (app.mode==="module" ? 5292 : 5291))
   const server = await createServer({root:app.root,plugins:[kotlinJs()],server:{host:"127.0.0.1",port,strictPort:true}})
   const terminal = createInterface({input:process.stdin,output:process.stdout})
   try {
@@ -130,25 +129,22 @@ function sizes(chunks) {
   const buffers = chunks.map(c=>Buffer.from(c.code ?? c.source))
   return {bytes:buffers.reduce((n,b)=>n+b.length,0), gzip:buffers.reduce((n,b)=>n+gzipSync(b).length,0)}
 }
-async function production(app,reference) {
-  const mode = reference ? "reference" : app.mode
+async function production(app) {
+  const mode = app.mode
   const runtime=app.p.tools.sharedStdlib
   const start=performance.now()
   const result=await build({
     root:app.root, logLevel:"error", plugins:[kotlinJs()],
-    resolve:reference ? {alias:{[runtime.name]:reference}} : {},
     build:{write:false}
   })
   const chunks = result.output.filter(c=>c.type==="chunk")
   assert.ok(chunks.length)
   const ids=chunks.flatMap(c=>c.moduleIds)
-  const runtimes=ids.filter(id=>id.endsWith("/@evil-kt/stdlib/dist/stdlib.mjs")||id===reference)
-  assert.deepEqual(runtimes, runtime ? [reference??runtime.js] : [])
+  const runtimes=ids.filter(id=>id.endsWith("/dist/stdlib.mjs"))
+  assert.deepEqual(runtimes,[realpathSync(runtime.js)])
   for (const chunk of chunks) {
     assert.ok(!/virtual:kjs-api|__kjsRevision|__kjsComponents/.test(chunk.code),mode+" includes a development binding")
-    // The unprocessed reference registers IrLinkageError itself, even
-    // though no user code calls it. Check both real production bundles.
-    if (!reference) assert.ok(!chunk.code.includes("IrLinkageError"),mode+" includes a linkage error")
+    assert.ok(!chunk.code.includes("IrLinkageError"),mode+" includes a linkage error")
     for (const id of [...chunk.imports,...chunk.dynamicImports]) assert.ok(chunks.some(c=>c.fileName===id))
   }
   const styles=sizes(result.output.filter(c=>c.fileName.endsWith(".css")))
@@ -157,22 +153,15 @@ async function production(app,reference) {
   const length=filter=>modules.filter(([id])=>filter(id)).reduce((n,[,data])=>n+data.renderedLength,0)
   return {mode, js:js.bytes, gzip:js.gzip, css:styles.bytes, cssGzip:styles.gzip, total:total.bytes,totalGzip:total.gzip,
     modules:runtimes.length, stdlibRendered:length(id=>runtimes.includes(id)),
-    appRendered:length(id=>id.endsWith("/.kjs/current/shelf.mjs")), buildMs:Math.round(performance.now()-start)}
+    appRendered:length(id=>id.includes("/.kjs/current/")), buildMs:Math.round(performance.now()-start)}
 }
 async function compare(apps) {
-  const [inline,shared]=apps
-  assert.equal(inline.header,shared.header)
-  assert.equal(inline.original,shared.original)
+  const [module,files]=apps
+  assert.equal(module.header,files.header)
+  assert.equal(module.original,files.original)
   const prod = []
   if (!process.argv.includes("--updates-only")) {
     for (const app of apps) prod.push(await production(app))
-    // This reference is the exact unprocessed ESM used to make the installed
-    // runtime. It is an input to this comparison only, never to the starter.
-    if (!shared.p.perFile) {
-      execFileSync(process.execPath,[join(repo,"packages/stdlib/pack.mjs"),tmp,"--reference"],{cwd:repo})
-      prod.push(await production(shared,join(tmp,"reference.mjs")))
-      assert.ok(prod[1].gzip < prod[2].gzip)
-    }
     console.table(prod)
     assert.equal(new Set(prod.map(r=>r.css)).size,1)
   }
@@ -191,7 +180,7 @@ async function compare(apps) {
     for (const kind of ["text","logic","cover"]) {
       for (let i=0;i<=count;i++) {
         // Exclude one warmup and alternate the order to reduce scheduling bias.
-        for (const app of i%2 ? apps : [shared,inline]) {
+        for (const app of i%2 ? apps : [files,module]) {
           const start=performance.now()
           const {member}=edit(app,kind,i)
           const result=await app.session.build({})
@@ -210,8 +199,7 @@ async function compare(apps) {
             assert.deepEqual(dependencies,[member+".mjs"])
             assert.deepEqual(result.update.changed,["shelf."+member])
             if (kind!=="text") assert.equal(stats.emitted,"kotlin_shelf/shelf/"+member+".mjs")
-          } else if (app.mode==="shared") assert.deepEqual(dependencies,[])
-          else assert.ok(dependencies.every(f=>f===splitStdlib))
+          } else assert.deepEqual(dependencies,[])
           assert.equal(read(result.types),app.types)
           const next=snapshot(app)
           checkUpdate(app.prev,next,member)
@@ -244,7 +232,7 @@ async function compare(apps) {
 }
 
 try {
-  if (live) await browser(prepare(process.argv[3] ?? "shared"))
+  if (live) await browser(prepare(process.argv[3] ?? "file"))
   else await compare(modes.map(prepare))
 } finally {
   rmSync(tmp,{recursive:true,force:true})

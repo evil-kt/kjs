@@ -1,3 +1,4 @@
+import { linkedOutput } from "./linked-output.mjs"
 import assert from "node:assert/strict"
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -14,17 +15,17 @@ test("source property names, descriptors, aliasing and Kotlin data class behavio
   const json=(key,value)=>writeFileSync(join(root,key+".json"),JSON.stringify(value))
   const dir=join(root,"node_modules",name)
   mkdirSync(dir,{recursive:true})
-  await extract({file:join(import.meta.dirname,"../examples/klib/consumer/vendor/evil-kt-stdlib-2.5.0.tgz"),cwd:dir,strip:1})
+  await extract({file:join(import.meta.dirname,"../examples/klib/consumer/vendor/evil-kt-stdlib-0.0.1-2.5.0.tgz"),cwd:dir,strip:1})
   const src=join(root,"src/Objects.kt")
   mkdirSync(join(root,"src"))
   copyFileSync(join(import.meta.dirname,"native/Objects.kt"),src)
-  json("package",{name:"props",dependencies:{[name]:"2.5.0"}})
+  json("package",{name:"props",dependencies:{[name]:"0.0.1-2.5.0"}})
   for (const [target,shared] of [["es2015",false],["es2015",true],["es2020",false]]) {
-    await t.test(target+(shared?" shared":" inline+DCE"),async()=>{
-      json("kotlin",{name:"props",platform:"kotlin",compilerOptions:{target},output:{type:"library",stdlib:shared?name:undefined}})
+    await t.test(target+(shared?" module":" per-file"),async()=>{
+      json("kotlin",{name:"props",platform:"kotlin",compilerOptions:{target,freeCompilerArgs:shared?["-Xir-per-module"]:[]},output:{type:"library"}})
       const {js,types}=await compileProject(root)
       const m=await import(pathToFileURL(js).href+"?target="+target+"&shared="+shared)
-      const dts=readFileSync(types,"utf8")
+      const dts=linkedOutput(types)
       assert.match(dts,/\blabel\b/)
       assert.match(dts,/export declare class LocalBook/)
       assert.match(dts,/export declare class ShelfItem/)

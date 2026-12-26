@@ -4,7 +4,8 @@ import { basename, dirname, join, relative, sep } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics } from "../lib/bindings.js"
 import { inspectLibrary } from "../lib/packages.js"
-import { provision } from "../lib/toolchain.js"
+import { provision, provisionLibraries } from "../lib/toolchain.js"
+import { runtimeLock } from "../lib/runtime-packages.js"
 import { nativeKey } from "../lib/native-stdlib.js"
 import { projectApi } from "./api.mjs"
 import { typeContext } from "./typescript.mjs"
@@ -88,6 +89,8 @@ export function fingerprint(project, kotlin, api) {
     "tool/infer.mjs", "tool/service.mjs", "tool/snapshots.mjs", "tool/type-ir.mjs", "tool/declaration-facts.mjs", "tool/type-wire.mjs", "tool/ksp.mjs", "tool/api.mjs", "tool/compile.mjs",
     "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/Promise.kt", "tool/Interop.kt", "compiler/overlay/Overlay.kt", "compiler/overlay/CoroutineBoundary.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
     ...readdirSync(new URL("../compiler/fir/", import.meta.url)).filter(f => f.endsWith(".kt")).sort().map(f => "compiler/fir/" + f),
+    "lib/runtime-packages.js",
+    ...(runtimeLock ? ["lib/runtime.lock.json"] : project.tools.coroutines ? ["packages/coroutines/artifacts.lock.json","packages/coroutines/src/Streams.kt","packages/coroutines/src/Tasks.kt"] : []),
     "tool/hmr.mjs", "tool/file-modules.mjs", ...(project.hmr ?
       ["compiler/dev/Incremental.kt", "compiler/dev/Resident.kt", "compiler/dev/FirWorkspace.kt", "compiler/dev/Contract.kt",
         "compiler/dev/FileEmitter.kt", "compiler/dev/SourceAbi.kt", "compiler/dev/MemberHmr.kt", "tool/incremental.mjs", "tool/literals.mjs"] : [])]) {
@@ -163,7 +166,7 @@ async function emitLocalApi(p, out) {
   const multiple = Object.keys(input).length > 1
   const es = p.tools.compilerOptions.moduleKind === "es"
   const bundle = await rolldown({
-    cwd: p.root, input, preserveEntrySignatures:"strict",
+    cwd: p.root, input, treeshake:false, preserveEntrySignatures:"strict",
     plugins: entries ? [{
       name:"kjs:local-api",
       resolveId(id,importer) {
@@ -241,6 +244,8 @@ export function dependencyProject(p) {
 }
 
 export async function compileEnvironment(p, force = false, watch) {
+  // JS bindings can import the standard library on the very first build.
+  await provisionLibraries(p.tools)
   const { kotlin, scripts } = importSources(p)
   mkdirSync(p.cache, { recursive: true })
   const api = projectApi(p,undefined,{watch})

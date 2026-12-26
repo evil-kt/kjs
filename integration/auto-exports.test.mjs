@@ -1,3 +1,4 @@
+import { linkedOutput } from "./linked-output.mjs"
 import assert from "node:assert/strict"
 import test from "node:test"
 import {mkdtempSync,readFileSync,writeFileSync,cpSync,realpathSync,rmSync,mkdirSync} from "node:fs"
@@ -108,7 +109,7 @@ const mismatch:number=identity("test")
 `)
   const result=await build()
   const api=await import(pathToFileURL(result.js))
-  const dts=readFileSync(result.types,"utf8")
+  const dts=linkedOutput(result.types)
   assert.match(dts,/interface Row/)
   assert.doesNotMatch(dts,/\b(hidden|helper|local|secret|audit|token|internalApi|privateApi|jsinfer)\b/)
   for(const key of ["helper","secret","Hidden","internalApi","privateApi","local","token","label","Row"])
@@ -139,7 +140,9 @@ const mismatch:number=identity("test")
 })
 
 test("an npm producer does not re-export its automatic JS API from a KLIB consumer",async t=>{
-  const {build,put,root}=fixture(t)
+  // Keep the producer's own ESM URLs distinct from the downstream
+  // link of its KLIB. Entry query strings do not refresh nested imports.
+  const {build,put,root}=fixture(t,{output:{type:"library",dir:"producer-dist"}})
   put("src/Producer.kt",`package lib
 class Entry(val title:String)
 fun read() = Entry("library")
@@ -148,7 +151,7 @@ fun info()=dev.kjs.jsObject("title" to read().title)
 suspend fun write() {}
 val id=8`)
   const source=await build()
-  const producer=await import(pathToFileURL(source.js))
+  const producer=await import(pathToFileURL(join(root,"producer-dist/books.mjs")))
   assert.equal(producer.info().title,"library")
   assert.equal(producer.unused(),99)
   put("node_modules/model/package.json",{name:"model",version:"1.0.0",kjs:{format:1,libraries:["./model.klib"]}})
@@ -160,14 +163,14 @@ fun info()=lib.info()
 suspend fun save()=lib.write()`)
   for (const perFile of [false,true]) {
     put("kotlin.json",{name:"app",include:["app/*.kt"],platform:["kotlin","es"],
-      compilerOptions:{freeCompilerArgs:perFile?["-Xir-per-file"]:[]}})
+      compilerOptions:{freeCompilerArgs:perFile?[]:["-Xir-per-module"]}})
     const target=await build()
     const api=await import(pathToFileURL(target.js).href+"?files="+perFile)
     assert.deepEqual(Object.keys(api).sort(),["info","read","save"])
     assert.equal(api.read(),"library8")
     assert.equal(api.info().title,"library")
     assert.equal(await api.save(),undefined)
-    assert.doesNotMatch(readFileSync(target.types,"utf8"),/\b(unused|write|Entry|id|jsinfer)\b/)
+    assert.doesNotMatch(linkedOutput(target.types),/\b(unused|write|Entry|id|jsinfer)\b/)
   }
 })
 

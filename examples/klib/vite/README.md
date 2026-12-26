@@ -9,11 +9,10 @@ npm run demo
 npm run bench
 ```
 
-`npm run bench` 使用 Vite 构建同一个 `src/compare.ts` 三次，将三个自包含的 ES 模块写入 `dist/`，分别执行并报告压缩前后的字节数。示例已含预编译的三个本地 npm 包，无需 kjs、JDK 或 Gradle。
+`npm run bench` 使用 Vite 构建同一个 `src/compare.ts` 两次，将两个自包含的 ES 模块写入 `dist/`，分别执行并报告压缩前后的字节数。示例已含预编译的三个本地 npm 包，无需 kjs、JDK 或 Gradle。
 
 | 模式 | 使用的产物 | 预期输出 |
 | --- | --- | --- |
-| embedded | 两个各自内联标准库的业务模块 | Ada 7 false |
 | reference | 两个独立 npm 包及裁剪转换前的共享运行时 | Ada 7 true |
 | shared | 普通 npm 解析，使用已支持 Tree Shaking 的共享运行时 | Ada 7 true |
 

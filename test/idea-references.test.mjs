@@ -19,7 +19,7 @@ function fixture(t, direct=true) {
     return path
   }
   put("package.json",'{"name":"test","type":"module","dependencies":{"vue":"3.5.44"}}')
-  put("kotlin.json",JSON.stringify({name:"books",platform:"browser",compilerOptions:{freeCompilerArgs:direct?["-Xir-per-file"]:[]}}))
+  put("kotlin.json",JSON.stringify({name:"books",platform:"browser",compilerOptions:{freeCompilerArgs:direct?[]:["-Xir-per-module"]}}))
   const entries=direct ? {"src/Book.kt":"Book.export.mjs"} : {}
   const names = 'export declare class Book { get title(): string; get pages(): number }\nexport declare function current():Book'
   const types=put(".kjs-idea/books.d.mts",direct ? 'export * from "./Book.export.mjs"' : names)

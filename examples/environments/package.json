@@ -6,6 +6,6 @@
     "build": "kjs compile",
     "start": "node dist/cli.mjs"
   },
-  "devDependencies": { "kjs": "file:../.." },
+  "devDependencies": { "@evil-kt/kjs": "file:../.." },
   "kjs": { "platforms": { "host": "./host.json" } }
 }

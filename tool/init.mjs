@@ -12,8 +12,8 @@ export function initialize(root, options = {}) {
   const version = options.version || legacy?.kotlin || versions.kotlin
   validateVersions({ kotlin: version })
   const config = {
-    $schema: existsSync(join(root, "node_modules/kjs/schemas/kotlin.schema.json")) ?
-      "./node_modules/kjs/schemas/kotlin.schema.json" : relative(root, resolve(import.meta.dirname, "../schemas/kotlin.schema.json")),
+    $schema: existsSync(join(root, "node_modules/@evil-kt/kjs/schemas/kotlin.schema.json")) ?
+      "./node_modules/@evil-kt/kjs/schemas/kotlin.schema.json" : relative(root, resolve(import.meta.dirname, "../schemas/kotlin.schema.json")),
     name: legacy?.module ?? "app",
     platform: options.platform ?? (legacy ? "browser" : "kotlin"),
     compilerOptions: { version },

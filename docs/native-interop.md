@@ -4,17 +4,17 @@
 
 ## 运行时选择
 
-项目使用 Kotlin 2.5.0、ES2015 或 ES2020 并引入 Kotlin 标准库时，内联链接使用 kjs 的 `kjs-js-collections-v2`。ES2015 ESM 可通过 `output.stdlib` 选择匹配的 `@evil-kt/stdlib`。同一个 KLIB 生成内联代码、共享 ESM 和按文件入口。共享模式下各模块使用同一个构造器。两个独立内联包仍各有自己的接口元数据。Kotlin 2.4.21 和 ES5 继续使用上游实现。没有 `kotlin` 平台时不注入标准库。
+Kotlin 2.5.0 的 ES2015 和 ES2020 ESM 输出统一使用 `@evil-kt/stdlib` 提供的 `kjs-js-collections-v2`。按文件和按模块输出的业务代码使用同一组构造器。Kotlin 2.4.21 和 ES5 继续使用上游实现。没有 `kotlin` 平台时不注入标准库。
 
 ### 重建与升级
 
 1. `npm run test:array:probe` 用未修改的 Kotlin 2.5.0 运行 [NativeArrayList](../experiments/native-array/NativeArrayList.kt)。原始产物已有 `class NativeArrayList extends Array` 和 Kotlin 接口元数据。原始 `is Array<*>` 返回 true，原生 `slice` 遵循子类的 species，因此需要调整平台实现。
-2. `npm run build:cli` 后运行 `node scripts/prepare-stdlib.mjs`。[构建器](../src/native-stdlib.ts)按 [sources.json](../compiler/stdlib/sources.json) 拉取 Maven Central 的 JS 源码归档和 JetBrains/kotlin 对应 tag 下的 40 个文件，逐个验证 SHA-256。只需 Node 和受管 JRE。常规 `npm pack` 的 prepack 钩子将 KLIB 和摘要放进 CLI 包，安装后可直接使用。源码缓存可通过 `KJS_CACHE` 定位。
+2. `npm run build:cli` 后运行 `node scripts/prepare-stdlib.mjs`。[构建器](../src/native-stdlib.ts)按 [sources.json](../compiler/stdlib/sources.json) 拉取 Maven Central 的 JS 源码归档和 JetBrains/kotlin 对应 tag 下的 40 个文件，逐个验证 SHA-256。只需 Node 和受管 JRE。`npm run pack:npm` 将 KLIB、共享 ESM、按文件入口和声明放进独立的 `@evil-kt/stdlib` 构件，CLI 锁定版本和摘要。源码缓存可通过 `KJS_CACHE` 定位。
 3. `npm run pack:stdlib` 从该 KLIB 生成 ESM、按文件适配器、声明与校验清单。`npm run pack:klib` 更新独立 npm 示例的三份 vendor 归档。编译器、补丁或布局变化后须同步更新。运行 `npm run test:stdlib`、`npm run test:array`、`npm run test:collections`、`npm run test:objects` 和 `npm run test:files`。
 4. 升级时对照上游 `libraries/stdlib/build.gradle.kts`、JS KLIB 的 `default/manifest` 和 `default/ir/strings.knt`。核对编译选项、语言特性、文件数量和源集布局，更新源码锁、路径和补丁。2.5.0 有 430 个文件，四个源集。Maven 源码包缺少 web 与非 JVM 共享源码和部分内建声明，且提供了 JVM 版本的 Enum。必须恢复原始路径顺序，防止 Long 的首次使用早于类初始化。保留打包器的初始化检查。
 5. 二进制契约改变时提升 `abi`。编译时将 `kjs_stdlib_abi` 写进生产者 KLIB，消费端在链接前校验。标准库还携带输入摘要 `kjs_stdlib_source`，源码和编译器变化会使库路径、标记库、编译指纹和常驻会话失效。共享包校验每份产物的完整性。
 
-[双包打包脚本](../scripts/klib.mjs)会在生产者各自安装 CLI 和共享标准库之后，检查两份标准库 KLIB 逐字节一致。Kotlin 消费示例安装 CLI 及两个业务包，在最终链接时使用 CLI 自带的标准库。TypeScript 消费示例直接安装共享运行时和两个业务包。两种消费方式需要的文件不同。
+[双包打包脚本](../scripts/klib.mjs)默认复用 kjs 的共享标准库。在纯 TS 兼容测试中，脚本会在生产者各自安装 CLI 和独立标准库之后，检查两份标准库 KLIB 逐字节一致。Kotlin 消费示例安装 CLI 及两个业务包，在最终链接时使用 CLI 解析的标准库。TypeScript 消费示例直接安装共享运行时和两个业务包。两种消费方式需要的文件不同。
 
 `0.32.0-collections.1` 替换五个集合实现，移除三个旧的内部哈希存储文件，加入键与迭代支持、JS 访问函数和工厂标记。四个源集合计仍为 430 个文件。编译器使用按内容隔离的 KLIB 缓存，重新打包时只替换发布目录中的文件，正在运行的编译器可继续读原来的 KLIB。
 

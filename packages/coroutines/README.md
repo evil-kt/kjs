@@ -2,7 +2,7 @@
 
 Optional structured concurrency for kjs on Kotlin 2.5.0. This package supplies JS KLIBs for kotlinx.coroutines 1.10.2, atomicfu 0.26.1, Kotlin DOM API compatibility and kjs adapters. The Kotlin/JS linker owns the JavaScript output. No install scripts, compiler plugins or global scopes are required.
 
-Build with `npm run pack:coroutines` in the kjs repository. Install the resulting local tarball in the consuming project and enable the Kotlin platform. If `kotlin.json` explicitly lists dependencies, include `@evil-kt/coroutines`. Import `kotlinx.coroutines.await` for cancellable waiting on a shared promise.
+Enable `"coroutines": true` in a `kotlin.json` environment that includes the Kotlin platform. kjs fetches the exact package version using the project package manager, verifies the prebuilt KLIBs and links each one once. Import `kotlinx.coroutines.await` for cancellable waiting on a shared promise.
 
 ```kotlin
 import dev.kjs.coroutines.*

@@ -93,12 +93,12 @@ export async function openIdeaProject(root, send, additions, messages) {
     const required = new Set(active.flatMap(p => p.dependencies))
     for (const dep of graph) if (required.has(dep)) await compileEnvironment({ ...dep, outputDir: undefined })
     for (const p of active) {
+      const tools = await provision(p.tools)
       const { kotlin, scripts } = importSources(p, { allowEmpty: true, idea:true, additions })
       const candidates = messages ? referenceSources(p,scripts) : []
       const reverse = ["library","application"].includes(p.kind) && p.tools.compilerOptions.generateDts &&
         [...new Set([...scripts,...candidates])].some(f => /virtual:kotlin|\.kt["']/.test(readFileSync(f, "utf8")))
       const api = projectApi(p, undefined, {idea:true})
-      const tools = await provision(p.tools)
       const scratch = join(work, p.name + "-build")
       mkdirSync(scratch)
       const components = prepareInputs(p, api, tools, scratch, false, kotlin)

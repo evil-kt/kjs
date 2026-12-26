@@ -115,6 +115,22 @@ export function treeShakeableStdlib(source) {
         if (redundantPolyfill(expr)) { replace(s,""); polyfills++ }
         continue
       }
+      // Exported collection interfaces have static conversion helpers.
+      // Emit each fresh namespace as a single object literal so an external
+      // bundler can see that initialization has no unrelated side effects.
+      if (ts.isBinaryExpression(expr) && expr.operatorToken.kind===ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(expr.left) && ts.isIdentifier(expr.left.expression) &&
+          /^Kt(?:Mutable)?(?:List|Map|Set)_\d+$/.test(expr.left.expression.text) &&
+          /^fromJs(?:Array|Map|Set)$/.test(expr.left.name.text) && ts.isIdentifier(expr.right)) {
+        const previous=file.statements[file.statements.indexOf(s)-1]
+        const decls=previous && ts.isVariableStatement(previous) && previous.declarationList.declarations
+        const init=decls && decls.length===1 && decls[0].initializer
+        check(init && ts.isObjectLiteralExpression(init) && !init.properties.length &&
+          decls[0].name.getText(file)===expr.left.expression.text,"collection namespace initializer")
+        replace(init,"{ "+expr.left.name.text+": "+expr.right.text+" }")
+        replace(s,"")
+        continue
+      }
       const key = effectOwner(expr)
       if (key) {
         check(classes.has(key) && !assigned.size, "metadata owner " + key)

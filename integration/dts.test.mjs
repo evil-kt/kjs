@@ -1,3 +1,4 @@
+import { linkedOutput } from "./linked-output.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { gzipSync } from "node:zlib"
@@ -11,6 +12,7 @@ import { installConsumer, stageConsumer, stageTypeScript } from "../scripts/klib
 import { developmentSession } from "../tool/index.mjs"
 import { openIdeaProject } from "../tool/idea.mjs"
 import { locate } from "../lib/packages.js"
+import { runtimeVersions } from "../lib/toolchain.js"
 
 const read = path => readFileSync(path,"utf8")
 const write = (path, data) => writeFileSync(path,typeof data === "string" ? data : JSON.stringify(data))
@@ -21,7 +23,7 @@ test("the same two npm tarballs support TypeScript 6 and Kotlin in unrelated pro
   const root = realpathSync(mkdtempSync(join(tmpdir(),"kjs export tests-")))
   t.after(() => rmSync(root,{recursive:true,force:true}))
   const app = join(root,"kotlin")
-  const { vendor } = stageConsumer(app)
+  const { vendor } = stageConsumer(app,{standaloneRuntime:true})
   const client = join(root,"typescript")
   stageTypeScript(client,vendor)
   installConsumer(client)
@@ -29,7 +31,7 @@ test("the same two npm tarballs support TypeScript 6 and Kotlin in unrelated pro
   const invoke = (cwd, ...args) => execFileSync(process.execPath,args,{cwd,encoding:"utf8",stdio:"pipe"})
 
   await t.test("no kjs, compiler, KLIB, path mappings or producer sources on the TS side", () => {
-    assert.ok(!existsSync(join(client,"node_modules/kjs")))
+    assert.ok(!existsSync(join(client,"node_modules/@evil-kt/kjs")))
     assert.ok(!existsSync(join(client,"kotlin.json")))
     assert.match(invoke(client,tsc,"--version"),/Version 6\./)
     const runtime = join(client,"node_modules/@evil-kt/stdlib/dist")
@@ -79,7 +81,7 @@ test("the same two npm tarballs support TypeScript 6 and Kotlin in unrelated pro
     for (const module of ["records","lookup"]) {
       const pkg = join(modules,"@kjs-example",module)
       const dep = JSON.parse(read(join(pkg,"package.json")))
-      assert.equal(dep.peerDependencies["@evil-kt/stdlib"],"2.5.0")
+      assert.equal(dep.peerDependencies["@evil-kt/stdlib"],runtimeVersions.stdlib)
       assert.ok(!existsSync(join(pkg,"node_modules/@evil-kt/stdlib")))
       assert.equal(join(locate(pkg, "@evil-kt/stdlib"),"dist/stdlib.mjs"),installed)
     }
@@ -162,11 +164,11 @@ inspect({ label: "name" })
 getProfile().card.name
 `
     write(ts,caller)
-    const cli = join(app,"node_modules/kjs/bin/kjs.mjs")
+    const cli = join(app,"node_modules/@evil-kt/kjs/bin/kjs.mjs")
     const compile = () => invoke(app,cli,"compile")
     try { compile() } catch(e) { throw Error(e.stderr + "\n" + e.stdout) }
     const output = join(app,"dist/consumer.d.mts")
-    const valid = read(output)
+    const valid = linkedOutput(output)
     assert.doesNotMatch(valid,leaks)
     assert.doesNotMatch(valid,/\b(?:preset|kotlinProfile|hidden)\b/)
     assert.match(valid,/function run\(\): string/)
@@ -174,7 +176,7 @@ getProfile().card.name
     const idea = await openIdeaProject(app,event => events.push(event))
     try {
       assert.deepEqual(events.map(e=>e.event), ["model","types"], events.at(-1)?.message)
-      assert.equal(read(events.at(-1).path),valid)
+      assert.equal(linkedOutput(events.at(-1).path),valid)
     } finally { await idea.close() }
     assert.match(compile(),/cache hit/)
     assert.equal(invoke(app,"run.mjs").trim(),"Ada/4 KJS/7")
@@ -184,11 +186,11 @@ getProfile().card.name
       console.log(api.inspect(profile.user).label, api.echo(profile.card).code, api.users()[0].meta.rank, api.maybe(false))`).trim(),"Ada KJS 3 null")
     write(ts,caller + "getProfile().user.meta.rank = 'oops'\n")
     assert.throws(compile,/TS2322/)
-    assert.equal(read(output),valid)
+    assert.equal(linkedOutput(output),valid)
     write(ts,caller)
     write(file,kt.replace("<T>(value: T): T","<T>(value: T, extra: T): T"))
     assert.throws(compile,/@JsSignature parameters do not match/)
-    assert.equal(read(output),valid)
+    assert.equal(linkedOutput(output),valid)
   })
 })
 
@@ -206,7 +208,7 @@ profile.email`)
   const session = developmentSession(root)
   try {
     const first = await session.build({})
-    const dts = read(first.types)
+    const dts = linkedOutput(first.types)
     assert.doesNotMatch(dts,leaks)
     assert.match(dts,/record<const Entries/)
     assert.match(dts,/rank: number/)
@@ -225,9 +227,9 @@ profile.email`)
     const changed = await session.build({})
     assert.equal(changed.stats.mode,"incremental")
     assert.deepEqual(changed.stats.files,[basename(edit)])
-    assert.equal(read(changed.types),dts)
+    assert.equal(linkedOutput(changed.types),dts)
     write(check,read(check)+"\nprofile.user.meta.rank = 'bad'\n")
     await assert.rejects(session.build({}),/TS2322/)
-    assert.equal(read(changed.types),dts)
+    assert.equal(linkedOutput(changed.types),dts)
   } finally {await session.close()}
 })

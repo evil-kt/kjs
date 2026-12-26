@@ -76,7 +76,7 @@ async function build(work) {
     abi:nativeAbi,source:nativeKey,unitCompletion:1,integrity}},null,2)+"\n")
   for (const file of ["NOTICE","README.md"]) cpSync(join(here,file),join(dir,file))
   cpSync(join(root,"LICENSE"),join(dir,"LICENSE"))
-  execFileSync("npm",["pack","--ignore-scripts","--pack-destination",work],{cwd:dir,stdio:["ignore","ignore","inherit"]})
+  return dir
 }
 
 // The archive depends on the compiler and the runtime sources, never on an
@@ -88,20 +88,31 @@ for (const name of ["pack.mjs","tree-shaking.mjs","package.json","RuntimeExports
   hash.update(sha(join(here,name)))
 }
 const cache = join(cacheRoot,"stdlib")
-const dest = join(cache,hash.digest("hex")+".tgz")
-const reference = dest+".reference.mjs"
-mkdirSync(cache,{recursive:true})
-if (!existsSync(dest) || !existsSync(reference) || process.argv.includes("--force")) {
-  const work = mkdtempSync(join(cache,"build-"))
-  try {
-    await build(work)
-    renameSync(join(work,"reference.mjs"),reference)
-    renameSync(join(work,filename),dest)
-  } finally { rmSync(work,{recursive:true,force:true}) }
+const dest = join(cache,hash.digest("hex"))
+export async function stdlibBuild(force = false) {
+  mkdirSync(cache,{recursive:true})
+  if (!existsSync(dest) || force) {
+    const work = mkdtempSync(join(cache,"build-"))
+    try {
+      const dir = await build(work)
+      const next = join(work,"publish")
+      mkdirSync(next)
+      renameSync(join(work,"reference.mjs"),join(next,"reference.mjs"))
+      renameSync(dir,join(next,"package"))
+      if (force && existsSync(dest)) renameSync(dest,join(work,"previous"))
+      try { renameSync(next,dest) }
+      catch (error) { if (!existsSync(dest)) throw error }
+    } finally { rmSync(work,{recursive:true,force:true}) }
+  }
+  return join(dest,"package")
 }
-const output = resolve(process.argv.slice(2).find(s=>!s.startsWith("--")) ?? join(root,"release"))
-mkdirSync(output,{recursive:true})
-cpSync(dest,join(output,filename))
-// Only the comparison harness needs the pre-transform ESM. Never ship it.
-if (process.argv.includes("--reference")) cpSync(reference,join(output,"reference.mjs"))
-console.log("[stdlib]",filename)
+
+// Only the compatibility fixtures need the old standalone npm archive.
+if (process.argv[1] && resolve(process.argv[1])===import.meta.filename) {
+  const dir = await stdlibBuild(process.argv.includes("--force"))
+  const output = resolve(process.argv.slice(2).find(s=>!s.startsWith("--")) ?? join(root,"release"))
+  mkdirSync(output,{recursive:true})
+  execFileSync("npm",["pack","--ignore-scripts","--pack-destination",output],{cwd:dir,stdio:["ignore","ignore","inherit"]})
+  if (process.argv.includes("--reference")) cpSync(join(dest,"reference.mjs"),join(output,"reference.mjs"))
+  console.log("[stdlib]",filename)
+}

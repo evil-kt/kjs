@@ -2,7 +2,12 @@
 
 package dev.kjs.stdlib
 
-// Link this stub into both sides so that Pair always uses the exported
-// field layout. The stub is not on the frontend path or in the JS entry.
+// Link the same exported layout on producer and consumer. Public collection
+// signatures change the names of JS view methods even on internal calls.
+@Suppress("UNUSED_PARAMETER")
 @JsExport
-fun __kjsStdlibPairLayout(pair: Pair<String, Int>): Pair<String, Int> = pair
+fun __kjsStdlibPairLayout(
+    pair: Pair<String, Int>,
+    list: MutableList<String>, set: MutableSet<String>, map: MutableMap<String, String>,
+    readList: List<String>, readSet: Set<String>, readMap: Map<String, String>
+): Pair<String, Int> = pair
