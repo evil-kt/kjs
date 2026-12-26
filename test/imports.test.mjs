@@ -179,3 +179,20 @@ test("expression completion enumerates permitted named values and scoped subpath
   assert.deepEqual(values.filter(v=>v.names.includes("ref")).map(v=>v.id).sort(),["@books/ui","@books/ui/widgets","vue","vue/widgets"])
   assert.ok(!values.some(v=>v.id.startsWith("hidden") || v.names.includes("OnlyType") || v.names.includes("secret")))
 })
+
+test("IDE hints retain original overloads, Vue callback names and constrained keys",()=>{
+  const p=projectAt(resolve(import.meta.dirname,"../examples/kvue-vite"))
+  importSources(p,{idea:true,additions:new Map([[join(p.root,"src/BookCover.kt"),"import npm.vue.ref\nimport npm.vue.watch"]])})
+  const {hints}=projectApi(p,undefined,{idea:true})
+  const [select]=hints["local.catalog.select"]
+  assert.ok(select.parameters[0].keys.includes("author"))
+  assert.deepEqual(select.parameters[1].callback,[{name:"book",type:"Pick<Book, K>"}])
+  const [ref]=hints["npm.vue.ref"]
+  assert.match(ref.documentation,/inner value/)
+  assert.match(ref.signature,/ref<T>/)
+  assert.match(ref.kotlin,/external fun ref/)
+  const watch=hints["npm.vue.watch"]
+  assert.ok(watch.length>=2)
+  assert.ok(watch.every(h=>h.parameters[2].optional))
+  assert.equal(watch[0].parameters[1].callback[1].name,"oldValue")
+})

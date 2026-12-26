@@ -6,6 +6,7 @@ import { typeContext, valueBinding, runtimeTargets, kotlinResolution } from "./t
 import { importSources } from "./project.mjs"
 import { importError, runtimeExport, kotlinClasses } from "./imports.mjs"
 import { importable, tsSymbol, symbolLines, symbolSpaces, symbolLabel } from "./symbols.mjs"
+import { callHints } from "./call-hints.mjs"
 import { bindModules } from "./bindings.mjs"
 
 const defaultOptions = {
@@ -273,7 +274,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
   }
   // Explicitly configured classes use the same frontend as import-driven
   // modules. Keep existing function contracts and ambient bindings stable.
-  const apiSymbols=[], symbols=[]
+  const apiSymbols=[], symbols=[], hints=Object.create(null)
   function useNamedBinding(s,selected=false) {
     if (!projection || !owner || !importable(checker,s)) return false
     const {symbol,type,value}=symbolSpaces(checker,s)
@@ -281,7 +282,11 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
       (value && checker.getTypeOfSymbolAtLocation(symbol,file).getConstructSignatures().length>0)
   }
   const kotlin = render(moduleId, "dev.kjs.tables", basename(source),exports.map(s=>{
-    if (!useNamedBinding(s)) return line(s, "local")
+    if (!useNamedBinding(s)) {
+      const kotlin=line(s,"local")
+      if (idea && kotlin) hints["dev.kjs.tables."+s.name]=callHints(checker,s,kotlin)
+      return kotlin
+    }
     const route={pkg:"dev.kjs.tables",alias:"",module:moduleId,source}
     const record=tsSymbol(checker,route,s,context.root,owner)
     apiSymbols.push(record)
@@ -335,8 +340,15 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
         throw importError(imported.sites.get(name), "No named value export '"+name+"' in "+imported.pkg)
       }
       if (!symbol) throw new Error(`No named export ${entry.package}.${name}`)
-      if (!projection || !imported && !useNamedBinding(symbol,!!entry.exports)) return line(symbol, alias, !entry.exports)
       const route = imported ?? {pkg:"dev.kjs.npm."+alias,alias,module:entry.package}
+      function withHints(kotlin) {
+        if (idea && kotlin) {
+          const items=callHints(checker,symbol,kotlin)
+          if (items.length) hints[route.pkg+"."+name]=items
+        }
+        return kotlin
+      }
+      if (!projection || !imported && !useNamedBinding(symbol,!!entry.exports)) return withHints(line(symbol, alias, !entry.exports))
       let record
       try { record = tsSymbol(checker,route,symbol,context.root,owner) }
       catch (error) {
@@ -345,7 +357,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
       }
       records.push(record)
       symbols.push(record)
-      return symbolLines(record,()=>line(symbol, alias, !entry.exports))
+      return withHints(symbolLines(record,()=>line(symbol, alias, !entry.exports)))
     }).filter(Boolean)
     if (records.length) entry.symbols = records
     npm.set(alias, render(entry.package, imported?.kotlin ?? "dev.kjs.npm." + packageName(alias), imported?.pkg ?? entry.package, lines))
@@ -370,7 +382,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     checkDiagnostics("TS emit failed", emitted.diagnostics)
   }
   if (!header) throw new Error("Missing declaration file for " + source)
-  return { kotlin, ambient, js: vite ? undefined : js, declaration: originalHeader ?? header, refs, header: [header,...globalHeader,...boundary].join("\n")+"\n",
+  return { kotlin, ambient, hints, js: vite ? undefined : js, declaration: originalHeader ?? header, refs, header: [header,...globalHeader,...boundary].join("\n")+"\n",
     npm, base, cycle, cycles, completions, symbols, context: { ...(context ?? {options:defaultOptions}), npm:namespaces, owner, aliases, apiSymbols, declarations, importLabels,
       imports:Object.fromEntries(modules.map(m=>[m.pkg,m.alias])) },
     inputs: [...new Set([...inputs,...manifests,...(context?.inputs ?? [])])] }

@@ -127,6 +127,11 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         private set
     @Volatile private var models: List<IdeaModel> = emptyList()
     @Volatile private var clients: Map<String, Inference?> = emptyMap()
+    @Volatile private var hints = emptyMap<String,Map<String,List<CallHint>>>()
+    fun hintsFor(module:String?):Map<String,List<CallHint>> {
+        val index=hints
+        return index.values.singleOrNull() ?: index[module].orEmpty()
+    }
     @Volatile private var npmIndex = emptyMap<String,List<NpmModule>>()
     fun npmFor(module:String?):List<NpmModule> {
         val index=npmIndex
@@ -369,6 +374,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     item.getAsJsonArray("modules")?.map { it.asString }.orEmpty(), files("excluded"),
                     item.get("outputDir")?.let { File(it.asString) })
             }
+            val tips=records.map(::readHints)
             val exports=records.map { record ->
                 record.getAsJsonArray("npmValues")?.map { item ->
                     val value=item.asJsonObject
@@ -394,6 +400,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         current.link(installed.getValue(current.name), installed, models.find { it.name == current.name })
                     }
                     environments = data.getAsJsonArray("environments")?.map { it.asString } ?: listOf(model.name)
+                    hints = mappings.keys.zip(tips).toMap()
                     npmIndex = mappings.keys.zip(exports).toMap()
                     clients = mappings
                     models = nextModels
@@ -452,6 +459,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     if (process === child && !project.isDisposed) {
                         references.disconnected(child,"kjs reference service stopped. Use Tools → Sync kjs Project.")
                         live.disconnected(child)
+                        hints = emptyMap()
                         npmIndex = emptyMap()
                         clients = emptyMap()
                         client = null
@@ -495,6 +503,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         live.reset()
         references.reset()
         editorImports = emptyMap()
+        hints = emptyMap()
         npmIndex = emptyMap()
         clients = emptyMap()
         models = emptyList()
