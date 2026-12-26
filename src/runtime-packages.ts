@@ -203,7 +203,7 @@ export function linkRuntime(root:string,dir:string,required=true) {
   const identity=(stat:NonNullable<ReturnType<typeof inspect>>)=>[stat.dev,stat.ino,stat.ctimeNs].join(":")
   const conflict=()=>{
     if (required) throw Error("Shared runtime conflict at "+link+". Preserving the existing package or link. "+
-      "Use output.stdlib with the installed package name or resolve the conflict before running kjs setup.")
+      "Expected "+target+". Resolve the conflict before running kjs setup.")
   }
   mkdirSync(dirname(link),{recursive:true})
   for (let attempt=0;attempt<3;attempt++) {
