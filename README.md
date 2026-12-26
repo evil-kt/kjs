@@ -6,6 +6,8 @@
 
 Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引用 `@evil-kt/stdlib`，最终由 Vite、Bun 或其他打包器进行 Tree Shaking。旧工程请移除 `output.stdlib`。详见[输出规则和书架实测](benchmarks/kvue-esm/README.md)。
 
+开发分支可通过原版 IDEA 2026.3 的 Kotlin 插件运行 [native-store 实验](docs/named-types.md#cli-和-idea-的适配边界)。`npm run pack:idea:store` 生成相互匹配的本地 CLI、示例与 IDEA 插件。此项改动尚未随公开 npm 构件发布。
+
 ## 从 npm 安装
 
 ```sh

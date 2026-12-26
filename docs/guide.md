@@ -35,11 +35,11 @@ npm run preview
 当前版本 `0.0.3` 的启动器适配 IDEA 2026.3（263.*）。npm 负责依赖，`kotlin.json` 描述 Kotlin/JS 模块。首次导入可以没有 `.idea`、`.iml`、Kotlin 构建产物和 Vite 服务。请只信任你认可的项目，受信任后插件会启动该工程的 Node 导入程序。
 
 1. 在书架模板目录执行 `npm ci`。在本仓库开发时只需在仓库根目录安装。
-2. 在应用目录运行 `npx kjs idea`。仅准备配套编译器和插件时用 `npx kjs idea --prepare`。保留 IDEA 自带的 Java 和 Kotlin 插件。
+2. 在应用目录运行 `npx kjs idea`。仅准备插件和隔离配置时用 `npx kjs idea --prepare`。保留 IDEA 自带的 Java 和 Kotlin 插件。
 3. 启动器会打开项目，也可以传入其他工程路径，例如 `npx kjs idea examples/kvue-vite/kotlin.json`。在这个独立实例里可通过 **File → Open** 打开 `kotlin.json` 或应用目录。
 4. 等待第一次 KSP 生成和 IDEA 索引完成。在 `Shelf.kt` 的 `select(arrayOf("key"))` 回调内输入 `book.`，应只看到 `key`。将参数改为 `arrayOf("key", "title")`，会多出 `title`。访问 `book.author` 应报错，把 `author` 加到所选字段后即可解析。
 
-仓库中的 `npm run idea:shelf`、`npm run idea:types` 和 `npm run idea:klib` 使用同一启动器。默认从 macOS 的 `~/Applications/IntelliJ IDEA.app/Contents` 读取安装，其他位置请设置 `IDEA_HOME`。kjs 在缓存目录给 Kotlin 编译器的副本加入配套的 FIR 扩展点，使用独立的插件、配置和索引目录。只在日常 IDEA 中安装插件 ZIP 无法提供这些扩展点。详见 [IDEA 说明](../idea/README.md)。
+仓库中的 `npm run idea:shelf`、`npm run idea:types` 和 `npm run idea:klib` 使用同一启动器。默认从 macOS 的 `~/Applications/IntelliJ IDEA.app/Contents` 读取安装，其他位置请设置 `IDEA_HOME`。启动器使用原版 IDEA 和内置 Kotlin 插件，隔离 kjs 插件、配置与索引。也可以从磁盘安装与项目 CLI 匹配的插件 ZIP，随后打开 `kotlin.json`。详见 [IDEA 说明](../idea/README.md)。
 
 ### 导入行为
 
@@ -391,7 +391,7 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 | `npm run test:coroutines` | 验证协程与 TS 双向调用、跨包声明、Vite 和可选包的生命周期 |
 | `npm run test:idea:coroutines` | 在真实 IDEA 中验证等待、回调推断、补全和诊断 |
 | `npm run pack:coroutines` | 生成独立的 `release/evil-kt-coroutines-0.0.3-1.10.2.tgz` |
-| `npm run build:idea` | 生成 `release/kjs-idea-0.0.3.zip`。日常使用请通过 `npx kjs idea` 启动配套的 K2 副本 |
+| `npm run build:idea` | 生成 `release/kjs-idea-0.0.3.zip`。可以从磁盘安装，或使用 `npx kjs idea` 隔离运行 |
 | `npm run idea:shelf` | 在隔离 IDEA 中打开书架源码 |
 | `npm run idea:references` | 打开 Kotlin、JS、TS 与 Vue 的属性重构示例 |
 | `npm run test:idea:references` | 在临时项目验证原生导航、查找、重命名、撤销与重做 |

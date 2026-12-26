@@ -33,7 +33,7 @@ npm run pack:fir-klib
 
 | 输入或操作 | 实测 |
 |---|---|
-| `user`、`badge`、`wrapped`、`selected` | K2 读取的分类器均为 `dev.kjs.jsinfer`，作用域随接收者变化 |
+| `user`、`badge`、`wrapped`、`selected` | K2 使用会话内投影符号，作用域随接收者变化 |
 | `user.` 和 `badge.` | 分别只有 `meta, name` 和 `code, meta, note`。`note` 为 `String?` |
 | `wrapped.profile.meta.`、`field(user, "meta").` | 都只有 `rank: Int` |
 | `example.lookup.badge("gold").meta.` | `rank: String` |
@@ -45,13 +45,13 @@ npm run pack:fir-klib
 | 给含 `name` 的变量赋值 | `user` 通过，`badge` 缺少 `name` 被拒绝 |
 | `email`、错误的泛型键、给 `rank` 写字符串、修改 `code`、非安全访问 `note` | 分别产生未解析成员、TS2345、类型不匹配、只读和可空性诊断 |
 
-测试还断言三个回调均实际参与检查，入口没有额外 Kotlin 文件或投影类，调用路由只有 JVM 本地求值和缓存。`npm run test:idea:klib` 是相同检查的主入口。
+测试核对投影视图、实际字段读写和条件表达式结果，并在启动时确认原版 Kotlin 类没有旧的 kjs 回调字段。`npm run test:idea:klib` 是相同检查的主入口。
 
-## 三个修改点及插件适配
+## 原版 K2 接入
 
-- [正式启动器](../../../tool/idea-launch.mjs)通过[沙箱工具](../../../tool/idea-home.mjs)在 kjs 缓存目录链接原安装文件，只重写两个 Kotlin JAR 的副本。它覆盖 `TypeCheckerState.customIsSubtypeOf`、`ScopeUtilsKt.classScope` 和 `ConeInferenceContext.unionTypeAttributes`。IDE 配置和索引同样隔离。
-- Kotlin 插件的类加载器无法直接解析 kjs 插件类。[补丁](../../../compiler/overlay/Overlay.kt)通过 JDK 的 `MethodHandle` 调用[kjs 插件](../../../idea/src/IdeaHooks.kt)，K2 侧只存弱引用。插件未注册或句柄已释放时返回 K2 原结果。
-- CLI 和 IDEA 共用正式的 [TsType](../../../compiler/fir/TypeModel.kt)、[TsView](../../../compiler/fir/TsView.kt) 和 [KLIB v2](../../../docs/klib-projections.md)。二进制注解关联当前模块或其依赖的结构记录。Kotlin 端共用单个 `dev.kjs.jsinfer` 类型。
+- [启动器](../../../tool/idea-launch.mjs)使用安装目录中的原始 IDEA 和 Kotlin 插件，仅隔离配置、索引和 kjs 插件。
+- [EditorViews](../../../idea/src/EditorViews.kt)根据接收者创建匿名视图。[EditorDeclarations](../../../idea/src/EditorDeclarations.kt)提供具名类型符号与静态调用入口。
+- CLI 与 IDEA 共用 [TsType](../../../compiler/fir/TypeModel.kt)、[TsView](../../../compiler/fir/TsView.kt) 和 [KLIB v2](../../../docs/klib-projections.md)。二进制注解关联当前模块或依赖的结构记录。
 - IDEA 的库会话可能只携带类型注解。使用方从 [类型注解](../../../compiler/fir/TsView.kt) 和依赖索引中恢复接收者的视图，无需生产模块的项目服务或源码。
 - [补全贡献器](../../../idea/src/ProjectCompletion.kt)从实际接收者的作用域取得字段。对于宽对象、方法和运算符，它先读取现有类型表中的概要，避免补全强制展开无关字段。
 

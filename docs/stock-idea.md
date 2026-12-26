@@ -12,24 +12,24 @@ npm run test:idea:stock
 npm run pack:idea:stock
 ```
 
-在 `release/stock-idea/` 解压 `kvue-stock-idea-starter.tar.gz`，进入 `kvue-stock-idea`，执行 `npm ci --ignore-scripts`、`npm run setup` 和 `npm run idea`。后者执行 `kjs idea --stock`，可另加 `--prepare` 只准备启动文件。也可以在普通 IDEA 里从磁盘安装同目录的插件 ZIP，再打开书架的 `kotlin.json`。示例中的本地 CLI 和插件匹配，版本号沿用开发分支的基础版本，不要用公开的同版本包替换。
+在 `release/stock-idea/` 解压 `kvue-stock-idea-starter.tar.gz`，进入 `kvue-stock-idea`，执行 `npm ci --ignore-scripts`、`npm run setup` 和 `npm run idea`。后者执行 `kjs idea`，可另加 `--prepare` 只准备启动文件。也可以在普通 IDEA 里从磁盘安装同目录的插件 ZIP，再打开书架的 `kotlin.json`。示例中的本地 CLI 和插件匹配，版本号沿用开发分支的基础版本，不要用公开的同版本包替换。
 
-[书架实验说明](../examples/kvue-editor/README.md)列出了具体编辑步骤。默认 `kjs idea` 仍保留原有增强模式，适用于需要完整别名与结构类型检查的工程。
+[书架实验说明](../examples/kvue-editor/README.md)列出了具体编辑步骤。当前开发分支的 `kjs idea` 只加载原版 K2。历史参数 `--stock` 可继续使用。
 
 ## 原版 K2 的类型能力
 
-[EditorViews](../idea/src/EditorViews.kt) 按 FIR Session 和 `TsView` 建立按需使用的内存符号，用自有作用域交给原有成员查询逻辑。它们不注册成公开 Kotlin 类，也不进入 KLIB、JS 或 TypeScript 声明。对于直接导入的组件值，[IDEA 导入器](../tool/idea.mjs)只在 IDE 的绑定副本中使用私有函数返回值触发 K2 的调用细化，真实构建和 KSP 输入保持原样。
+[EditorViews](../idea/src/EditorViews.kt) 按 FIR Session 和 `TsView` 建立按需使用的匿名视图符号，用自有作用域交给原有成员查询逻辑。它们不注册成公开 Kotlin 类，也不进入 KLIB、JS 或 TypeScript 声明。对于直接导入的组件值，[IDEA 导入器](../tool/idea.mjs)只在 IDE 的绑定副本中使用私有函数返回值触发 K2 的调用细化，真实构建和 KSP 输入保持原样。
 
 书架中的 `findBook`、`reading`、`select`、TS 回调和成员补全，`jso` 嵌套读写、Vue SFC 组件在变量和泛型容器中的调用都可以单独验证。
 
 ```sh
-node scripts/idea.mjs test --stock
-KJS_TEST_JSO=1 node scripts/idea.mjs test --stock
-KJS_TEST_BINDINGS=1 node scripts/idea.mjs test --stock
-KJS_TEST_TYPES=1 node scripts/idea.mjs test --stock
+node scripts/idea.mjs test
+KJS_TEST_JSO=1 node scripts/idea.mjs test
+KJS_TEST_BINDINGS=1 node scripts/idea.mjs test
+KJS_TEST_TYPES=1 node scripts/idea.mjs test
 ```
 
-已知边界可用 `KJS_TEST_STORE=1 node scripts/idea.mjs test --stock` 复现。`is BookStore`、`is Store<*>` 会触发原版 K2 对外部接口的限制，显式具名类型与泛型别名上的成员、类型和值同名、跨结构赋值仍可能产生错误诊断。插件用到了版本相关的 FIR 和分析 API，尚未验证其他 IDE 版本。
+运行 `npm run test:idea:store` 验证 [native-store](../examples/native-store) 的构造器、泛型别名、结构赋值、未保存导入和跳转。具体规则见[具名类型说明](named-types.md#cli-和-idea-的适配边界)。插件依赖 263 系列的 FIR 与分析 API，尚未验证其他 IDE 版本。
 
 ## 项目插件如何贡献语义
 
