@@ -37,7 +37,7 @@ internal fun Binding.arguments(args: List<FirExpression>): List<FirExpression> =
         else listOf(it)
     }
 
-private fun FirExpression.pairElements(): List<FirExpression>? {
+internal fun FirExpression.pairElements(): List<FirExpression>? {
     if (this !is FirFunctionCall) return null
     // A generic 'to' involving an integer literal may still be a candidate
     // when K2 asks for the enclosing call's return type.
@@ -147,7 +147,8 @@ private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, ann
             }
         }
     }
-    val original = arg.coneTypeOrNull
+    val original = if (session!=null && session.tsTypesOrNull()?.usesViews==true)
+        arg.storageEvidence(session) ?: arg.coneTypeOrNull else arg.coneTypeOrNull
     val type = if (original is ConeIntegerLiteralType) original.getApproximatedType() else original
     if (arg.isUndefined()) return TsType("undefined")
     if (type?.isMarkedNullable == true) member(arg)?.let { return it.readType() }

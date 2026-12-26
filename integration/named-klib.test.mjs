@@ -98,6 +98,10 @@ import npm.models.Wide
 import npm.models.wide
 import npm.models.default as config
 
+class LibraryService {
+    val state = shelf()
+    val current = book()
+}
 @JsExport fun recursive():Shelf = shelf()
 @JsExport fun primary():Id = identifier()
 @JsExport fun other():WrongId = wrongId()
@@ -168,6 +172,12 @@ import library.*
     val id:Double=recursive().find("id")
     check(name=="Kotlin" && id==3.0)
     val x: String = box().get("title")
+    val service = LibraryService()
+    val state = service.state
+    val fromProperty: String = state.next.find("title")
+    check(fromProperty == x && service.state.find("id") == 3.0)
+    service.current.title = "changed"
+    check(service.current.title == "changed")
     val y: String = pageOfBooks().current.title
     val z: String = factory()(first()).get("title")
     val again: String = factory().create(first()).get("title")
@@ -209,4 +219,17 @@ import library.*
   await assert.rejects(compileProject(consumer),/TS2345.*email/)
   put(source,code+'\nfun bad() { pageOfBooks().current.id = 5.0 }')
   await assert.rejects(compileProject(consumer),/cannot be reassigned|readonly/i)
+  put(source,code+`
+fun badProperties(service: LibraryService) {
+    service.state.next.find("missing")
+    service.current.email
+    service.current.id = 4.0
+}`)
+  await assert.rejects(compileProject(consumer),error=>{
+    for(const [index,pattern] of [/TS2769|TS2345/,/unresolved reference.*email/i,/cannot be reassigned|readonly/i].entries()){
+      const line=code.split("\n").length+2+index
+      assert.ok(error.message.split("\n").some(text=>text.includes("Read.kt:"+line+":") && pattern.test(text)),error.message)
+    }
+    return true
+  })
 })

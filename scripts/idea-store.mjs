@@ -16,6 +16,8 @@ export async function stageStoreLibrary(project, sample) {
     writeFileSync(join(root,"src/archive.ts"),`
       export interface Entry { readonly id:number; label:string }
       export interface Page<T> { value:T }
+      export interface Node { readonly id:number; name:string; readonly child:Node; greet(text:string):string }
+      export function tree():Node { return {id:1,name:"root",get child(){return this},greet(t){return t+this.name}} }
       export class Index<T extends object> {
         constructor(private item:T) {}
         get<K extends keyof T>(key:K):T[K] {return this.item[key]}
@@ -28,6 +30,7 @@ export async function stageStoreLibrary(project, sample) {
       fun typedPage(): Page<Entry> = pair()
       fun typedIndex(): Index<Entry> = Index(pair().value)
       fun indexFactory() = Index
+      class ArchiveService { val state = tree() }
     `)
     const result=await compileProject(root)
     copyFileSync(result.klib,join(lib,"archive.klib"))
@@ -39,6 +42,8 @@ export async function stageStoreLibrary(project, sample) {
 import archive.*
 
 fun verify(): String {
+    val state = ArchiveService().state
+    val greeting: String = state.child.greet(state.name)
     val row = typedPage().value
     val index = typedIndex()
     val name: String = index.get("label")

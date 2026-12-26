@@ -31,6 +31,8 @@ private val concrete = setOf("kotlin.collections.HashMap","kotlin.collections.Li
     "kotlin.collections.HashSet","kotlin.collections.LinkedHashSet")
 private val interfaces = setOf("kotlin.collections.Map","kotlin.collections.MutableMap",
     "kotlin.collections.Set","kotlin.collections.MutableSet")
+internal fun ConeKotlinType.isStorageInterface() = classId?.asSingleFqName()?.asString() in interfaces
+
 private val jsClasses = mapOf(
     "jsMap" to "kotlin.js.collections.JsMap", "readonlyMap" to "kotlin.js.collections.JsReadonlyMap",
     "jsSet" to "kotlin.js.collections.JsSet", "readonlySet" to "kotlin.js.collections.JsReadonlySet"

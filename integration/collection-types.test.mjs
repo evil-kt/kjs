@@ -90,6 +90,11 @@ class Foreign<K,V>(val items:MutableMap<K,V>):MutableMap<K,V> by items
     check(raw.labels.has("ts") && raw.counts["ts"]==90.0)
     val nested=mutableMapOf("js" to mutableSetOf("one"))
     readNested(nested)
+    readNested(relay(nested))
+    val nullable=if (nested.isNotEmpty()) mutableSetOf("one") else null
+    val held=mutableMapOf("js" to nullable!!)
+    readNested(held)
+    check("new" in nullable)
     check("new" in nested.getValue("js"))
     val fixed=mapOf("kt" to 2)
     val value:Int=lookup(fixed,"kt")
@@ -179,6 +184,7 @@ fun overloads() {
     ['addToShelf(unknown,s)',/TS2345.*native JS storage/],
     ['addToShelf(foreign,s)',/TS2345.*native JS storage/],
     ['addToShelf(if(flag) m else unknown,s)',/TS2345.*native JS storage/],
+    ['readNested(mutableMapOf("js" to if(flag) s else foreignSet))',/MutableSet|native JS storage/],
     ['addToShelf(m,m.keys)',/TS2345.*native JS storage/],
     ['replace(State())',/TS2345/],
     ['writeNested(mutableMapOf("js" to mutableSetOf("one")))',/TS2345.*Kotlin MutableSet/],
@@ -193,7 +199,7 @@ fun overloads() {
     ['localMap().has("kt")',/unresolved reference .*has/i]
   ]
   const prefix=header.slice(0,header.indexOf("data class Record"))+`
-fun bad(unknown:MutableMap<String,Double>, foreign:Foreign<String,Double>, flag:Boolean) {
+fun bad(unknown:MutableMap<String,Double>, foreign:Foreign<String,Double>, flag:Boolean, foreignSet:MutableSet<String>) {
     val m=pageCounts()
     val s=labels()
     val raw=books()
@@ -297,6 +303,7 @@ test("a KLIB-only npm package retains inferred Map/Set storage without the produ
 package upstream
 @JsExport fun table()=mutableMapOf("a" to 1.0)
 @JsExport fun tags()=mutableSetOf("first")
+@JsExport fun groups()=mutableMapOf("a" to mutableSetOf("first"))
 @JsExport fun fixed()=mapOf("a" to 2.0)
 `)
   const built=await producer.build()
@@ -306,11 +313,16 @@ package upstream
     format:1,kotlin:"2.5.0",requires:["kotlin"],libraries:["./tables.klib"]}})
   copyFileSync(built.klib,join(root,"node_modules/tables/tables.klib"))
   rmSync(producer.root,{recursive:true,force:true})
-  put("src/ops.ts",`export function update(m:Map<string,number>,s:Set<string>){m.set("b",2);s.add("second")}`)
+  put("src/ops.ts",`export function update(m:Map<string,number>,s:Set<string>){m.set("b",2);s.add("second")}
+    export function nested(value:ReadonlyMap<string,Set<string>>){value.get("a")!.add("extra")}`)
   const source=`@file:OptIn(kotlin.js.ExperimentalJsExport::class)
 import upstream.*
 import local.ops.update
+import local.ops.nested
 @JsExport fun run() {
+    val nestedMap=groups()
+    nested(nestedMap)
+    check("extra" in nestedMap.getValue("a"))
     val m=table()
     val s=tags()
     update(m,s)

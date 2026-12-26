@@ -22,6 +22,7 @@ private object SourceFiles:PipelinePhase<WebFrontendPipelineArtifact,WebFrontend
     override fun executePhase(input:WebFrontendPipelineArtifact):WebFrontendPipelineArtifact {
         val generated=generator.executePhase(input)
         val outputs=generated.frontendOutput.outputs.map { module ->
+            for (file in module.fir) file.declarations.forEach(::retainStorage)
             module.copy(fir=module.fir.filterNot { file ->
                 file.declarations.isNotEmpty() && file.declarations.all {
                     val key=(it.origin as? FirDeclarationOrigin.Plugin)?.key

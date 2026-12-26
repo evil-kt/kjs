@@ -169,6 +169,7 @@ private fun ConeKotlinType.rawViewKey(): String? {
 }
 
 internal class JsTypeAttributes(session: FirSession, private val registrar: QueryRegistrar) : FirTypeAttributeExtension(session) {
+    init { if (registrar.viewFactoryEnabled) session.installPropertyViews() }
     @OptIn(UnresolvedExpressionTypeAccess::class)
     override fun extractAttributeFromAnnotation(annotation: FirAnnotation): ConeAttribute<*>? {
         val id = (annotation.annotationTypeRef as? FirResolvedTypeRef)?.coneType?.classId ?: return null
@@ -178,6 +179,7 @@ internal class JsTypeAttributes(session: FirSession, private val registrar: Quer
         if (literal?.value is String && literal.coneTypeOrNull == null)
             literal.replaceConeTypeOrNull(session.builtinTypes.stringType.coneType)
         val text = with(session) { annotation.getStringArgument(valueName) } ?: annotation.sourceRow() ?: return null
+        if (text=="kjs:resizable") return JsResizable
         val client = registrar.client(session) ?: return null
         if (rowKey.matches(text)) return TsView(text,client.projection)
         val result = client.resolve(TypeCall(Binding("view","(): $text"), emptyList())) as? Outcome.Resolved ?: return null
