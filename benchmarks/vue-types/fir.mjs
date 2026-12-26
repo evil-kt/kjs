@@ -110,6 +110,7 @@ async function compile(cases, stage, fallback="typescript", discoverOnly=false) 
   out(stage+".kt",text)
   const dir=join(work,stage)
   mkdirSync(dir)
+  if (!archived) writeFileSync(join(dir,"fir-bindings"),"p measure\n")
   const trace=join(dir,"trace.tsv")
   process.env.KJS_INFERENCE_TRACE=trace
   let error=""

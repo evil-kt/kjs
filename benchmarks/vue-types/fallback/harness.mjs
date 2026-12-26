@@ -137,6 +137,7 @@ export async function compileBatch(rows,label,snapshot,{mode="stock",emit=false,
   if(production)assert.equal(mode,"stock","production verification must use the installed evaluator")
   const dir=join(work,label)
   mkdirSync(dir,{recursive:true})
+  if (production) writeFileSync(join(dir,"fir-bindings"),"p measure\n")
   const endpoint=relative(process.cwd(),join(dir,"no-socket")), trace=join(dir,"trace.tsv"), audit=join(dir,"audit.tsv")
   const payload=encodeTree(snapshot)
   assert.ok(!existsSync(endpoint))
