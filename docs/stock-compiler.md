@@ -36,7 +36,19 @@ KJS_STOCK_COMPILER=1 npm run test:idea:store
 2. [输入阶段](../compiler/cli/ImportPhase.kt)通过 Kotlin 2.5.0 的 LightTree 和 FIR API 构造会话。在解析类型之前处理文件别名、能在本地展开的默认类型参数和 Kotlin 可表达的容器、可空与函数别名。保留原始源文件和位置。
 3. [声明](../compiler/fir/EditorDeclarations.kt)、[作用域](../compiler/fir/EditorViews.kt)与[结构兼容性](../compiler/fir/EditorSupertypes.kt)在 FIR Session 内生效。普通数据类仅按明确可见的读写属性参与匹配。`Store` 的伴生对象持有静态操作，实例按具体类型参数推断。对外部变量，[ImportViews](../compiler/fir/ImportViews.kt)在解析函数体之前恢复其视图。
 4. [独立入口](../compiler/cli/Standalone.kt)使用原版 K2 的编译阶段，过滤 kjs 自有的临时声明文件，保留其他插件的输入。[IR 转换](../compiler/fir/LowerJsMembers.kt)从选中的 FIR 声明恢复操作和插件重载，将构造、属性、调用及 `is` 降到真实 JS 引用。[类型擦除](../compiler/fir/EraseViews.kt)清理临时父类型和覆盖关系，公开的 KLIB 保留 `jsinfer` 与 `@JsView`，供下游通过投影索引恢复类型。
-5. JS 链接直接运行原版 `K2JSCompiler`。开发服务器通过 [Frontend](../compiler/cli/Frontend.kt) 在常驻进程里复用相同的解析与文件选择规则，保留下一轮需要的 FIR。验证用源码仓库从 [锁文件](../scripts/stock-stdlib.lock.json) 获取已发布的 `@evil-kt/stdlib`，npm 安装的 CLI 沿用包内运行时锁。
+5. [JS 后端驱动](../compiler/backend/JsDriver.kt)复用原版 Kotlin 的 IR 加载、Lowering 和 JS 输出。开发服务器通过 [Frontend](../compiler/cli/Frontend.kt) 在常驻进程里复用相同的解析与文件选择规则，保留下一轮需要的 FIR。验证用源码仓库从 [锁文件](../scripts/stock-stdlib.lock.json) 获取已发布的 `@evil-kt/stdlib`，npm 安装的 CLI 沿用包内运行时锁。
+
+## JS 后端阶段
+
+[JsPipeline](../compiler/backend/JsPipeline.kt)在每次链接时创建自己的阶段状态，按 Kotlin 2.5.0 的阶段名称检查导出标记、挂起函数桥接和 Continuation 注入的顺序。应用冷编译、常驻初始化、增量更新、对照编译及标准库制包使用同一个阶段序列，保留原版阶段编号。kjs 在收集导出前、生成挂起函数桥接后和输出 JS 前提供三个转换入口。常驻编译对脏文件调用转换，沿用已有的依赖 IR 和输出缓存。
+
+设置 `KJS_BACKEND_TRACE` 为可写文件路径时，驱动追加三列记录，依次为构建模式、转换入口和源文件。记录可能包含本地路径。[Vite 测试](../integration/store-vite.test.mjs)检查同一源文件在各轮的顺序和次数，并验证前端拒绝的修改不会进入后端。[独立编译对照](../integration/stock-compiler.test.mjs)还检查业务 JS 的源映射及运行时的编译器类来源。
+
+```sh
+KJS_STOCK_COMPILER=1 npm run test:files:verify
+KJS_STOCK_COMPILER=1 npm run test:ir
+KJS_STOCK_COMPILER=1 npm run test:fir
+```
 
 ## 集合与二进制属性
 

@@ -186,7 +186,7 @@
 - [x] **TYPE-07 · P1** 扩展 KL-02、KL-03 的 KLIB 类型契约，跨进程恢复命名声明、依赖引用、实参与调用能力。
 - [x] **TYPE-08 · P1** 在 `.d.mts` 中恢复可公开引用的原始 TS 类型、泛型和别名。用独立 TS 6 消费端验证推导、错误检查和无内部标记泄漏。
 
-[独立原版编译器实验](docs/stock-compiler.md)已在 Kotlin 2.5.0 上用 `native-store` 验证 FIR 视图、JS 链接、KLIB 消费与增量更新。[#63](https://github.com/evil-kt/kjs/issues/63) 已经移除标准库制包的编译器覆盖层。[#64](https://github.com/evil-kt/kjs/issues/64) 覆盖跨 KLIB 类属性、嵌套集合存储和数组扩容边界。全局切换前仍需处理应用端后端阶段、协程、依赖导出和对象字面量优化。
+[独立原版编译器实验](docs/stock-compiler.md)已在 Kotlin 2.5.0 上用 `native-store` 验证 FIR 视图、JS 链接、KLIB 消费与增量更新。[#63](https://github.com/evil-kt/kjs/issues/63) 已经移除标准库制包的编译器覆盖层。[#64](https://github.com/evil-kt/kjs/issues/64) 覆盖跨 KLIB 类属性、嵌套集合存储和数组扩容边界。[#65](https://github.com/evil-kt/kjs/issues/65) 统一 JS 后端阶段。全局切换前仍需处理应用端协程、依赖导出和对象字面量优化。
 
 ### 阶段五 JavaScript class 完整投影
 
