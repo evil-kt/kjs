@@ -159,7 +159,7 @@ kjs 不执行整程序 DCE，使用 Rolldown 连接本地 TS/JS 时也关闭 Tre
 
 ## kotlin.json 工程配置
 
-运行 `npm run test:npm`，把 `release/npm/` 中验证过的压缩包复制到目标项目后执行 `npm install -D ./evil-kt-kjs-0.0.1.tgz`。npm 直接安装到工程时，安装脚本会读取已有配置并预取工具链，首次使用默认写入 `platform: "kotlin"` 和编译器版本。可通过 `KJS_PLATFORM=browser KJS_KOTLIN_VERSION=2.5.0 npm install -D ./evil-kt-kjs-0.0.1.tgz` 指定初始值。安装脚本不覆盖已有文件。禁用安装脚本、使用工作区提升或预取失败时，可显式执行以下命令。
+运行 `npm run test:npm`，把 `release/npm/` 中验证过的压缩包复制到目标项目后执行 `npm install -D ./evil-kt-kjs-0.0.1.tgz`。npm 直接安装到工程时，安装脚本会读取已有配置并预取工具链，首次使用默认写入 `"platform": ["kotlin", "es"]` 和编译器版本。可通过 `KJS_PLATFORM=browser KJS_KOTLIN_VERSION=2.5.0 npm install -D ./evil-kt-kjs-0.0.1.tgz` 指定初始值。安装脚本不覆盖已有文件。禁用安装脚本、使用工作区提升或预取失败时，可显式执行以下命令。
 
 ```sh
 npx kjs init --platform browser --kotlin-version 2.5.0
@@ -167,6 +167,10 @@ npx kjs env
 npx kjs setup
 npx kjs compile
 ```
+
+未指定平台时，安装钩子和 `kjs init` 为新工程同时启用 Kotlin 标准库与 ES2022 类型声明。这样首个 TS 或 JS 文件就可以使用 `Array`、`Promise` 等基础类型。需要浏览器或 Node.js 的宿主 API 时，显式选择 `browser` 或 `node`。
+
+初始化只创建缺失的配置。已有工程若使用 `"platform": "kotlin"` 并需要 JS/TS 混编，可将该字段改为 `"platform": ["kotlin", "es"]`。手写配置省略 `platform`、使用 `[]` 或 `"none"` 时，仍不自动注入标准库。
 
 旧工程缺少 `kotlin.json` 时仍能读取 `package.json.kjs`，`kjs init` 会迁移已有的模块名和绑定。`KJS_SKIP_INSTALL=1` 可跳过安装钩子。CLI 从当前目录或给定路径向上查找最近的 `kotlin.json` 或 npm 工程边界。Node、Vite 和 IDEA 的解析入口是 [project.mjs](../tool/project.mjs)。
 

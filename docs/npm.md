@@ -11,6 +11,8 @@ npx kjs --version
 
 首次直接安装时，kjs 会尝试在项目根目录创建 `kotlin.json` 并预取工具链，已有配置会保留。若禁用了安装脚本，可以执行 `npx kjs init` 和 `npx kjs setup`。首次构建需要联网下载并验证 JRE 与 Kotlin 编译器，无需预装 Java 或 Gradle。
 
+安装钩子和 `kjs init` 为新工程默认写入 `"platform": ["kotlin", "es"]`，提供 Kotlin 标准库和 ES2022 基础类型。如果原来只启用了 `"kotlin"`，可在加入 JS/TS 时把 `"es"` 加入平台列表。
+
 新建 `src/Book.kt`。
 
 ```kotlin
@@ -28,6 +30,14 @@ fun key(book: Book) = book.title.lowercase()
 ```sh
 npx kjs compile
 node --input-type=module -e 'import {current} from "./.kjs/current/app.mjs"; console.log(current().title)'
+```
+
+再创建 `src/main.ts`，再次执行 `npx kjs compile` 即可检查调用方，无需另建 `tsconfig.json`。
+
+```ts
+import { current } from "./Book.kt"
+
+export const title: string = current().title
 ```
 
 ## 标准库与协程
