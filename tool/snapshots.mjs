@@ -19,7 +19,7 @@ function snapshot(text, previous) {
 
 function category(path) {
   const name=basename(path)
-  if (/^(?:package-lock\.json|\.package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/.test(name))
+  if (/^(?:package-lock\.json|\.package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-(?:lock|workspace)\.yaml|bun\.lockb?)$/.test(name))
     return "lock"
   if (name.endsWith(".json")) return "config"
   if (path.includes(sep+"node_modules"+sep)) return "dependency"

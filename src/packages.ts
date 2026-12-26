@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
-import { delimiter, dirname, join, relative, sep } from "node:path"
+import { basename, delimiter, dirname, join, relative, sep } from "node:path"
 import { unzipSync, zipSync } from "fflate"
 import { validateVersions, versions } from "./toolchain.js"
 
@@ -171,7 +171,8 @@ function adapter(hmr: HmrAdapter, name: string) {
 // Walking upwards from each real path handles hoisting, workspaces and nested versions.
 export function locate(from: string, name: string) {
   if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(name)) throw new Error("Invalid npm dependency name " + name)
-  for (let dir = from; ; dir = dirname(dir)) {
+  for (let dir = existsSync(from) ? realpathSync(from) : from; ; dir = dirname(dir)) {
+    if (basename(dir)==="node_modules") continue
     const path = join(dir, "node_modules", name)
     if (existsSync(join(path, "package.json"))) return realpathSync(path)
     if (dirname(dir) === dir) return
@@ -221,9 +222,10 @@ function discover(root: string, project: PackageJson, selection?: Selection, exp
   const roles = ["libraries", "processors", "compilerPlugins","plugins"] as const
   const missing = { libraries: new Set(requested.libraries), processors: new Set(requested.processors),
     compilerPlugins: new Set(requested.compilerPlugins), plugins:new Set(requested.plugins) }
-  const seen = new Set([realpathSync(root)])
+  const seen = new Map<string,string | undefined>([[realpathSync(root),undefined]])
   const packages: KotlinPackage[] = []
-  const modules = new Map<string, Artifact>()
+  const modules = new Map<string, {lib:Artifact, owner:string}>()
+  const services = new Map<string,{hash:string,owner:string,path:string}>()
   const classpaths = { processors: new Set<string>(), compilerPlugins: new Set<string>() }
   let hmr: HmrAdapter | undefined
 
@@ -239,12 +241,13 @@ function discover(root: string, project: PackageJson, selection?: Selection, exp
         throw new Error(`Missing npm dependency ${name} from ${from}. Run npm install.`)
       }
       if (seen.has(dir)) {
-        explain?.({name,from,via,manifest:join(dir,"package.json"),roles:{package:"already-visited"}})
+        explain?.({name,from,via,version:seen.get(dir),manifest:join(dir,"package.json"),roles:{package:"already-visited"}})
         continue
       }
-      seen.add(dir)
       const path = join(dir, "package.json")
       const pkg = JSON.parse(readFileSync(path, "utf8"))
+      seen.set(dir,pkg.version)
+      const owner=name+"@"+pkg.version
       const spec = pkg.kjs
       const enabled = (role: typeof roles[number]) => requested[role]?.includes(name) ?? true
       if (spec?.format === undefined) {
@@ -318,9 +321,10 @@ function discover(root: string, project: PackageJson, selection?: Selection, exp
         const module = lib.module!
         missing.libraries.delete(name)
         const previous = modules.get(module)
-        if (previous && previous.sha256 !== lib.sha256) throw new Error(`Conflicting KLIB ${module} in ${previous.path} and ${file}`)
+        if (previous && previous.lib.sha256 !== lib.sha256)
+          throw new Error(`Conflicting KLIB ${module} in ${previous.owner} (${previous.lib.path}) and ${owner} (${file})`)
         if (previous) continue
-        modules.set(module, lib)
+        modules.set(module, {lib,owner})
         entry.libraries.push(lib)
       }
       for (const role of ["processors", "compilerPlugins"] as const) {
@@ -336,6 +340,13 @@ function discover(root: string, project: PackageJson, selection?: Selection, exp
           const providers = (texts.get(service) ?? "").split("\n").map(line => line.split("#")[0].trim()).filter(Boolean)
           if (providers.length) found = true
           if (classpaths[role].has(sha256)) continue
+          for (const id of providers) {
+            const key = role+":"+id
+            const previous=services.get(key)
+            if (previous && previous.hash!==sha256)
+              throw Error(`Conflicting ${role} provider ${id} in ${previous.owner} (${previous.path}) and ${owner} (${file})`)
+            services.set(key,{hash:sha256,owner,path:file})
+          }
           classpaths[role].add(sha256)
           entry[role].push({ path: file, sha256, providers })
         }
