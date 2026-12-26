@@ -1,0 +1,11 @@
+{
+  "name": "@kjs-example/kvue-editor",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "kjs": {
+    "format": 1,
+    "requires": ["browser"],
+    "plugins": ["./editor.mjs"]
+  }
+}

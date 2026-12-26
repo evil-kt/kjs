@@ -57,6 +57,8 @@
     "build:idea": "node scripts/idea.mjs build",
     "idea:shelf": "npm run build:cli && node scripts/idea.mjs run",
     "test:idea:shelf": "npm run build:cli && node scripts/idea.mjs test",
+    "test:idea:stock": "npm run build:cli && KJS_TEST_EDITOR=1 node scripts/idea.mjs test --stock",
+    "pack:idea:stock": "npm run build:cli && node scripts/idea.mjs build --stock && node scripts/starter.mjs --stock",
     "test:idea:overlay": "npm run build:cli && KJS_TEST_OVERLAY=1 node scripts/idea.mjs test",
     "test:idea:jso": "npm run build:cli && KJS_TEST_JSO=1 node scripts/idea.mjs test",
     "test:idea:types": "npm run build:cli && KJS_TEST_TYPES=1 node scripts/idea.mjs test",

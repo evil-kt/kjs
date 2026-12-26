@@ -24,6 +24,7 @@ const java = join(javaHome, "bin/java")
 const kotlinHome = join(home, "plugins/Kotlin/kotlinc")
 if (!["idea", "build", "run", "run-jso", "run-types", "run-klib", "test"].includes(mode)) throw new Error("Invalid IDEA mode " + mode)
 const test = mode === "test"
+const editorDemo = test && process.env.KJS_TEST_EDITOR==="1"
 const overlay = test && process.env.KJS_TEST_OVERLAY === "1"
 const bindings = test && process.env.KJS_TEST_BINDINGS === "1"
 const store = test && process.env.KJS_TEST_STORE === "1"
@@ -210,6 +211,10 @@ fun invalid() = choose(false)
       if (candidate) cpSync(resolve(candidate),join(temp,pkg.name.slice(1).replace("/", "-")+"-"+pkg.version+".tgz"))
       else invoke("npm", ["pack", "--silent", "--pack-destination", temp])
       const sample = JSON.parse(read(join(demo, "package.json")))
+      if (editorDemo) {
+        cpSync(join(root,"examples/kvue-editor"),join(project,"editor"),{recursive:true})
+        sample.devDependencies["@kjs-example/kvue-editor"]="file:./editor"
+      }
       if (references && !live) {
         const {navigationFixture,navigationKotlin}=await import("../scripts/navigation-fixture.mjs")
         const library=join(temp,"catalog")
