@@ -66,15 +66,21 @@ class QueryCliRegistrar : CompilerPluginRegistrar() {
 }
 
 open class QueryRegistrar() : FirExtensionRegistrar() {
+    // In a normal IDE installation FIR also creates sessions for unrelated
+    // projects. Only a kjs module may receive JS checks and call refinements.
+    internal open fun enabled(session: FirSession): Boolean = true
     internal open fun client(session: FirSession): Inference? = Inference.cli
 
     override fun ExtensionRegistrarContext.configurePlugin() {
         +{ session: FirSession -> FirTsTypes(session, this@QueryRegistrar) }
         +{ session: FirSession -> JsTypeAttributes(session, this@QueryRegistrar) }
         +{ session: FirSession -> CallRefiner(session, this@QueryRegistrar) }
-        +{ session: FirSession -> CallChecks(session, this@QueryRegistrar) }
+        +{ session: FirSession ->
+            if (this@QueryRegistrar.enabled(session)) CallChecks(session, this@QueryRegistrar)
+            else object: FirAdditionalCheckersExtension(session) {}
+        }
         +{ session: FirSession -> WriteType(session, this@QueryRegistrar) }
-        +{ session:FirSession -> ImportViews(session) }
+        +{ session:FirSession -> ImportViews(session, this@QueryRegistrar.enabled(session)) }
         +{ session:FirSession -> EditorDeclarations(session,this@QueryRegistrar) }
         +{ session:FirSession -> EditorSupertypes(session,this@QueryRegistrar) }
     }
@@ -358,7 +364,9 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
     private fun returnType(type: TsType, args: List<FirExpression>, registry: TypeProjection): ConeKotlinType? =
         if (type.kind == "input") args.getOrNull(type.text.toInt())?.coneTypeOrNull else mapping.type(type, registry)
 
+    private val enabled=registrar.enabled(session)
     override fun intercept(callInfo: CallInfo, symbol: FirNamedFunctionSymbol): CallReturnType? {
+        if (!enabled) return null
         if (symbol.name.asString()=="await" && symbol.callableId.asSingleFqName().asString() in
             setOf("kotlin.js.await","kotlinx.coroutines.await")) {
             val receiver = callInfo.explicitReceiver?.coneTypeOrNull ?: return null

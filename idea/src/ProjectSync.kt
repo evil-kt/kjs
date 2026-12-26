@@ -67,12 +67,17 @@ class ProjectLibraryViews: LLFirSessionConfigurator {
 }
 
 class ProjectRegistrar : QueryRegistrar() {
-    internal override fun client(session: FirSession): Inference? {
+    private fun importer(session: FirSession): ProjectSync? {
         val source = session as? LLFirSession ?: return null
         val project = source.project
         if (project.isDisposed) return null
-        return project.getServiceIfCreated(ProjectSync::class.java)?.clientFor((source.ktModule as? KaSourceModule)?.name)
+        val sync = project.getServiceIfCreated(ProjectSync::class.java) ?: return null
+        return sync.takeIf { source.ktModule.targetPlatform == JsPlatforms.defaultJsPlatform }
     }
+
+    internal override fun enabled(session:FirSession) = importer(session)!=null
+    internal override fun client(session: FirSession): Inference? =
+        importer(session)?.clientFor(((session as LLFirSession).ktModule as? KaSourceModule)?.name)
 }
 
 internal fun Project.appRoot(): File? = basePath?.let(::File)?.takeIf { File(it, "package.json").isFile }

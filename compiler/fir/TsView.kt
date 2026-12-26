@@ -153,7 +153,7 @@ private fun ConeKotlinType.rawViewKey(): String? {
 }
 
 internal class JsTypeAttributes(session: FirSession, private val registrar: QueryRegistrar) : FirTypeAttributeExtension(session) {
-    init { session.installPropertyViews() }
+    init { if (session.kind==FirSession.Kind.Library && registrar.enabled(session)) session.installPropertyViews() }
     @OptIn(UnresolvedExpressionTypeAccess::class)
     override fun extractAttributeFromAnnotation(annotation: FirAnnotation): ConeAttribute<*>? {
         val id = (annotation.annotationTypeRef as? FirResolvedTypeRef)?.coneType?.classId ?: return null
