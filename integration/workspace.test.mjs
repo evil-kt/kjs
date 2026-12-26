@@ -37,6 +37,23 @@ test("a real npm workspace and its hoisted ESM libraries share one managed runti
     `).trim(),"true true true")
   }
   verify()
+  writeFileSync(join(app,"entry.mjs"),`
+    import {Pair} from "@evil-kt/stdlib"
+    import {entry} from "@kjs-example/records"
+    import {isEntry} from "@kjs-example/lookup"
+    const pair=entry("Ada",4)
+    export const shared=pair instanceof Pair && isEntry(pair) && isEntry(new Pair("TS",5))
+  `)
+  run("--input-type=module","-e",`
+    import assert from "node:assert/strict"
+    import {build} from "vite"
+    import {realpathSync} from "node:fs"
+    const result=await build({configFile:false,logLevel:"error",build:{lib:{entry:"entry.mjs",formats:["es"],fileName:()=>"entry.mjs"}}})
+    const modules=[result].flat().flatMap(build=>build.output).flatMap(chunk=>chunk.moduleIds ?? [])
+    const runtimes=modules.filter(id=>id.endsWith("/dist/stdlib.mjs"))
+    assert.deepEqual(runtimes,[realpathSync("node_modules/@evil-kt/stdlib/dist/stdlib.mjs")])
+    assert.ok((await import("./dist/entry.mjs")).shared)
+  `)
   unlinkSync(link)
   unlinkSync(local)
   setup()
