@@ -47,7 +47,9 @@ private class EnvironmentWidget(private val project:Project) : StatusBarWidget, 
         return "kjs ${model.runtime.version} · ${sync.selectedEnvironment ?: model.name}"
     }
     override fun getTooltipText():String {
-        val model=project.service<ProjectSync>().imported ?: return "Kotlin/JS"
+        val sync=project.service<ProjectSync>()
+        if (sync.syncing) return "Synchronizing kjs project…"
+        val model=sync.imported ?: return "Kotlin/JS"
         return "Kotlin ${model.options["version"]} · ${model.libraries.size} KLIBs · ${model.processors.size} KSP · ${model.compilerPlugins.size} compiler plugin entries"
     }
     override fun getAlignment() = 0.5f

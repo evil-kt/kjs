@@ -19,6 +19,15 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
+internal suspend fun awaitSettledImports(sync:ProjectSync) {
+    withTimeout(120_000) {
+        while (sync.syncing) {
+            check(sync.failure==null) { sync.failure.orEmpty() }
+            delay(100)
+        }
+    }
+}
+
 internal fun checkInstalledRuntime(project:Project,root:File,model:IdeaModel) {
     val cli=root.resolve("node_modules/@evil-kt/kjs")
     check(model.runtime.home==cli.canonicalFile && cli.canonicalFile.startsWith(root))

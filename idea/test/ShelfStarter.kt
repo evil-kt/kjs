@@ -639,6 +639,9 @@ class ShelfStarter : ModernApplicationStarter() {
                 check("kotlin_shelf/shelf/App.export.mjs" in entry.readText())
                 return entry.parentFile.resolve("kotlin_shelf/shelf/App.export.d.mts").readText()
             }
+            // The completion probes above temporarily add imports. Measure the
+            // body-only save against their settled model, even on a slow host.
+            awaitSettledImports(sync)
             val dts = shelfDeclarations()
             check("function percentage(" in dts && "function bookshelf(" in dts)
             println("[shelf] reverse declarations ready")
@@ -650,7 +653,7 @@ class ShelfStarter : ModernApplicationStarter() {
                 WriteCommandAction.runWriteCommandAction(project) { VfsUtil.saveText(header, newHeader) }
             }
             withTimeout(25_000) {
-                while (sync.skippedSyncs == skipped) {
+                while (sync.skippedSyncs == skipped || sync.syncing) {
                     check(sync.failure == null && sync.client === first)
                     delay(250)
                 }

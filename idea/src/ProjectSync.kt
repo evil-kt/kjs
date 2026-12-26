@@ -204,6 +204,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     private var listening = false
     private var delayed: Job? = null
     private var editorRefresh: Job? = null
+    val syncing: Boolean
+        @Synchronized get() = lock.isLocked || delayed?.isActive==true || editorRefresh?.isActive==true
     private var editorImports: Map<String,String> = emptyMap()
     private var lastInputs: ByteArray? = null
 
