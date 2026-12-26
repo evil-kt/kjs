@@ -49,7 +49,7 @@ npm run preview
 - [工程模型](../idea/src/ProjectModel.kt) 在 IDEA 中注册 Kotlin/JS facet、`src`、生成源码根 `.kjs-idea/kotlin` 和实际解析出的 JS KLIB。书架包含 Kotlin 标准库、DOM、KVUE Runtime、KVUI 和一份共享的 kjs 标记库。IDEA 可以把这些配置保存在自己的 `.idea` 下，项目无需维护模板模块文件。
 - [Node 导入程序](../tool/idea.mjs) 复用 CLI 依赖解析、TS 绑定和 KSP，先启用 Kotlin 补全，再在后台为 TS 生成 Kotlin 导出的 `.d.mts`。Kotlin 调用 TS 的投影可以只用 `package.json`。TS 侧对 `virtual:kotlin` 的模块解析还要用 [tsconfig.json](../examples/kvue-vite/tsconfig.json) 里的 `paths`，书架模板已配置。
 - 保存本地 TS 入口、包配置、锁文件或 Kotlin 声明会触发重新同步。普通 `RenderFun` 实现修改和类中非 inline 块体函数使用与 Vite 相同的 PSI 规则，保留原有推断服务。依赖安装完成后可以使用 **Tools → Sync kjs Project** 手动重试。
-- 可在同一个应用目录定义多个环境，每个环境按 `include` 独立发现 JS 导入。不会自动安装 npm 包。首轮依赖下载、生成代码和反向声明会有等待时间。执行和打包使用 `npm run dev` 与 `npm run build`。
+- 可在同一个应用目录定义多个环境，每个环境按 `include` 独立发现 JS 导入。源码根重叠时，点击 IDEA 状态栏的 `Kotlin/JS · 环境名` 切换[分析环境](../idea/README.md#多环境工程)。不会自动安装 npm 包。首轮依赖下载、生成代码和反向声明会有等待时间。执行和打包使用 `npm run dev` 与 `npm run build`。
 
 ## 验证 KVUE 组件热更新
 
