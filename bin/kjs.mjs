@@ -29,6 +29,9 @@ try {
     console.log("kjs --version")
     console.log("kjs <init|deps|env|setup|idea|types|check|compile|dev|build|preview|vite> [root] [--env NAME] [--offline] [--force] [--host HOST] [--port PORT]")
     console.log("kjs init [root] [--platform NAME]... [--kotlin-version VERSION]")
+    console.log("kjs check    Check Kotlin and TypeScript without publishing output.dir")
+    console.log("kjs compile  Emit selected modules to cache and configured output.dir")
+    console.log("kjs build    Build with Vite when configured, otherwise run compile")
     console.log("kjs types [root] [--env NAME]  Prepare declarations and print tsconfig mappings for tsc")
     console.log("kjs idea [root] [--prepare]  Launch IDEA 2026.3 with isolated kjs FIR support")
   } else if (cmd === "idea") {
@@ -76,7 +79,7 @@ try {
       await setup(root, opts)
     } else if (cmd === "check" || cmd === "compile" || (cmd === "build" && !["index.html","vite.config.ts","vite.config.js","vite.config.mjs","vite.config.mts","vite.config.kt"].some(f => existsSync(join(root,f))))) {
       const { compile } = await import("../tool/index.mjs")
-      await compile(root, opts)
+      await compile(root, { ...opts, checkOnly:cmd==="check" })
     } else if (["dev", "build", "preview"].includes(cmd)) {
       const vite = await import("vite")
       const { kotlinJs } = await import("../tool/vite.mjs")

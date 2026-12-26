@@ -218,11 +218,11 @@ function intact(dir, key) {
   }
 }
 
-function artifacts(p, changed, previous) {
+function artifacts(p, changed, emit = true) {
   const linked = p.kind === "application" || p.kind === "library"
   const result = { name: p.name, changed, kind: p.kind, localModules:p.imports.locals, ...(p.kind === "check" ? {} : { klib: join(p.output, basename(p.klib)) }),
     ...(linked ? { js: p.js, ...(p.tools.compilerOptions.generateDts ? { types: p.types } : {}) } : {}) }
-  if (p.outputDir && p.kind !== "check") {
+  if (emit && p.outputDir && p.kind !== "check") {
     mkdirSync(p.outputDir, { recursive: true })
     if (linked && p.perFile) {
       const exported = /\.(?:mjs|mjs\.map|d\.mts)$/
@@ -234,16 +234,23 @@ function artifacts(p, changed, previous) {
       // An output directory can also contain user files. Retire only the
       // previous build's unchanged artifacts inside the same physical dir.
       const dest = realpathSync(p.outputDir)
-      const oldDir = previous && join(previous,"output-dir")
-      if (oldDir && existsSync(oldDir) && readFileSync(oldDir,"utf8")===dest) {
-        for (const file of readdirSync(previous,{recursive:true})) {
-          if (!exported.test(file) || existsSync(join(p.output,file))) continue
+      // A check or a failed multi-environment build may have advanced the
+      // internal cache independently of the last published files.
+      const receipt = join(p.cache,"published.json")
+      let previous
+      try { previous = JSON.parse(readFileSync(receipt,"utf8")) } catch { /* no reliable ownership */ }
+      if (previous?.dest===dest && Array.isArray(previous.files)) {
+        for (const row of previous.files) {
+          if (!Array.isArray(row) || typeof row[0]!=="string") continue
+          const [file,hash] = row
           const to = join(dest,file)
-          if (existsSync(to) && realpathSync(to)===to && readFileSync(join(previous,file)).equals(readFileSync(to)))
-            rmSync(to)
+          if (!exported.test(file) || !to.startsWith(dest+sep) || existsSync(join(p.output,file))) continue
+          if (existsSync(to) && realpathSync(to)===to && lstatSync(to).isFile() &&
+              createHash("sha256").update(readFileSync(to)).digest("hex")===hash) rmSync(to)
         }
       }
-      writeFileSync(join(p.output,"output-dir"),dest)
+      const files = JSON.parse(readFileSync(join(p.output,"artifacts.json"),"utf8")).files.filter(([file])=>exported.test(file))
+      writeFileSync(receipt,JSON.stringify({dest,files}))
       if (p.config.output?.includeKlib) cpSync(result.klib,join(p.outputDir,basename(result.klib)))
       return result
     }
@@ -256,14 +263,19 @@ function artifacts(p, changed, previous) {
   return result
 }
 
-export async function compileProject(root, { force = false, dev = false, env, all = false, aliases } = {}, watch) {
+export async function compileProject(root, { force = false, dev = false, env, all = false, aliases, checkOnly = false } = {}, watch) {
   const graph = environmentsAt(root, { dev, aliases })
   const p = selectProject(graph, env)
   const results = []
-  for (const target of all && !env ? graph : [...p.dependencies, p]) {
+  const targets = (all && !env ? graph : [...p.dependencies, p]).map(t=>t===p ? t : dependencyProject(t))
+  for (const target of targets) {
     if (graph.length > 1) console.log("[kjs] Compiling " + target.name)
-    results.push(await compileEnvironment(target === p ? target : dependencyProject(target), force, watch))
+    results.push(await compileEnvironment(target, force, watch, false))
   }
+  // Keep all external destinations intact until every selected module passed.
+  if (!checkOnly) targets.forEach((target,i)=>{
+    if (target.outputDir) artifacts(target,results[i].changed)
+  })
   return { ...results.find(r => r.name === p.name), results }
 }
 
@@ -274,7 +286,7 @@ export function dependencyProject(p) {
   return { ...p, hmr: false, output, js: join(output, basename(p.js)), types: join(output, basename(p.types)) }
 }
 
-export async function compileEnvironment(p, force = false, watch) {
+export async function compileEnvironment(p, force = false, watch, emit = true) {
   // JS bindings can import the standard library on the very first build.
   await provisionLibraries(p.tools)
   const { kotlin, scripts } = importSources(p)
@@ -290,7 +302,7 @@ export async function compileEnvironment(p, force = false, watch) {
   if (!force && needed.every(file => existsSync(file)) && intact(p.output,key)) {
     if (!p.typesOnly) checkTS(p, scripts, p.types, api)
     console.log(p.typesOnly ? "[kjs] Kotlin declaration cache hit" : "[kjs] Kotlin cache hit, TS checked")
-    return artifacts(p, false)
+    return artifacts(p, false, emit)
   }
   const tools = await provision(p.tools)
   // Exported KLIBs may be packed into npm modules. Keep project and generated
@@ -338,7 +350,7 @@ export async function compileEnvironment(p, force = false, watch) {
     }
     if (!intact(out,key)) throw Error("Kotlin output verification failed for "+p.name)
     publish(out, p.output, work)
-    return artifacts(p,true,join(work,"previous"))
+    return artifacts(p, true, emit)
   } finally {
     rmSync(work, { force: true, recursive: true })
   }
