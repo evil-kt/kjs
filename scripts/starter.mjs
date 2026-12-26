@@ -7,6 +7,7 @@ import { addShelfImports } from "./shelf-project.mjs"
 import { treeShelf } from "./shelf-tree.mjs"
 
 const root = resolve(import.meta.dirname, "..")
+const installed = process.argv.includes("--installed")
 const stock = process.argv.includes("--stock")
 const release = join(root, "release",stock ? (process.argv.includes("--store") ? "native-idea" : "stock-idea") : "")
 const jso = process.argv.includes("--jso")
@@ -22,7 +23,7 @@ const tree = shelf && process.argv.includes("--tree")
 const direct = tree || (shelf && process.argv.includes("--imports"))
 const perFile = direct || (shelf && process.argv.includes("--files"))
 const shared = perFile || (shelf && process.argv.includes("--shared"))
-const folder = stock && shelf ? "kvue-stock-idea" : tree ? "kvue-vite-tree" : direct ? "kvue-vite-imports" : perFile ? "kvue-vite-files" : shared ? "kvue-vite-shared" : example
+const folder = installed ? "kvue-idea" : stock && shelf ? "kvue-stock-idea" : tree ? "kvue-vite-tree" : direct ? "kvue-vite-imports" : perFile ? "kvue-vite-files" : shared ? "kvue-vite-shared" : example
 const sample = join(root, "examples", example)
 const stage = mkdtempSync(join(tmpdir(), "kjs-starter-"))
 const project = join(stage, folder)
@@ -34,9 +35,10 @@ const npm = (cwd, ...args) => execFileSync(process.execPath, [process.env.npm_ex
 })
 try {
   mkdirSync(release, { recursive: true })
-  npm(root, "pack", "--pack-destination", release)
+  if (!installed) npm(root, "pack", "--pack-destination", release)
   mkdirSync(join(project, "vendor"), { recursive: true })
-  cpSync(join(release, name), join(project, "vendor", name))
+  const packages = installed ? join(release,"npm") : release
+  cpSync(join(packages, name), join(project, "vendor", name))
   const files = references ? ["tsconfig.json"] : jso || types || store || collections || coroutines ? ["run.mjs"] : ["index.html", "tsconfig.json", "vite.config.ts"]
   if (bindings) files.push("adapter/package.json","adapter/vue.mjs","adapter/kvue.mjs")
   for (const file of ["src", "kotlin.json", "README.md", ".gitignore", ...files]) {
@@ -44,7 +46,15 @@ try {
   }
   const pkg = manifest(sample)
   if (stock) pkg.scripts.idea="kjs idea"
-  if (stock && shelf) {
+  if (installed) {
+    // The matching runtime is not on npm before release. Provide it only in
+    // this portable demo; ordinary projects keep their managed runtime.
+    const runtime=JSON.parse(readFileSync(join(root,"lib/runtime.lock.json"),"utf8")).stdlib
+    const file="evil-kt-stdlib-"+runtime.version+".tgz"
+    cpSync(join(packages,file),join(project,"vendor",file))
+    pkg.devDependencies[runtime.name]="file:./vendor/"+file
+  }
+  if ((stock || installed) && shelf) {
     const adapter=join(root,"examples/kvue-editor")
     for (const file of ["package.json","editor.mjs"]) cpSync(join(adapter,file),join(project,"editor",file))
     cpSync(join(adapter,"README.md"),join(project,"README.md"))

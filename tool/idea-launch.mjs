@@ -25,6 +25,7 @@ const java = join(javaHome, "bin/java")
 const kotlinHome = join(home, "plugins/Kotlin/kotlinc")
 if (!["idea", "build", "run", "run-jso", "run-types", "run-klib", "test"].includes(mode)) throw new Error("Invalid IDEA mode " + mode)
 const test = mode === "test"
+const installed = test && process.argv.includes("--installed")
 const editorDemo = test && process.env.KJS_TEST_EDITOR==="1"
 const overlay = test && process.env.KJS_TEST_OVERLAY === "1"
 const bindings = test && process.env.KJS_TEST_BINDINGS === "1"
@@ -41,11 +42,12 @@ const typeSystem = mode === "run-types" || mode === "test" && process.env.KJS_TE
 const klib = command === "test-fir-klib" || mode === "run-klib" || test && process.env.KJS_TEST_KLIB === "1"
 const pkg = JSON.parse(readFileSync(join(root, "package.json")))
 const workspace = query ? mode+"-"+query : test && klib ? "klib" : test && typeSystem ? "types" : jso ? "jso" : environments ? "environments" : mode
-const variant = "-stock"
+const variant = installed ? "-installed" : "-stock"
 const work = mode === "idea" ? join(cacheRoot,"idea","workspace-"+info.buildNumber+"-"+pkg.version+variant) : join(root, ".kjs/idea-" + workspace+variant)
 const sandbox = join(work, "sandbox")
 const classes = join(work, "classes")
-const plugin = join(sandbox, "plugins/kjs")
+const plugin = join(sandbox, installed ? "plugins/kjs-test" : "plugins/kjs")
+const installedJar = join(sandbox,"plugins/kjs/lib/kjs.jar")
 const release = join(root, "release", stock ? (process.argv.includes("--store") ? "native-idea" : "stock-idea") : "", "kjs-idea-" + pkg.version + ".zip")
 const read = f => readFileSync(f, "utf8")
 function invoke(exe, args, options = {}) {
@@ -60,8 +62,8 @@ const sdk = ["lib", "plugins/java/lib", "plugins/java/lib/modules", "plugins/Kot
     "plugins/javascript-plugin/lib","plugins/javascript-plugin/lib/modules"]
   .map(d => join(home, d)).filter(d => existsSync(d)).flatMap(d =>
     readdirSync(d).filter(n => n.endsWith(".jar")).map(n => join(d, n)))
-const sources = [...paths("compiler/fir").filter(path => !path.endsWith("/JsFileIndex.kt")),
-  "compiler/dev/Contract.kt", ...paths("idea/src"),
+const sources = [...(installed ? [] : [...paths("compiler/fir").filter(path => !path.endsWith("/JsFileIndex.kt")),
+  "compiler/dev/Contract.kt", ...paths("idea/src")]),
   ...(test ? [...paths("idea/test-support"), ...paths(live?"idea/live-test/src":"idea/test")] : [])]
   .filter(path=>javascript || !path.endsWith("/IdeaTypeScript.kt"))
 const fingerprint = createHash("sha256").update(home + info.buildNumber + info.minRequiredJavaVersion)
@@ -70,7 +72,12 @@ let xml = read(join(root,"idea/resources/META-INF/plugin.xml"))
 const tsDescriptor = read(join(root,"idea/resources/META-INF/kjs-typescript.xml"))
 if (javascript) fingerprint.update(tsDescriptor)
 else xml = xml.replace(/<depends optional="true" config-file="kjs-typescript.xml">JavaScript<\/depends>/,"")
-if (test) xml = xml.replace('<extensions defaultExtensionNs="com.intellij">',
+if (installed) {
+  const {installPlugin}=await import("../scripts/idea-installed.mjs")
+  xml=installPlugin(release,installedJar,pkg.version)
+  fingerprint.update(readFileSync(installedJar))
+  sdk.push(installedJar)
+} else if (test) xml = xml.replace('<extensions defaultExtensionNs="com.intellij">',
   '<extensions defaultExtensionNs="com.intellij"><appStarter id="kjsImportTest" implementation="dev.kjs.query.ShelfStarter"/>')
 const key = fingerprint.update(xml).digest("hex")
 const stamp = join(work, "key")
@@ -83,9 +90,10 @@ if (!existsSync(stamp) || !existsSync(jar) || read(stamp) !== key) {
   invoke(java, ["-Xmx2g", "-XX:ActiveProcessorCount=4", "--enable-native-access=ALL-UNNAMED",
     "--sun-misc-unsafe-memory-access=allow", "-Dkotlin.home=" + kotlinHome,
     "-cp", join(kotlinHome, "lib/*"), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
-    "-jvm-target", String(info.minRequiredJavaVersion), "-classpath", sdk.join(delimiter), "-d", classes, ...sources])
+    "-jvm-target", String(info.minRequiredJavaVersion), "-classpath", sdk.join(delimiter),
+    ...(installed ? ["-Xfriend-paths="+installedJar] : []), "-d", classes, ...sources])
   writeFileSync(join(classes, "META-INF/plugin.xml"), xml)
-  if (javascript) writeFileSync(join(classes,"META-INF/kjs-typescript.xml"),tsDescriptor)
+  if (!installed && javascript) writeFileSync(join(classes,"META-INF/kjs-typescript.xml"),tsDescriptor)
   rmSync(jar, { force: true })
   invoke("zip", ["-q", "-r", jar, "."], { cwd: classes })
   writeFileSync(stamp, key)
@@ -135,6 +143,11 @@ if (mode === "build") {
       const file = join(project,"src/HeaderTitle.kt")
       writeFileSync(file,read(file).replace('"私人阅读空间"','noSuchTitle()'))
       invoke("npm", ["install","--ignore-scripts","--no-audit","--no-fund"],{cwd:project})
+    } else if (installed && editorDemo) {
+      const {extract}=await import("tar")
+      mkdirSync(project,{recursive:true})
+      await extract({file:join(root,"release/kvue-idea-starter.tar.gz"),cwd:project,strip:1,strict:true})
+      invoke("npm", ["ci","--ignore-scripts","--no-fund","--no-audit"], {cwd:project})
     } else if (query) {
       project = join(temp,"shelf-"+query)
       const { prepareQuery } = await import("../experiments/query/project.mjs")
@@ -208,7 +221,8 @@ fun result(): Double = choose("a")
 fun invalid() = choose(false)
 `)
       }
-      const candidate=process.env.KJS_TEST_CLI_ARCHIVE
+      if (installed) cpSync(join(demo,"tsconfig.json"),join(project,"tsconfig.json"))
+      const candidate=process.env.KJS_TEST_CLI_ARCHIVE ?? (installed ? join(root,"release/npm/evil-kt-kjs-"+pkg.version+".tgz") : undefined)
       if (candidate) cpSync(resolve(candidate),join(temp,pkg.name.slice(1).replace("/", "-")+"-"+pkg.version+".tgz"))
       else invoke("npm", ["pack", "--silent", "--pack-destination", temp])
       const sample = JSON.parse(read(join(demo, "package.json")))
@@ -255,6 +269,9 @@ fun invalid() = choose(false)
     ...(test ? ["kjsImportTest"] : []), project]
   const env = {...process.env, KJS_NODE: process.execPath}
   delete env.KJS_SOCKET
+  if (installed) {
+    for (const key of Object.keys(env)) if (key.startsWith("KJS_") && !["KJS_CACHE","KJS_TEST_EDITOR"].includes(key)) delete env[key]
+  }
   if (test) {
     if (typeSystem || klib) env.KJS_INFERENCE_TRACE = join(dirname(project),"types.tsv")
     env.GRADLE_USER_HOME = join(dirname(project), "guard")
@@ -264,7 +281,7 @@ fun invalid() = choose(false)
   if (overlay) {
     const {verifyNavigation} = await import("../scripts/idea-overlay.mjs")
     await verifyNavigation(project,java,args,env,process.argv.includes("--browser"))
-  } else invoke(java, args, {env, ...(test ? {timeout: 420000} : {})})
+  } else invoke(java, args, {env, ...(installed ? {cwd:dirname(project)} : {}), ...(test ? {timeout: 420000} : {})})
   if (test && !existsSync(join(project,".kjs/verified"))) throw new Error("IDEA did not complete its checks")
   if (test) {
     if (existsSync(join(env.GRADLE_USER_HOME, "forbidden"))) throw new Error("Build tool guard was called")
@@ -303,7 +320,7 @@ fun invalid() = choose(false)
       console.log("[idea] KLIB calls resolved locally, no TS queries")
     }
     if (!diagnostics && !store && !collections && !coroutines && !references && !bindings && !overlay && !query && !environments && !jso && !typeSystem && !klib) {
-      cpSync(join(demo,"tsconfig.json"),join(project,"tsconfig.json"))
+      if (!installed) cpSync(join(demo,"tsconfig.json"),join(project,"tsconfig.json"))
       invoke(process.execPath, [join(project,"node_modules/typescript/bin/tsc"), "--noEmit"], {cwd:project})
       console.log("[idea] standalone package and reverse TS imports passed")
     }

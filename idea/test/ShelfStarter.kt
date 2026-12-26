@@ -61,10 +61,8 @@ class ShelfStarter : ModernApplicationStarter() {
             check(root.name.startsWith("shelf-") && !File(root, ".idea").exists())
             println("[shelf] importing clean project $root")
             check(PluginManagerCore.isDisabled(PluginId.getId("com.intellij.gradle")))
-            if (root.name != "shelf-overlay") check(!File(root, "tsconfig.json").exists() && !File(root, ".kjs").exists())
-            val project = checkNotNull(ProjectUtil.openOrImportAsync(root.resolve("kotlin.json").toPath(), OpenProjectTask {}))
-            check(project.basePath?.let(::File)?.canonicalFile == root)
-            println("[shelf] opened, trusted=${TrustedProjects.isProjectTrusted(project)}")
+            val fromDisk=PluginManagerCore.getPlugin(PluginId.getId("dev.kjs.installed.tests"))!=null
+            val project=openTestProject(root,fromDisk)
             val sync = project.service<ProjectSync>()
             if (System.getenv("KJS_TEST_MISSING")=="1") {
                 withTimeout(60000) { while(sync.failure==null || sync.notice==null) delay(100) }
@@ -90,6 +88,7 @@ class ShelfStarter : ModernApplicationStarter() {
             withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
             check(sync.notice==null) { sync.notice?.content.orEmpty() }
             val model = checkNotNull(sync.imported)
+            if (fromDisk) checkInstalledRuntime(project,root,model)
             // A model is available before reverse declaration generation
             // finishes. Wait for the current generation before disposing a
             // project that imports Kotlin from TypeScript.
@@ -565,6 +564,7 @@ class ShelfStarter : ModernApplicationStarter() {
                 val psi = readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
                 path.name to psi
             }
+            if (fromDisk) checkInstalledNavigation(project,files)
             if (editorDemo) {
                 verifyEditorPlugin(project,root,sync,files)
                 reverseDeclarations()
@@ -710,7 +710,15 @@ class ShelfStarter : ModernApplicationStarter() {
             check(errors(cover).isEmpty())
             check("function bookshelf(" in shelfDeclarations())
             println("[shelf] unsaved npm and local imports resolved, checked and reverted without writing Kotlin")
+            if (fromDisk && model.runtime.protocol!=null) {
+                checkImportUndo(sync,root,pending,original,::editCover)
+                check("function bookshelf(" in shelfDeclarations())
+                check(root.resolve("src/BookCover.kt").readText()==original)
+                println("[installed] undo during import retained working TypeScript declarations")
+                checkRuntimeReplacement(sync,root)
+            }
             withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+            if (fromDisk) verifyUnrelatedProject(root.parentFile)
             File(root, ".kjs/verified").writeText("OK")
             println("[shelf] PASS")
             exitProcess(0)
@@ -1033,6 +1041,43 @@ class ShelfStarter : ModernApplicationStarter() {
         check(projections.issues().isEmpty() && errors(shelf).isEmpty() && errors(card).isEmpty())
         markup(null)
         println("[editor] unsaved component contract, diagnostics and navigation passed without saving, KSP regeneration or project sync")
+    }
+
+    private suspend fun verifyUnrelatedProject(parent:File) {
+        val dir=parent.resolve("ordinary-app").apply { mkdirs() }
+        dir.resolve("package.json").writeText("""{"name":"other","private":true}""")
+        // Give the control project a JVM source root. A loose .kt file in a
+        // plain directory has no module and need not receive K2 diagnostics.
+        dir.resolve(".idea").mkdirs()
+        dir.resolve(".idea/modules.xml").writeText("""
+            <project version="4"><component name="ProjectModuleManager"><modules>
+              <module fileurl="file://${'$'}PROJECT_DIR${'$'}/plain.iml" filepath="${'$'}PROJECT_DIR${'$'}/plain.iml"/>
+            </modules></component></project>
+        """.trimIndent())
+        dir.resolve("plain.iml").writeText("""
+            <module type="JAVA_MODULE" version="4"><component name="NewModuleRootManager">
+              <content url="file://${'$'}MODULE_DIR${'$'}"><sourceFolder url="file://${'$'}MODULE_DIR${'$'}/src" isTestSource="false"/></content>
+              <orderEntry type="sourceFolder" forTests="false"/>
+            </component></module>
+        """.trimIndent())
+        val source=dir.resolve("src/Plain.kt").apply {
+            parentFile.mkdirs()
+            writeText("class Plain { fun copy(): Plain = missingSymbol }")
+        }
+        val project=checkNotNull(ProjectUtil.openOrImportAsync(dir.toPath(),OpenProjectTask {}))
+        try {
+            withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
+            val vf=checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(source))
+            val file=readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
+            val problems=errors(file)
+            check(problems.any { "UNRESOLVED_REFERENCE" in it && "missingSymbol" in it }) { problems }
+            check(problems.none { "kjs" in it || "TS23" in it }) { problems }
+            check(project.getServiceIfCreated(ProjectSync::class.java)==null)
+            check(!EnvironmentWidgetFactory().isAvailable(project) && !dir.resolve(".kjs-idea").exists())
+            println("[installed] unrelated project keeps Kotlin diagnostics and has no kjs importer or widget")
+        } finally {
+            withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+        }
     }
 
     private suspend fun errors(file: KtFile) = readAction {
