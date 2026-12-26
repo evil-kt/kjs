@@ -18,7 +18,7 @@ export function initialize(root, options = {}) {
     platform: options.platform ?? (legacy ? "browser" : ["kotlin", "es"]),
     compilerOptions: { version },
     ...(legacy ? { runtime: legacy.runtime, typescript: { api: legacy.api, npm: legacy.npm },
-      libraries: legacy.libraries, trustedPlugins: legacy.trustedPlugins } : {})
+      libraries: legacy.libraries, trustedPlugins: legacy.trustedPlugins ?? [] } : {})
   }
   writeFileSync(file, JSON.stringify(config, null, 2) + "\n", { flag: "wx" })
   return true
