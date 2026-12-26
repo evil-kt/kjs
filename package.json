@@ -93,6 +93,7 @@
     "test:imports": "npm run build:cli && node --test test/imports.test.mjs integration/imports.test.mjs",
     "demo:bindings": "npm run build:cli && npm run dev --workspace @kjs-example/vue-cards",
     "test:idea:store": "npm run build:cli && KJS_TEST_STORE=1 node scripts/idea.mjs test",
+    "test:store:stock": "npm run build:cli && KJS_STOCK_COMPILER=1 node --test --test-concurrency=1 integration/stock-compiler.test.mjs integration/native-store.test.mjs integration/named-klib.test.mjs integration/alias.test.mjs integration/store-vite.test.mjs",
     "test:store": "npm run build:cli && node --test --test-concurrency=1 integration/native-store.test.mjs integration/alias.test.mjs integration/store-vite.test.mjs",
     "test:named-klib": "npm run build:cli && node --test integration/named-klib.test.mjs",
     "test:idea:bindings": "npm run build:cli && KJS_TEST_BINDINGS=1 node scripts/idea.mjs test",
