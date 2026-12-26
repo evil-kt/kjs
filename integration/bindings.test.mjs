@@ -172,7 +172,10 @@ fun <T> noBound(c: T) = c(book = findBook(1.0))
 
 test("Vite dev preserves Kotlin output for template edits, rolls back a props error and reuses FIR",async t=>{
   const {root,put,path}=fixture(t)
-  put("src/App.kt",source)
+  // The inherited slot method omits its default fallback. A warm link
+  // has to recover that default through the component's fake override.
+  const slots=source.replace("val card = BookCard",'slot("item", mapOf("label" to selected))\n        val card = BookCard')
+  put("src/App.kt",slots)
   const session=developmentSession(root)
   try {
     const first=await session.build()
@@ -185,7 +188,7 @@ test("Vite dev preserves Kotlin output for template edits, rolls back a props er
     assert.equal(read(stamp),original)
     put("src/components/BookCard.vue",card)
     await session.build()
-    put("src/App.kt",source.replace("selected = book.title","selected = book.author"))
+    put("src/App.kt",slots.replace("selected = book.title","selected = book.author"))
     const edit=await session.build()
     assert.equal(edit.stats.fir,"resident")
     assert.equal(edit.stats.backend,"resident")

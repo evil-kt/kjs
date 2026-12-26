@@ -156,6 +156,12 @@ internal class Resident(
         module.kotlinLibrary = library
         val interner = IrInterningService()
         val referenced = mutableSetOf<IrFunction>()
+        // A deserialized call can target a fake override whose parameter
+        // defaults live on the original function in a dependency.
+        fun reference(fn: IrFunction) {
+            if (!referenced.add(fn) || fn !is IrSimpleFunction) return
+            for (base in fn.overriddenSymbols) if (base.isBound) reference(base.owner)
+        }
         val entries = FileEntryDeserializer(interner)
         val owners = mutableMapOf<IdSignature,IrSymbolDeserializer>()
         val freshSymbols = mutableMapOf<String,MutableMap<IdSignature,IrSymbol>>()
@@ -179,7 +185,7 @@ internal class Resident(
                     if (signature !in inherited && owner != null)
                         owner.deserializeSymbolWithOwnerInCurrentFile(signature, kind)
                     else (symbols[signature] ?: error("Missing external symbol $signature")).also {
-                        (it.owner as? IrFunction)?.let(referenced::add)
+                        (it.owner as? IrFunction)?.let(::reference)
                     }
                 }
                 val declarations = IrDeclarationDeserializer(backend.irBuiltIns.unitType, backend.irBuiltIns.nothingType, table, factory,
