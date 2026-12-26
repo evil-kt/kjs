@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { delimiter, join } from "node:path"
@@ -73,14 +73,13 @@ export async function jsBackend(tools: Toolchain) {
   if (stockCompiler && tools.kotlinVersion!=="2.5.0")
     throw Error("The stock JS backend requires Kotlin 2.5.0, found "+tools.kotlinVersion)
   const files = ["backend/JsPipeline.kt","backend/JsEntry.kt","backend/CoroutineInterop.kt","backend/RuntimeCalls.kt",
-    ...(tools.kotlinVersion==="2.4.21" ? ["backend/JsDriver24.kt"] : ["backend/Backend.kt","backend/JsDriver.kt"]),
-    ...(stockCompiler ? [] : ["overlay/ObjectLiterals.kt"])]
+    ...(tools.kotlinVersion==="2.4.21" ? ["backend/JsDriver24.kt"] : ["backend/Backend.kt","backend/JsDriver.kt"])]
   const sources = files.map(file =>
     fileURLToPath(new URL("../compiler/" + file,import.meta.url)))
   const hash = createHash("sha256").update(tools.kotlinVersion)
   for (const source of sources) hash.update(readFileSync(source))
   const cache = join(cacheRoot,"plugins")
-  const dest = join(cache,(stockCompiler ? "js-driver-" : "js-backend-")+hash.digest("hex").slice(0,20))
+  const dest = join(cache,"js-driver-"+hash.digest("hex").slice(0,20))
   if (existsSync(dest)) return dest
   mkdirSync(cache,{recursive:true})
   const work = mkdtempSync(join(cache,"backend-stage-"))
@@ -89,10 +88,6 @@ export async function jsBackend(tools: Toolchain) {
     if (tools.kotlinVersion!=="2.4.21") {
       mkdirSync(join(work,"META-INF/services"),{recursive:true})
       writeFileSync(join(work,"META-INF/services/dev.kjs.backend.Backend"),"dev.kjs.backend.JsDriver\n")
-    }
-    if (!stockCompiler) {
-      execFileSync(tools.java,["-cp",[work,...tools.compiler].join(delimiter),
-        "dev.kjs.backend.ObjectLiteralsKt",work])
     }
     try { renameSync(work,dest) }
     catch (error) { if (!existsSync(dest)) throw error }
@@ -144,7 +139,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
     // The final JS bundler owns reachability, including non-Kotlin callers.
     const mode = tools.sharedStdlib && !flags.perFile ? ["-Xir-per-module"] : []
     const backend = await jsBackend(tools)
-    const linkClasspath = stockCompiler ? [...tools.compiler,backend] : [backend,...tools.compiler]
+    const linkClasspath = [...tools.compiler,backend]
     compile("link", ["-Xir-produce-js", ...mode,
       ...flags.link, "-Xinclude=" + klib, "-ir-output-dir", out], linkClasspath.join(delimiter))
   }

@@ -47,7 +47,7 @@ function daemon(s, files, runner, plugin) {
   const generated = files.slice(bindings.length+s.kotlin.length)
   const flags = compilerFlags(tools)
   const cp = compilerClasspath(tools,plugin)
-  const classpath = stockCompiler ? [...cp,s.backend,runner] : [s.backend,...cp,runner]
+  const classpath = [...cp,s.backend,runner]
   const child = spawn(tools.java, ["--enable-native-access=ALL-UNNAMED", "-Xmx2g", "-XX:+DisableExplicitGC",
     "-XX:ActiveProcessorCount=4", "-Dkjs.componentIndex=" + join(work, "classes.tsv"),
     ...(p.tools.packages.some(pkg=>pkg.processors.length && !pkg.hmr) ? ["-Dkjs.unknownProcessor=true"] : []),
