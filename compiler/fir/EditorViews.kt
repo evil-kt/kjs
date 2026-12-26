@@ -23,7 +23,9 @@ internal class EditorViews(private val session:FirSession) : (TsView,FirRegularC
         val base=inferId.constructClassLikeType(emptyArray(),false)
         val r=view.registry
         val key=r.named.base(view.id)
-        val params=r.named.applied(view.id)
+        val supplied=r.named.applied(view.id)
+        val params=if (r.fullArity && supplied.size<r.arity(key))
+            supplied+r.named.arguments(key,supplied).orEmpty() else supplied
         if (r.plan.named[key]?.get(0)?.kind=="type" && params.size>=r.arity(key)) {
             val id=r.namedClass(key,r.named.valueFor(key)!=null)
             val args=params.take(r.arity(key)).map { arg->

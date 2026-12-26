@@ -16,7 +16,7 @@ import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 
-internal class EditorSupertypes(session:FirSession,private val registrar:ProjectRegistrar):FirSupertypeGenerationExtension(session) {
+internal class EditorSupertypes(session:FirSession,private val registrar:QueryRegistrar):FirSupertypeGenerationExtension(session) {
     override fun needTransformSupertypes(declaration:FirClassLikeDeclaration) =
         declaration is FirRegularClass && declaration.origin.fromSource && declaration.classKind==ClassKind.CLASS &&
             !declaration.status.isExternal && !declaration.status.isInline && declaration.typeParameters.isEmpty() &&

@@ -63,10 +63,10 @@ class QueryCliRegistrar : CompilerPluginRegistrar() {
     }
 }
 
-open class QueryRegistrar : FirExtensionRegistrar() {
+open class QueryRegistrar(internal val viewFactoryEnabled:Boolean=false) : FirExtensionRegistrar() {
     internal open fun client(session: FirSession): Inference? = Inference.cli
-    internal open fun viewFactory(session:FirSession): ((TsView, FirRegularClassSymbol?) -> ConeClassLikeType)? = null
-    protected open fun ExtensionRegistrarContext.configureHost() {}
+    internal fun viewFactory(session:FirSession): ((TsView, FirRegularClassSymbol?) -> ConeClassLikeType)? =
+        if (viewFactoryEnabled) EditorViews(session) else null
 
     override fun ExtensionRegistrarContext.configurePlugin() {
         +{ session: FirSession -> FirTsTypes(session, this@QueryRegistrar) }
@@ -74,7 +74,11 @@ open class QueryRegistrar : FirExtensionRegistrar() {
         +{ session: FirSession -> CallRefiner(session, this@QueryRegistrar) }
         +{ session: FirSession -> CallChecks(session, this@QueryRegistrar) }
         +{ session: FirSession -> WriteType(session, this@QueryRegistrar) }
-        configureHost()
+        if (viewFactoryEnabled) {
+            +{ session:FirSession -> ImportViews(session) }
+            +{ session:FirSession -> EditorDeclarations(session,this@QueryRegistrar) }
+            +{ session:FirSession -> EditorSupertypes(session,this@QueryRegistrar) }
+        }
     }
 }
 
@@ -156,9 +160,9 @@ private class WriteType(session: FirSession, private val registrar: QueryRegistr
     private val mapping by lazy { session.tsTypes() }
     override fun transformVariableAssignment(variableAssignment: FirVariableAssignment): FirStatement? {
         val left = variableAssignment.lValue
-        if (left.propertySymbol()?.rowKeyOrNull() == null) return null
+        if (left.propertySymbol()==null) return null
         val registry = registrar.client(session)?.projection ?: return null
-        val field = registry.member(left) ?: return null
+        val field = registry.member(left,session) ?: return null
         val setter = field.parts.getOrNull(1) ?: return null
         left.replaceConeTypeOrNull(if (setter.kind == "union") ConeDynamicType.create(session) else mapping.type(setter, registry))
         return null
@@ -212,9 +216,9 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
             context(context: CheckerContext, reporter: DiagnosticReporter)
             override fun check(expression: FirVariableAssignment) {
                 val rhs = expression.rValue
-                if (expression.lValue.propertySymbol()?.rowKeyOrNull() == null) return
+                if (expression.lValue.propertySymbol()==null) return
                 val client = registrar.client(session) ?: return
-                val property = client.projection.member(expression.lValue) ?: return
+                val property = client.projection.member(expression.lValue,session) ?: return
                 if (!property.writable) return
                 val write = property.writeType(client.exactOptional)
                 if (write.kind in setOf("dynamic", "unknown")) return
@@ -229,6 +233,20 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
             override fun check(expression: FirFunctionCall) {
                 val ref = expression.calleeReference as? FirResolvedNamedReference ?: return
                 val symbol = ref.resolvedSymbol as? FirNamedFunctionSymbol ?: return
+                // A binary parameter has already been erased to @JsView jsinfer.
+                // Recheck its structural and private-brand contract in the consumer.
+                if (registrar.viewFactoryEnabled && !symbol.fir.origin.fromSource) {
+                    val mapping=(expression.argumentList as? FirResolvedArgumentList)?.mapping.orEmpty()
+                    for((arg,p) in mapping) {
+                        val target=(p.returnTypeRef as? FirResolvedTypeRef)?.coneType ?: continue
+                        if(target.classId!=inferId) continue
+                        val registry=registrar.client(session)?.projection ?: continue
+                        val expected=target.effectiveView(registry,session) ?: continue
+                        val value=arg.coneTypeOrNull?.effectiveView(registry,session) ?: continue
+                        if (!value.isSubtypeOf(expected))
+                            reporter.reportOn(arg.source,FirErrors.UNSUPPORTED,"Type mismatch: expected $expected, actual $value")
+                    }
+                }
                 val host = symbol.hostBinding()
                 if (host != null) {
                     if (host.target == null) reporter.reportOn(expression.source, FirErrors.UNSUPPORTED,

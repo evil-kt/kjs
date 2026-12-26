@@ -78,9 +78,13 @@ internal fun FirExpression.propertySymbol(): FirPropertySymbol? =
 
 internal fun FirExpression.isUndefined() = propertySymbol()?.callableId?.asSingleFqName()?.asString() == "kotlin.js.undefined"
 
-internal fun TypeProjection.member(arg: FirExpression): TsType? {
+internal fun TypeProjection.member(arg: FirExpression,session:FirSession?=null): TsType? {
     val symbol = arg.propertySymbol() ?: return null
-    val name = symbol.rowKeyOrNull() ?: return null
+    val receiver = (arg as? FirPropertyAccessExpression)?.dispatchReceiver?.coneTypeOrNull
+    // K2 substitutes the getter for a generic receiver. The setter may
+    // depend on another parameter of the same concrete application.
+    val applied = if (symbol.callableId?.classId?.editorRow()!=null) receiver?.editorKey(this,session) else null
+    val name = applied ?: symbol.rowKeyOrNull() ?: return null
     if (!contains(name)) return null
     return member(name, symbol.name.asString())
 }

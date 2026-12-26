@@ -56,13 +56,7 @@ import com.intellij.ide.util.PropertiesComponent
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-class ProjectRegistrar : QueryRegistrar() {
-    internal override fun viewFactory(session:FirSession) = EditorViews(session)
-    override fun ExtensionRegistrarContext.configureHost() {
-        +{ session:FirSession -> EditorDeclarations(session,this@ProjectRegistrar) }
-        +{ session:FirSession -> EditorSupertypes(session,this@ProjectRegistrar) }
-    }
-
+class ProjectRegistrar : QueryRegistrar(true) {
     internal override fun client(session: FirSession): Inference? {
         val source = session as? LLFirSession ?: return null
         val project = source.project

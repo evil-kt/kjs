@@ -13,7 +13,8 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
                               private val module: String = "", imports: List<TsType> = emptyList(),
                               bindings: List<TsType> = emptyList(), lowerings: Map<String,TsType> = emptyMap(),
                               val plan: TypePlan = TypePlan(emptyMap(),emptyMap()),
-                              val editorNames:Map<String,String> = emptyMap()) {
+                              val editorNames:Map<String,String> = emptyMap(),
+                              val fullArity:Boolean = false) {
     val named = NamedTypes(plan,this)
     val rows = ConcurrentHashMap<String, TsType>()
     // Syntax hints are not part of the type or its members.

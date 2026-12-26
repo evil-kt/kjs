@@ -24,10 +24,11 @@ internal fun TypeProjection.namedClass(key:String,runtime:Boolean)=ClassId.topLe
     EDITOR_TYPES+(if (runtime) "runtime." else "")+key+"."+(editorNames[key] ?: "JsType")))
 internal fun TypeProjection.arity(key:String):Int {
     val params=plan.named[key]?.get(1)?.parts.orEmpty()
+    if (fullArity) return params.size
     return minOf(params.size,maxOf(1,params.indexOfLast { it[1]==TsType.missing }+1))
 }
 
-internal class EditorDeclarations(session:FirSession,private val registrar:ProjectRegistrar):
+internal class EditorDeclarations(session:FirSession,private val registrar:QueryRegistrar):
     FirDeclarationGenerationExtension(session) {
     // Keep record fields out of the Kotlin inheritance contract: an Int
     // property can supply readonly number but cannot override Double.
@@ -70,11 +71,15 @@ internal class EditorDeclarations(session:FirSession,private val registrar:Proje
             if (runtime) superType { typeParameterRefs -> r.namedClass(id,false).constructClassLikeType(typeParameterRefs.map {
                 it.symbol.constructType(emptyArray(),false)
             }.toTypedArray(),false) }
-            if (id in shapes) for (other in shapes) if (other!=id) {
+            if (!r.named.generic(id) && (!runtime || kind==ClassKind.CLASS)) for (other in shapes) if (other!=id) {
                 val a=TsView(id,r)
                 val b=TsView(other,r)
-                if (a.isSubtypeOf(b) && (!b.isSubtypeOf(a) || r.row(id).parts.size>r.row(other).parts.size))
+                if (a.isSubtypeOf(b) && (id !in shapes || !b.isSubtypeOf(a) || r.row(id).parts.size>r.row(other).parts.size))
                     superType(r.namedClass(other,false).constructClassLikeType(emptyArray(),false))
+            }
+            if (kind==ClassKind.CLASS && !r.named.generic(id)) {
+                val parent=r.plan.named[id]?.get(0)?.parts?.firstOrNull { it.kind=="baseClass" }?.text
+                if (parent!=null && parent!=id && r.named.constructor(parent,null)!=null && !r.named.generic(parent)) superType(r.namedClass(parent,true).constructClassLikeType(emptyArray(),false))
             }
         }
         // The parent is ours. Its companion must be visible before K2
