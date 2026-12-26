@@ -19,6 +19,8 @@
         <renamePsiElementProcessor implementation="dev.kjs.query.KjsRenameGuard" order="last"/>
         <notificationGroup id="kjs" displayType="BALLOON"/>
         <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
+                                implementationClass="dev.kjs.query.NpmCompletion"/>
+        <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
                                 implementationClass="dev.kjs.query.ProjectCompletion"/>
         <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
                                 implementationClass="dev.kjs.query.ExpectedKeys"/>
