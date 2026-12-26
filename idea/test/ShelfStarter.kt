@@ -57,6 +57,20 @@ class ShelfStarter : ModernApplicationStarter() {
             check(project.basePath?.let(::File)?.canonicalFile == root)
             println("[shelf] opened, trusted=${TrustedProjects.isProjectTrusted(project)}")
             val sync = project.service<ProjectSync>()
+            if (System.getenv("KJS_TEST_MISSING")=="1") {
+                withTimeout(60000) { while(sync.failure==null || sync.notice==null) delay(100) }
+                val notification=checkNotNull(sync.notice)
+                check("vue" in sync.failure.orEmpty() && "npm install" in sync.failure.orEmpty()) { sync.failure.orEmpty() }
+                val manifest=root.resolve("package.json")
+                val before=manifest.readText()
+                notification.expire()
+                val installed=root.resolve("node_modules/vue")
+                check(!installed.exists() && manifest.readText()==before)
+                check(root.parentFile.resolve("restore-vue").renameTo(installed))
+                sync.start(root)
+                withTimeout(10000) { while(sync.failure!=null) delay(50) }
+                println("[shelf] dismissed missing dependency notice and restored Vue explicitly")
+            }
             withTimeout(200_000) {
                 while (sync.imported == null) {
                     check(sync.failure == null) { sync.failure.orEmpty() }
@@ -65,6 +79,7 @@ class ShelfStarter : ModernApplicationStarter() {
             }
             println("[shelf] model received")
             withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
+            check(sync.notice==null) { sync.notice?.content.orEmpty() }
             val model = checkNotNull(sync.imported)
             // A model is available before reverse declaration generation
             // finishes. Wait for the current generation before disposing a

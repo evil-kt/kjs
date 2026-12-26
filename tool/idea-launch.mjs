@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 
@@ -192,7 +192,9 @@ fun result(): Double = choose("a")
 fun invalid() = choose(false)
 `)
       }
-      invoke("npm", ["pack", "--silent", "--pack-destination", temp])
+      const candidate=process.env.KJS_TEST_CLI_ARCHIVE
+      if (candidate) cpSync(resolve(candidate),join(temp,pkg.name.slice(1).replace("/", "-")+"-"+pkg.version+".tgz"))
+      else invoke("npm", ["pack", "--silent", "--pack-destination", temp])
       const sample = JSON.parse(read(join(demo, "package.json")))
       if (store) {
         sample.devDependencies.vue = "3.5.44"
@@ -203,6 +205,7 @@ fun invalid() = choose(false)
       writeFileSync(join(project, "package.json"), JSON.stringify(sample, null, 2))
       invoke("npm", ["install", "--no-fund", "--no-audit", "--ignore-scripts", "--package-lock=false"], {cwd:project})
     }
+    if (process.env.KJS_TEST_MISSING==="1") renameSync(join(project,"node_modules/vue"),join(temp,"restore-vue"))
     const guard = join(temp, "guard")
     mkdirSync(guard)
     for (const name of ["java","gradle","gradlew","mvn","webpack"]) {

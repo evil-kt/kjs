@@ -8,6 +8,10 @@
 
 插件只为已信任的 `kotlin.json` 工程和旧式 `package.json.kjs` 工程启动本地 `node_modules/@evil-kt/kjs/tool/idea.mjs`。该程序读取 npm 包清单、执行配置启用的 KSP 处理器并启动项目专用的 TypeScript 6 推断服务。Kotlin 编译器插件在生成反向声明的编译进程运行。IDEA 索引 KLIB 与生成源码。新环境默认自动发现匹配的 npm 处理器和编译器插件。可用 `trustedPlugins` 限制允许执行的包。重新安装依赖后可以使用 **Tools → Sync kjs Project**。缺少 Node 时，在启动 IDEA 的环境中指定 `KJS_NODE` 绝对路径。
 
+## 缺少依赖时
+
+IDEA 同步时只使用已有工具链缓存。缺少托管标准库、协程或工具链时，在终端先执行 `kjs setup --env <环境名>`。缺少业务依赖时，通知会区分未声明的导入和已经声明但尚未安装的包，按工程的包管理器建议相应命令。可以用 **Copy command** 复制并检查命令，手动运行后选择 **Sync kjs Project**。关闭通知不会执行安装脚本或修改依赖。同步成功后旧通知会过期。
+
 ## 从 Vite 跳转
 
 使用 `npx kjs idea` 在本机打开运行 Vite 的同一工程。项目完成同步后，点击 [Vite 浮层](../docs/vite-diagnostics.md) 中的 Kotlin 文件位置。插件会在当前项目中打开对应文件并定位到出错字符。`npm run test:idea:overlay` 可验证真实 IDEA 编辑器中的文件和光标位置。
