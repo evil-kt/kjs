@@ -27,8 +27,9 @@ const { projectRoot } = await import("../tool/config.mjs")
 try {
   if (values.help || cmd === "help") {
     console.log("kjs --version")
-    console.log("kjs <init|deps|env|setup|idea|check|compile|dev|build|preview|vite> [root] [--env NAME] [--offline] [--force] [--host HOST] [--port PORT]")
+    console.log("kjs <init|deps|env|setup|idea|types|check|compile|dev|build|preview|vite> [root] [--env NAME] [--offline] [--force] [--host HOST] [--port PORT]")
     console.log("kjs init [root] [--platform NAME]... [--kotlin-version VERSION]")
+    console.log("kjs types [root] [--env NAME]  Prepare declarations and print tsconfig mappings for tsc")
     console.log("kjs idea [root] [--prepare]  Launch IDEA 2026.3 with isolated kjs FIR support")
   } else if (cmd === "idea") {
     process.argv = [...process.argv.slice(0,2), "idea", resolve(dir), ...(values.prepare ? ["--prepare"] : [])]
@@ -67,6 +68,9 @@ try {
         inputs: p.watches, types: p.platform.types, typescript: { fallback: p.fallback }, options: p.tools.compilerOptions,
         libraries: p.tools.platformLibraries, packages: p.tools.packages })
       console.log(JSON.stringify(cmd === "deps" && chosen.length === 1 ? data[0].packages : data, null, 2))
+    } else if (cmd === "types") {
+      const { prepareTypes } = await import("../tool/prepare-types.mjs")
+      await prepareTypes(root,opts)
     } else if (cmd === "setup") {
       const { setup } = await import("../tool/index.mjs")
       await setup(root, opts)

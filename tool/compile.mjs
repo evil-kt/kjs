@@ -18,7 +18,10 @@ import { environmentsAt, selectProject, sources, importSources } from "./project
 export function checkTS(project, scripts, types, api, cache) {
   if (!scripts.length) return
   const { options: opts, roots } = typeContext(project)
-  const paths = Object.fromEntries(Object.entries(project.tsModules).map(([k, v]) => [k, [v]]))
+  // A sibling environment may not have run yet on the first Vite build.
+  // Honor its explicit tsc mapping. Always override this environment below.
+  const paths = Object.fromEntries(Object.entries(project.tsModules).map(([k, v]) =>
+    [k, opts.paths?.[k] ?? [v]]))
   // Check against this build's freshly staged declarations. Never resolve a
   // removed .kt export through a stale dev, production or IDE rootDirs entry.
   const direct = project.perFile && {
@@ -285,8 +288,8 @@ export async function compileEnvironment(p, force = false, watch) {
     ...(linked ? [p.js, ...(p.perFile ? [join(p.output,"kt-modules.json")] : []),
       ...sidecars.map(f=>join(p.output,f)), ...(p.tools.compilerOptions.generateDts ? [p.types] : [])] : [])]
   if (!force && needed.every(file => existsSync(file)) && intact(p.output,key)) {
-    checkTS(p, scripts, p.types, api)
-    console.log("[kjs] Kotlin cache hit, TS checked")
+    if (!p.typesOnly) checkTS(p, scripts, p.types, api)
+    console.log(p.typesOnly ? "[kjs] Kotlin declaration cache hit" : "[kjs] Kotlin cache hit, TS checked")
     return artifacts(p, false)
   }
   const tools = await provision(p.tools)
@@ -316,7 +319,7 @@ export async function compileEnvironment(p, force = false, watch) {
       const declarations = readFileSync(types, "utf8")
       writeFileSync(types, declarations.replace(/^export declare function __kjsComponents\(\): .*\n?/m, ""))
     }
-    checkTS(p, scripts, types, api)
+    if (!p.typesOnly) checkTS(p, scripts, types, api)
     if (linked && sidecars.length) await emitLocalApi(p, out)
     if (bridge) {
       if (fingerprint(p, kotlin, api).key !== key) throw new Error("Kotlin sources changed during compilation")
