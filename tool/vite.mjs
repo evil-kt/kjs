@@ -2,7 +2,7 @@ import { normalizePath } from "vite"
 import { readFileSync, realpathSync, statSync, watchFile, unwatchFile } from "node:fs"
 import { basename, join, relative } from "node:path"
 import { compile, developmentSession } from "./index.mjs"
-import { environmentsAt, matches, selectProject, sources, isGenerated } from "./project.mjs"
+import { environmentsAt, affectedEnvironments, matches, selectProject, sources, isGenerated } from "./project.mjs"
 import { componentExports, componentModule, factoryModule } from "./file-modules.mjs"
 import { kotlinImports, importError } from "./imports.mjs"
 import { diagnostics } from "./diagnostics.mjs"
@@ -109,7 +109,7 @@ export function kotlinJs(options = {}) {
   const ready = new Set(), lastStats = new Map()
   const sessions = new Map(), builds = new Map()
   const typeInputs = new Map(), failedInputs = new Map()
-  let watcher, configurationError=false
+  let watcher, configurationError
   // Vite ignores node_modules by default. Observe just the manifests and
   // declarations actually used by this graph, never the entire package tree.
   const polled=new Map()
@@ -136,8 +136,8 @@ export function kotlinJs(options = {}) {
   const adapters = new Map(), registrations = new Map()
   let tail = Promise.resolve()
   function rebuild(p, force, timestamp, recheck = false) {
-    if (!["library", "application"].includes(p.kind)) throw new Error("No JS output in " + p.name)
     const next = tail.then(async () => {
+      if (!["library", "application"].includes(p.kind)) throw new Error("No JS output in " + p.name)
       let result
       const aliases = await resolveImports(p)
       if (!p.hmr || options.incremental === false) result = await compile(p.root, { force, dev: p.hmr, env: p.name, aliases, watchInputs: dev, standalone:false, checkOnly:true })
@@ -194,26 +194,24 @@ export function kotlinJs(options = {}) {
     return next
   }
   let refreshing
-  async function reset() {
+  async function reset(retired = graph) {
     await tail
     for (const [file,listener] of polled) unwatchFile(file,listener)
     polled.clear()
-    configurationError=false
-    await Promise.all([...sessions.values()].map(session => session.close()))
-    sessions.clear()
-    builds.clear()
-    files.clear()
-    factories.clear()
-    perFile.clear()
-    adapters.clear()
-    localModules.clear()
-    typeInputs.clear()
-    failedInputs.clear()
-    registrations.clear()
-    ready.clear()
-    lastStats.clear()
+    configurationError=undefined
+    const names = new Set(retired.map(p=>p.name))
+    for (const [id,name] of registrations) if (names.has(name)) registrations.delete(id)
+    for (const map of [files,factories]) for (const [id,target] of map)
+      if (names.has(target.project.name)) map.delete(id)
+    await Promise.all(retired.map(async p=>{
+      for (const map of [builds,adapters,localModules,typeInputs,failedInputs,ready,lastStats]) map.delete(p)
+      perFile.delete(p.name)
+      const session = sessions.get(p.name)
+      sessions.delete(p.name)
+      if (session) await session.close()
+    }))
   }
-  async function refresh(server) {
+  async function refresh(server,file) {
     // Keep Vite and its socket alive while replacing the Kotlin graph. A
     // malformed edit must not destroy the server needed for recovery.
     let next, selected
@@ -221,16 +219,42 @@ export function kotlinJs(options = {}) {
       next=environmentsAt(main.root,{dev:true})
       selected=selectProject(next,options.env)
     } catch(error) {
-      configurationError=true
-      issues.report(main,error)
+      // An invalid edit must not replace a still-active source error.
+      configurationError ??= {...main}
+      issues.report(configurationError,error)
       return
     }
-    await reset()
-    for (const p of graph) issues.recovered(p)
-    graph=next
-    main=selected
+    const dirty=affectedEnvironments(graph,next,file)
+    const active=new Set([...builds.keys()].map(p=>p.name))
+    const previous=new Map(graph.map(p=>[p.name,p]))
+    const retired=graph.filter(p=>dirty.has(p.name))
+    const recover=configurationError
+    const switchMain=main.name!==selected.name
+    await reset(retired)
+    for (const p of retired) issues.recovered(p)
+    if (recover) issues.recovered(recover)
+    const retained=new Map()
+    graph=next.map(p=>{
+      // Keep object identity for maps keyed by project, including its
+      // previous successful build and any outstanding source diagnostics.
+      const current=dirty.has(p.name) ? p : previous.get(p.name)
+      current.configInputs=p.configInputs
+      current.watches=p.watches
+      current.tsModules=p.tsModules
+      current.dependencies=p.dependencies.map(dep=>retained.get(dep.name))
+      retained.set(p.name,current)
+      return current
+    })
+    main=retained.get(selected.name)
     observe(graph.flatMap(p=>[...p.roots,...p.watches]))
-    try { await rebuild(main,false) } catch { return }
+    for (const set of [...typeInputs.values(),...failedInputs.values()]) observe(set)
+    const targets=graph.filter(p=>(dirty.has(p.name) && active.has(p.name)) || (p===main && switchMain))
+    if (!targets.length && !retired.some(p=>active.has(p.name)) && !recover && next.length===previous.size) return
+    let failed=false
+    for (const p of targets) {
+      try { await rebuild(p,false) } catch { failed=true }
+    }
+    if (failed) return
     server.moduleGraph.invalidateAll()
     server.ws.send({type:"full-reload"})
   }
@@ -372,10 +396,10 @@ export function kotlinJs(options = {}) {
       if (this.environment.name !== "client") return
       const moduleGraph = this.environment.moduleGraph
       if (options.configController?.owns(file)) return []
-      await refreshing
+      while (refreshing) await refreshing
       if (graph.some(p=>isGenerated(p,file))) return
       if (graph.some(p => p.watches.includes(file)) || configurationError && file.endsWith(".json")) {
-        refreshing=refresh(server)
+        refreshing=refresh(server,file)
         try { await refreshing } finally { refreshing=undefined }
         return []
       }
