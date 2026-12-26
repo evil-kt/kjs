@@ -42,7 +42,10 @@ internal class EditorFile(val info:JsonObject,private val anchors:List<EditorAnc
     override fun createNavigationTargetsProvider()=object:KaResolveExtensionNavigationTargetsProvider() {
         override fun KaSession.getNavigationTargets(element:KtElement):Collection<PsiElement> {
             val decl=PsiTreeUtil.getParentOfType(element,KtNamedDeclaration::class.java,false)
-            val target=decl?.name?.let { info.getAsJsonObject("origins")?.get(it) } ?: info["owner"]
+            val origins=info.getAsJsonObject("origins")
+            val owner=decl?.let { PsiTreeUtil.getParentOfType(it,KtClassOrObject::class.java)?.name }
+            val target=decl?.name?.let { name -> owner?.let { origins?.get("$it.$name") } ?: origins?.get(name) }
+                ?: info["owner"]
             return listOfNotNull(anchors.getOrNull(target.asInt)?.element)
         }
     }

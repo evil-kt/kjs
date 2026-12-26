@@ -80,11 +80,11 @@ internal fun editorRequest(project:Project,spec:EditorSpec):EditorRequest? {
             val cls=decl.symbol as? KaNamedClassSymbol ?: continue
             val tags=annotations(cls.annotations,spec.annotations)
             if (tags.isEmpty()) continue
-            val props=decl.declarations.filterIsInstance<KtProperty>().mapNotNull { p->
-                if (p.annotationEntries.isEmpty()) return@mapNotNull null
+            fun properties(owner:KtClass, all:Boolean) = owner.declarations.filterIsInstance<KtProperty>().mapNotNull { p->
+                if (!all && p.annotationEntries.isEmpty()) return@mapNotNull null
                 val prop=p.symbol
                 val metadata=annotations(prop.annotations,spec.annotations)
-                if (metadata.isEmpty()) return@mapNotNull null
+                if (!all && metadata.isEmpty()) return@mapNotNull null
                 val delegate=p.delegateExpression as? KtCallExpression
                 val fn=delegate?.resolveToCall()?.singleFunctionCallOrNull()?.signature?.symbol
                 mapOf("name" to p.name,"anchor" to anchor(p),"annotations" to metadata,
@@ -92,11 +92,36 @@ internal fun editorRequest(project:Project,spec:EditorSpec):EditorRequest? {
                     "delegate" to delegate?.let { mapOf("id" to fn?.callableId?.asSingleFqName()?.asString(),
                         "arguments" to it.valueArguments.size,"parameters" to fn?.valueParameters?.size,"anchor" to anchor(it)) })
             }
+            // Nested annotated schemas carry ordinary, unannotated fields.
+            // Only expose direct declarations requested by the project plugin.
+            val nested = decl.declarations.filterIsInstance<KtClass>().mapNotNull { child ->
+                if (child.annotationEntries.isEmpty()) return@mapNotNull null
+                val item = child.symbol as? KaNamedClassSymbol ?: return@mapNotNull null
+                val annotations = annotations(item.annotations,spec.annotations)
+                if (annotations.isEmpty()) return@mapNotNull null
+                mapOf("name" to child.name,"anchor" to anchor(child),"annotations" to annotations,
+                    "interface" to child.isInterface(), "visibility" to item.visibility.name,
+                    "parameters" to item.typeParameters.map { it.name.asString() },
+                    "properties" to properties(child,true))
+            }
+            val methods = decl.declarations.filterIsInstance<KtNamedFunction>().mapNotNull { method ->
+                if (method.annotationEntries.isEmpty()) return@mapNotNull null
+                val item=method.symbol as? KaNamedFunctionSymbol ?: return@mapNotNull null
+                val annotations=annotations(item.annotations,spec.annotations)
+                if (annotations.isEmpty()) return@mapNotNull null
+                mapOf("name" to method.name, "anchor" to anchor(method), "annotations" to annotations,
+                    "returns" to typeData(item.returnType),"arguments" to item.valueParameters.map { param ->
+                        mapOf("name" to param.name.asString(),"type" to typeData(param.returnType),
+                            "annotations" to annotations(param.annotations,spec.annotations))
+                    })
+            }
             val name=decl.name ?: continue
             names.add(name)
             classes.add(mapOf("package" to file.packageFqName.asString(),"name" to name,"anchor" to anchor(decl),
-                "annotations" to tags,"visibility" to cls.visibility.name,"properties" to props,
-                "parameters" to cls.typeParameters.map { it.name.asString() }))
+                "annotations" to tags,"visibility" to cls.visibility.name,"properties" to properties(decl,false),
+                "nested" to nested, "methods" to methods,
+                "parameters" to cls.typeParameters.map { it.name.asString() },
+                "bounds" to cls.typeParameters.map { p -> p.upperBounds.map { typeData(it) } }))
         }
     }
     val calls=mutableListOf<Map<String,Any?>>()
