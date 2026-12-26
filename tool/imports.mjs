@@ -3,9 +3,11 @@ import { readFileSync, realpathSync, statSync } from "node:fs"
 import { builtinModules, isBuiltin } from "node:module"
 import { join, relative, sep, dirname, resolve } from "node:path"
 import ts from "typescript"
+import { globSync } from "tinyglobby"
+import { locate } from "../lib/packages.js"
 import { packageName } from "../lib/bindings.js"
 import { typeContext } from "./typescript.mjs"
-import { importable, symbolLabel } from "./symbols.mjs"
+import { importable, symbolLabel, symbolSpaces } from "./symbols.mjs"
 import { bindingPlugins, resolveBindingSource } from "./bindings.mjs"
 
 const roots = new Set(["local","npm","node"])
@@ -284,8 +286,27 @@ export function importCatalog(p, scripts, loaded) {
     }
     paths.set(pkg,paths.has(pkg) && paths.get(pkg)!==id ? null : id)
   }
-  for (const id of dependencies(p.manifestData)) if (!p.config.dependencies || p.config.dependencies.includes(id))
-    register(["npm",...id.split("/")],id)
+  for (const id of dependencies(p.manifestData)) if (!p.config.dependencies || p.config.dependencies.includes(id)) {
+    const parts=["npm",...id.split("/")]
+    register(parts,id)
+    const dir=locate(p.root,id)
+    if (!dir) continue
+    const pkg=JSON.parse(readFileSync(join(dir,"package.json"),"utf8"))
+    for (const [key,target] of Object.entries(pkg.exports ?? {})) {
+      if (!key.startsWith("./") || !target) continue
+      if (!key.includes("*")) {
+        register([...parts,...key.slice(2).split("/")],id+key.slice(1))
+        continue
+      }
+      const pattern=typeof target==="string" ? target : target.types ?? target.import ?? target.default
+      if (typeof pattern!=="string" || !pattern.startsWith("./") || pattern.includes("..") || !pattern.includes("*")) continue
+      const [before,after]=pattern.slice(2).split("*")
+      for (const file of globSync(pattern.slice(2),{cwd:dir,followSymbolicLinks:false,ignore:["**/node_modules/**"]})) {
+        const name=key.slice(2).replace("*",file.slice(before.length,file.length-after.length))
+        if (pkg.exports["./"+name]!==null) register([...parts,...name.split("/")],id+"/"+name)
+      }
+    }
+  }
   if (p.platform.types.includes("node")) for (const id of builtinModules) {
     if (!id.startsWith("_") && !id.includes(":")) register(["node",...id.split("/")],"node:"+id)
   }
@@ -325,4 +346,27 @@ export function completeImport(context, pkg) {
   }
   for (const name of exports ?? []) names.add(kotlinName(name))
   return [...names].sort()
+}
+
+// Only the IDE requests an expression index. Resolve all public entry points
+// together so re-exports share a TS program. Never load package JavaScript.
+export function npmValues(context) {
+  const items=Object.entries(context.catalog.paths).filter(([pkg,id])=>pkg.startsWith("npm.") && id)
+  if (!items.length) return []
+  const path=join(context.root,"__kjs_imports.ts")
+  const options={maxNodeModuleJsDepth:1,...context.options,noEmit:true}
+  const host=ts.createCompilerHost(options)
+  const load=host.getSourceFile
+  const code=items.map(([,id],i)=>"import * as m"+i+" from "+JSON.stringify(id)).join("\n")
+  const index=ts.createSourceFile(path,code,ts.ScriptTarget.Latest,true)
+  host.getSourceFile=(file,...args)=>file===path?index:load(file,...args)
+  const program=ts.createProgram([path,...context.roots],options,host)
+  const checker=program.getTypeChecker()
+  return items.flatMap(([pkg,id],i)=>{
+    const mod=checker.getSymbolAtLocation(index.statements[i].moduleSpecifier)
+    if (!mod) return []
+    const names=checker.getExportsOfModule(mod).filter(s=>s.name!=="default" && importable(checker,s) &&
+      symbolSpaces(checker,s).value).map(s=>kotlinName(s.name)).sort()
+    return names.length ? [{path:pkg.split(".").map(kotlinName).join("."),id,names}] : []
+  })
 }

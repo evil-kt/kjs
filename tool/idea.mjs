@@ -9,7 +9,7 @@ import { once } from "node:events"
 import { provision } from "../lib/toolchain.js"
 import { suspendLambdaExports } from "../lib/kotlin.js"
 import { projectApi } from "./api.mjs"
-import { importCatalog } from "./imports.mjs"
+import { importCatalog, npmValues } from "./imports.mjs"
 import { prepareInputs, publish, compileEnvironment } from "./compile.mjs"
 import { compileWithInference } from "./compiler.mjs"
 import { environmentsAt, selectProject, importSources, environmentSettings, isGenerated } from "./project.mjs"
@@ -128,7 +128,7 @@ export async function openIdeaProject(root, send, additions, messages) {
         followSymbolicLinks: false
       })))].filter(file => !included.has(file) && !active.some(other =>
         other !== p && other.roots.some(source => file.startsWith(source + sep))))
-      models.push({ environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
+      models.push({ npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
         excluded, consumers, bridges, reverse,
         generated: join(output, sub, "kotlin"), libraries: tools.classpath.filter(lib => !modules.some(dep => dep.klib === lib)),
         options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},
