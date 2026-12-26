@@ -9,7 +9,7 @@
     "demo": "npm run build && node dist/main.js"
   },
   "dependencies": {
-    "@evil-kt/stdlib": "file:../consumer/vendor/evil-kt-stdlib-0.0.1-2.5.0.tgz",
+    "@evil-kt/stdlib": "0.0.2-2.5.0",
     "@kjs-example/records": "file:../consumer/vendor/kjs-example-records-1.0.0.tgz",
     "@kjs-example/lookup": "file:../consumer/vendor/kjs-example-lookup-1.0.0.tgz"
   },
