@@ -95,6 +95,9 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
     libraries: config.libraries, platformLibraries: platform.libraries, compilerOptions: compiler,
     kspOptions: stringMap(config.kspOptions, "kspOptions"), compilerPluginOptions, projection: config.compilerPlugins === undefined ||
       config.compilerPlugins.includes("kjs") }
+  const providers = packages.filter(pkg=>pkg.plugins?.length)
+  if (!inspect && providers.length && (!tools.projection || !platform.names.includes("kotlin")))
+    throw Error("Binding plugins "+providers.map(pkg=>pkg.name).join(", ")+" require the kotlin platform and kjs in compilerPlugins. Disable with plugins: [].")
   validateVersions(tools)
   uniqueLibraries([...tools.platformLibraries, ...packages.flatMap(pkg => pkg.libraries)])
   const include = config.include ?? ["src/**/*.kt"]
@@ -216,6 +219,8 @@ export function environmentSettings(p) {
     name:p.name, module:p.module, include:p.include, exclude:p.exclude, platforms:p.platform.names,
     kind:p.kind, output:p.outputDir ?? p.output, perFile:p.perFile, runtime:p.tools.runtime,
     kotlinVersion:p.tools.kotlin, coroutines:!!p.tools.coroutines, projection:p.tools.projection,
+    selection:Object.fromEntries(["dependencies","ksp","compilerPlugins","plugins","trustedPlugins"].map(key=>
+      [key,p.config[key] ?? (p.legacy && key==="trustedPlugins" ? [] : null)])),
     options:p.tools.compilerOptions, typescript:{ fallback:p.fallback, config:p.tsconfig },
     dependsOn:p.dependsOn, friends:p.friends
   }

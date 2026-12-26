@@ -336,9 +336,14 @@ export function inspectKotlinPackages(root: string) {
 
 export function resolveKotlinPackages(root: string, project: PackageJson, selection?: Selection, inspect = false) {
   const packages = discover(root, project, selection)
-  const blocked = packages.filter(pkg => pkg.trustedPlugins === false).map(pkg => pkg.name)
+  const blocked = packages.filter(pkg => pkg.trustedPlugins === false).map(pkg => {
+    const roles = [pkg.processors.length && "ksp", pkg.compilerPlugins.length && "compilerPlugins",
+      pkg.plugins?.length && "plugins"].filter(Boolean)
+    return pkg.name+" ("+roles.join(", ")+")"
+  })
   if (!inspect && blocked.length) {
-    throw new Error(`Review ${blocked.join(", ")} with kjs deps before adding to kjs.trustedPlugins to execute plugins`)
+    const key = selection ? "kotlin.json trustedPlugins" : "package.json kjs.trustedPlugins"
+    throw new Error(`Review ${blocked.join(", ")} with kjs deps before adding to ${key} to execute plugins`)
   }
   return packages
 }

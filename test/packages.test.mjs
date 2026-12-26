@@ -113,3 +113,34 @@ test("workspace packages can be symlinked, individual artifacts cannot escape th
   put(join(lib, "lib.klib"), klib("wrongTarget", "", "NATIVE"))
   assert.throws(read, /Kotlin\/JS KLIB/)
 })
+
+test("the four selection lists are independent across installs and upgrades",t=>{
+  const {app,put,install}=workspace(t)
+  const roles={dependencies:"libraries",ksp:"processors",compilerPlugins:"compilerPlugins",plugins:"plugins"}
+  const pkg={dependencies:{first:"*",second:"*"}}
+  const add=(name,version)=>{
+    const dir=install(name,{format:1,libraries:["./lib.klib"],processors:["./ksp.jar"],
+      compilerPlugins:["./compiler.jar"],plugins:["./bind.mjs"]},{version})
+    put(join(dir,"lib.klib"),klib(name))
+    put(join(dir,"ksp.jar"),jar(provider,name+".Processor"))
+    put(join(dir,"compiler.jar"),jar(registrar,name+".Plugin"))
+    writeFileSync(join(dir,"bind.mjs"),"throw Error('inspection must not load plugins')")
+  }
+  add("first","1.0.0")
+  add("second","1.0.0")
+  for(const [option,role] of Object.entries(roles)) {
+    for(const values of [undefined,[],["first"]]) {
+      const read=()=>resolveKotlinPackages(app,pkg,{platforms:["kotlin"],[option]:values})
+      for(const version of ["1.0.0","2.0.0"]) {
+        add("second",version)
+        const packages=read()
+        for(const field of Object.values(roles)) {
+          const names=packages.filter(p=>p[field]?.length).map(p=>p.name)
+          assert.deepEqual(names,field===role && values ? values : ["first","second"],option+" "+field)
+        }
+      }
+    }
+  }
+  assert.throws(()=>resolveKotlinPackages(app,pkg,{platforms:["kotlin"],trustedPlugins:["first"]}),
+    /second.*ksp.*compilerPlugins.*plugins.*trustedPlugins/)
+})
