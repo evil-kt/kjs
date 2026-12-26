@@ -1,0 +1,56 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import test from "node:test"
+import { openIdeaProject } from "../tool/idea.mjs"
+import { initialize } from "../tool/init.mjs"
+
+test("CLI and IDEA import the same resolved settings and diagnose the same configuration paths",async t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-settings-")))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  function write(name,value) {
+    const file=join(root,name)
+    mkdirSync(dirname(file),{recursive:true})
+    writeFileSync(file,typeof value==="string"?value:JSON.stringify(value))
+  }
+  write("package.json",{name:"app"})
+  write("src/Book.kt","class Book")
+  const run=cmd=>execFileSync(process.execPath,[resolve(import.meta.dirname,"../bin/kjs.mjs"),cmd],
+    {cwd:root,encoding:"utf8",stdio:"pipe"})
+  const compare=async()=>{
+    const [cli]=JSON.parse(run("env"))
+    let model
+    const service=await openIdeaProject(root,event=>{if(event.event==="model")model=event})
+    try {
+      assert.ok(model)
+      for(const [key,value] of Object.entries(JSON.parse(JSON.stringify(model.environment)))) assert.deepEqual(cli[key],value,key)
+      return cli
+    } finally {await service.close()}
+  }
+  assert.ok(initialize(root))
+  const fresh=await compare()
+  assert.deepEqual(fresh.platforms,["kotlin","es"])
+  assert.equal(fresh.options.generateDts,true)
+  assert.equal(fresh.kind,"library")
+  assert.equal(fresh.runtime,"managed")
+  assert.match(run("--help"),/Omitted platform/)
+  write("config/base.json",{platform:"browser",output:{dir:"../out"},compilerOptions:{sourceMap:true,optIn:["A"]}})
+  write("config/other.json",{compilerOptions:{optIn:["B"]},typescript:{config:"./tsconfig.json"}})
+  write("config/tsconfig.json",{compilerOptions:{strict:true},include:["../src"]})
+  write("kotlin.json",[{name:"app",include:["src/**"],extends:["config/base.json","config/other.json"],
+    compilerOptions:{optIn:[]},output:{name:"shelf"}}])
+  const inherited=await compare()
+  assert.equal(inherited.module,"shelf")
+  assert.equal(inherited.output,join(root,"out"))
+  assert.equal(inherited.typescript.config,join(root,"config/tsconfig.json"))
+  assert.equal(inherited.options.sourceMap,true)
+  assert.deepEqual(inherited.options.optIn,[])
+  for(const [field,expected] of [[{compilerPlugin:[]},/kotlin.json\/0.*compilerPlugin/],
+    [{output:{stdlib:"inline"}},/output.stdlib has been removed/],[{include:[]},/include/]]) {
+    write("kotlin.json",[{name:"app",include:["src/**"],...field}])
+    assert.throws(()=>run("env"),expected)
+    await assert.rejects(openIdeaProject(root,()=>{}),expected)
+  }
+})
