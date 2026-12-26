@@ -6,24 +6,24 @@
 
 ## 从哪里开始
 
-**0.0.1 Preview 优先保证功能正确。** 接下来验证从安装到开发、构建、运行和出错恢复的完整过程。[KVUE 书架体积](benchmarks/kvue-esm/README.md)只用作对照，标准库体积优化留到 P3。
+**0.0.1 Preview 优先保证功能正确。** 本轮 P0 和 P1 已完成，详见[候选包验收记录](docs/preview.md)。下一档为 P2，随演示版本逐步修正。[KVUE 书架体积](benchmarks/kvue-esm/README.md)只用作对照，标准库体积优化留到 P3。
 
 ### 优先级
 
 | 等级 | 含义 | 未完成 | 当前范围 |
 | --- | --- | ---: | --- |
 | P0 | 立刻修正 | 0 | 工程与构建、独立 TypeScript 检查均已验收 |
-| P1 | 优先完善 | 1 | 工程与构建 0 项、TypeScript 与 IDEA 0 项、[真实消费端验收](#第三组-真实消费端验收) 1 项 |
+| P1 | 优先完善 | 0 | 工程与构建、开发体验和[真实消费端验收](#第三组-真实消费端验收)均已完成 |
 | P2 | 随演示版本逐步修正 | 13 | IDEA 导航与类型覆盖、配置排错、增量失效和常用工作区布局 |
 | P3 | 演示阶段稳定后开始逐步考虑 | 12 | [标准库输出研究](#4-集合与运行时)、深层重构、编译性能与多工程协作 |
 | P10 | 正式版之前准备 | 3 | [工具链版本管理](#9-工程配置与依赖)、[库作者发布与配套工具](#p10-正式版之前准备) |
 | P100 | 未来路线 | 6 | [公共核心、语言服务、反射、对象语义与生成器](#p100-未来路线) |
 
-共 **190** 项，已验收 **155** 项，待办 **35** 项。优先级统计只包含未勾选项。已勾选项保留验收时的编号和原优先级。首次 npm 发布仍使用 [`@evil-kt/kjs@0.0.1` 和 `latest`](docs/npm-release.md)。
+共 **190** 项，已验收 **156** 项，待办 **34** 项。优先级统计只包含未勾选项。已勾选项保留验收时的编号和原优先级。首次 npm 发布仍使用 [`@evil-kt/kjs@0.0.1` 和 `latest`](docs/npm-release.md)。
 
 ## 首个 Preview 的三组工作
 
-四项 P0 均已修复。下文记录开发验证与候选构件验收。
+四项 P0 和十八项 P1 均已完成。下文按三组记录开发验证与候选构件验收。
 
 ### 第一组 工程与构建正确性
 
@@ -48,15 +48,15 @@
 
 ### 第三组 真实消费端验收
 
-用[发布流程](docs/npm-release.md)产出的同一组三个 npm 构件，在仓库外的临时工程中验证。记录构件版本与摘要、环境、命令和结果。已有测试可复用，以下勾选表示修复后在候选构件上复验通过。
+使用[发布流程](docs/npm-release.md)产出的同一组三个 npm 构件，在仓库外的临时工程中验证。[候选包验收记录](docs/preview.md)列出构件版本与摘要、环境、复验命令和结果。
 
-- [x] **PRE-01 · P1** [PRE-01 验收](https://github.com/evil-kt/kjs/issues/16)通过。空工程的自动和手动初始化、混编、Node 执行及错误恢复均通过。 见[验收记录](docs/preview.md)。
-- [x] **PRE-02 · P1** [PRE-02 验收](https://github.com/evil-kt/kjs/issues/17)通过。验证 Vue 应用、独立 tsc、虚拟与直接入口、共享状态、配置重载和恢复。 见[验收记录](docs/preview.md)。
-- [x] **PRE-03 · P1** [PRE-03 验收](https://github.com/evil-kt/kjs/issues/18)通过。KVUE 两种入口共 90 次目标组件更新通过，错误浮层能跳转至 IDEA，修复和撤销保留草稿及焦点。 见[验收记录](docs/preview.md)。
-- [x] **PRE-04 · P1** [PRE-04 验收](https://github.com/evil-kt/kjs/issues/19)通过。纯 KLIB 和纯 TS 消费、普通和提升安装的 Pair 身份、挂起回调和 Unit 语义通过。 见[验收记录](docs/preview.md)。
-- [x] **PRE-05 · P1** [PRE-05 验收](https://github.com/evil-kt/kjs/issues/20)通过。五种管理器通过本机认证镜像获取标准库和协程。校验失败可诊断，离线复用未访问镜像。 见[验收记录](docs/preview.md)。
-- [x] **PRE-06 · P1** [PRE-06 验收](https://github.com/evil-kt/kjs/issues/21)通过。IDEA 2026.3 原生工程导入、Vue 编辑辅助、跨语言重命名和 TS 实时编辑通过。 见[验收记录](docs/preview.md)。
-- [ ] **PRE-07 · P1** **重装、离线与故障恢复。** 覆盖禁用安装脚本、已有 `kotlin.json`、重装清理软链接、离线命中和缺失缓存。分别模拟运行时包损坏与分文件产物缺失，验证自动恢复或明确报错，修复后无需手动清空整个缓存。覆盖 INC-09、INC-05、ENV-05。
+- [x] **PRE-01 · P1** [PRE-01 验收](https://github.com/evil-kt/kjs/issues/16)通过。空工程的自动和手动初始化、混编、Node 执行及错误恢复均通过。
+- [x] **PRE-02 · P1** [PRE-02 验收](https://github.com/evil-kt/kjs/issues/17)通过。验证 Vue 应用、独立 tsc、虚拟与直接入口、共享状态、配置重载和恢复。
+- [x] **PRE-03 · P1** [PRE-03 验收](https://github.com/evil-kt/kjs/issues/18)通过。KVUE 两种入口共 90 次目标组件更新通过，错误浮层能跳转至 IDEA，修复和撤销保留草稿及焦点。
+- [x] **PRE-04 · P1** [PRE-04 验收](https://github.com/evil-kt/kjs/issues/19)通过。纯 KLIB 和纯 TS 消费、普通和提升安装的 Pair 身份、挂起回调和 Unit 语义通过。
+- [x] **PRE-05 · P1** [PRE-05 验收](https://github.com/evil-kt/kjs/issues/20)通过。五种管理器通过本机认证镜像获取标准库和协程。校验失败可诊断，离线复用未访问镜像。
+- [x] **PRE-06 · P1** [PRE-06 验收](https://github.com/evil-kt/kjs/issues/21)通过。IDEA 2026.3 原生工程导入、Vue 编辑辅助、跨语言重命名和 TS 实时编辑通过。
+- [x] **PRE-07 · P1** [PRE-07 验收](https://github.com/evil-kt/kjs/issues/22)通过。重装、离线命中、运行时故障诊断、缺失模块自动重建和配置撤销均通过。[恢复测试](integration/preview/recovery.test.mjs)验证用户文件保护。
 
 ## 已验收能力与专题索引
 
