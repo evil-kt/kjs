@@ -173,14 +173,13 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                     target.outputStream.write((message.toString()+"\n").toByteArray())
                     target.outputStream.flush()
                 }
-            } catch (e:java.io.IOException) { if (target === child) failure = e.message }
+            } catch (e:java.io.IOException) { publish(epoch,null,e.message ?: "Reference worker stopped") }
         }
     }
     fun accept(process:Process, event:JsonObject) {
         val epoch = event["revision"].asLong
         if (process !== child || epoch != revision.get()) return
-        failure = event["error"]?.asString
-        if (failure != null) return
+        event["error"]?.asString?.let { publish(epoch,null,it); return }
         val hashes = mutableMapOf<String,String>()
         val links = linkedSetOf<SourceUse>()
         val definitions = mutableMapOf<Pair<String,String>,SourceTarget>()
@@ -207,7 +206,15 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                 if (file in hashes) definitions[d["module"].asString to d["export"].asString] = SourceTarget(file,d["offset"].asInt)
             }
         }
-        if (process === child && epoch == revision.get()) snapshot = ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems)
+        publish(epoch,ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems),null)
+    }
+
+    // Decode outside the lock. The final check and publication must be one
+    // operation for both failures and results. reset() advances the epoch too.
+    @Synchronized fun publish(epoch:Long, result:ReferenceSnapshot?, error:String?) {
+        if (child == null || revision.get() != epoch || result != null && result.revision != epoch) return
+        snapshot = result
+        failure = error
     }
 
     private fun resolve(key:ExportKey):KtNamedDeclaration? {
