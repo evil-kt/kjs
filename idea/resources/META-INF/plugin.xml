@@ -13,6 +13,7 @@
         <projectOpenProcessor implementation="dev.kjs.query.PackageOpen"/>
         <postStartupActivity implementation="dev.kjs.query.PackageActivity"/>
         <editorNotificationProvider implementation="dev.kjs.query.LiveStatus"/>
+        <annotator language="kotlin" implementationClass="dev.kjs.query.EditorRuleAnnotator"/>
         <statusBarWidgetFactory id="kjs.Environment" implementation="dev.kjs.query.EnvironmentWidgetFactory"/>
         <referencesSearch implementation="dev.kjs.query.KjsUsageSearch"/>
         <gotoDeclarationHandler implementation="dev.kjs.query.KjsNavigation" order="first"/>
@@ -29,6 +30,9 @@
                                 implementationClass="dev.kjs.query.ProjectCompletion"/>
         <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
                                 implementationClass="dev.kjs.query.ExpectedKeys"/>
+    </extensions>
+    <extensions defaultExtensionNs="org.jetbrains.kotlin">
+        <kaResolveExtensionProvider implementation="dev.kjs.query.EditorResolveProvider"/>
     </extensions>
     <extensions defaultExtensionNs="org.jetbrains.kotlin.fir.extensions">
         <firExtensionRegistrar implementation="dev.kjs.query.ProjectRegistrar"/>

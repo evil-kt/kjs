@@ -18,8 +18,9 @@ import { globSync } from "tinyglobby"
 import { startInference } from "./service.mjs"
 import { startNavigation } from "./idea-navigation.mjs"
 import { documentAdapters, sourceProvider } from "./idea-references.mjs"
-import { packageName } from "../lib/bindings.js"
 import { referenceChannel } from "./idea-queries.mjs"
+import { editorPlugins, editorChannel } from "./editor-plugins.mjs"
+import { packageName } from "../lib/bindings.js"
 
 // A file with no exports has no exporter in K2JS's manifest. Give it an
 // empty IDE-only module on initial sync so a first unsaved public declaration has
@@ -87,6 +88,8 @@ export async function openIdeaProject(root, send, additions, messages) {
   const generation = randomUUID()
   const services = [], models = [], declarations = []
   const providers = []
+  const editors = new Map()
+  if (messages) services.push(editorChannel(messages,send,editors))
   const cache = join(root, ".kjs")
   mkdirSync(cache, { recursive: true })
   const work = mkdtempSync(join(cache, "idea-"))
@@ -153,7 +156,9 @@ export async function openIdeaProject(root, send, additions, messages) {
         followSymbolicLinks: false
       })))].filter(file => !included.has(file) && !active.some(other =>
         other !== p && other.roots.some(source => file.startsWith(source + sep))))
-      models.push({ advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
+      const editor=messages && editorPlugins(p,tools,process.env.KJS_EDITOR_BRIDGE)
+      if (editor) editors.set(p.name,editor)
+      models.push({ editor:editor?.config, advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
         excluded, consumers, bridges, reverse,
         generated: join(output, sub, "kotlin"), libraries: tools.classpath.filter(lib => !modules.some(dep => dep.klib === lib)),
         options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},

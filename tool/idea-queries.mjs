@@ -41,6 +41,7 @@ export function referenceChannel(messages, send, providers) {
     let request
     try {
       request = JSON.parse(line)
+      if (request?.event==="editor") return
       if (!Number.isSafeInteger(request?.revision) || !request.overlays || !Array.isArray(request.renames))
         throw Error("Invalid reference request")
       if (request.declarations!==undefined && (!request.declarations || typeof request.declarations!=="object" ||

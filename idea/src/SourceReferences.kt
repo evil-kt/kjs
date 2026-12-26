@@ -363,6 +363,7 @@ class KjsNavigation : GotoDeclarationHandler {
         val file = sourceElement?.containingFile ?: return null
         val links = file.project.links() ?: return null
         if (file is KtFile) {
+            file.project.getServiceIfCreated(ProjectSync::class.java)?.projections?.origin(sourceElement)?.let { return arrayOf(it) }
             if (!links.hasImports(file)) return null
             val name = sourceElement.getParentOfType<KtNameReferenceExpression>(false) ?: return null
             val declaration = name.mainReference.resolve() as? KtNamedDeclaration ?: return null

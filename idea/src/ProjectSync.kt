@@ -116,6 +116,7 @@ class SyncAction : AnAction() {
 @Service(Service.Level.PROJECT)
 internal class ProjectSync(private val project: Project, private val scope: CoroutineScope) : Disposable {
     val references = SourceReferences(project,scope)
+    val projections = EditorProjections(project,scope)
     val live = LiveDeclarations(project,scope,references)
     private val lock = Mutex()
     private val log = logger<ProjectSync>()
@@ -206,6 +207,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 override fun documentChanged(event: DocumentEvent) {
                     val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
                     references.edited(file.path)
+                    projections.edited(file.path)
                     if (file.extension != "kt" || models.none { model -> model.kotlinFiles.any { it.path == file.path } }) return
                     live.edited(file.path)
                     schedule(root, 650, editorOnly = true)
@@ -363,6 +365,9 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             environment()["KJS_IDEA_NAVIGATION"] = "1"
             environment()["KJS_IDEA_REFERENCES"] = "1"
             environment()["KJS_IDEA_STOCK"] = if (patched) "0" else "1"
+            environment()["KJS_EDITOR_JAVA"] = File(System.getProperty("java.home"),"bin/java").absolutePath
+            environment()["KJS_EDITOR_BRIDGE"] = listOf(EditorBridge::class.java,JsonObject::class.java)
+                .joinToString(File.pathSeparator) { com.intellij.util.PathUtil.getJarPathForClass(it) }
             environment().remove("KJS_IDEA_IMPORTS")
             if (extra.isNotEmpty()) environment()["KJS_IDEA_IMPORTS"] = "1"
             (requestedEnvironment ?: PropertiesComponent.getInstance(project).getValue(ENV_KEY))
@@ -469,6 +474,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     clients = mappings
                     models = nextModels
                     references.install(child,records)
+                    projections.install(child,records)
                     live.reset(child,records.filter { it["reverse"]?.asBoolean==true }.flatMapTo(linkedSetOf()) { r ->
                         listOf("files","consumers").flatMap { key -> r.getAsJsonArray(key).map { it.asString } }
                     })
@@ -496,6 +502,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         when (event["event"].asString) {
                             "referencesReady" -> references.start(child)
                             "references" -> references.accept(child,event)
+                            "editor" -> projections.accept(child,event)
                             "navigate" -> {
                                 try { navigate(child,event) }
                                 catch (e: CancellationException) { throw e }
@@ -572,6 +579,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         notice?.expire()
         notice=null
         live.reset()
+        projections.clear()
         references.reset()
         editorImports = emptyMap()
         hints = emptyMap()
