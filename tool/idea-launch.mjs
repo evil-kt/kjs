@@ -183,7 +183,7 @@ if (mode === "build") {
       if (!diagnostics && !store && !collections && !coroutines && !references && !bindings && !jso && !typeSystem && !environments)
         writeFileSync(join(project,"src/extra.js"),"export function additional() { return 1 }\n")
       if (store) {
-        writeFileSync(join(project,"src/reexport.ts"),'export { default as Catalog } from "./store.js"; export type { Book as Reading } from "./store.js"\n')
+        writeFileSync(join(project,"src/reexport.ts"),'export { default as Catalog } from "./store.js"; export type { Book as Reading, default as ReadCatalog } from "./store.js"\n')
         writeFileSync(join(project,"src/extra.ts"),'export interface More { readonly isbn: string }\nexport interface Book { readonly edition: string }\n')
       }
       if (typeSystem) {
