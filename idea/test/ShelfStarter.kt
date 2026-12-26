@@ -655,10 +655,14 @@ class ShelfStarter : ModernApplicationStarter() {
                 exitProcess(0)
             }
             val installed = root.resolve("node_modules/@icecreamqaq/kvue").canonicalFile
-            check(model.manifests.single().canonicalFile == installed.resolve("package.json"))
+            val editorDemo=System.getenv("KJS_TEST_EDITOR")=="1"
+            val editorManifest=root.resolve("editor/package.json").canonicalFile
+            if (editorDemo) check(model.manifests.any { it.canonicalFile==editorManifest })
+            val dependencies=model.manifests.filterNot { editorDemo && it.canonicalFile==editorManifest }
+            check(dependencies.single().canonicalFile == installed.resolve("package.json"))
             check(model.libraries.size == 5 && model.processors.size == 5 && model.compilerPlugins.size == 2)
             check(model.libraries.count { it.name == "dev.kjs.runtime.klib" } == 1)
-            check((model.manifests + model.libraries.drop(1).filterNot { it.name == "dev.kjs.runtime.klib" } + model.processors + model.compilerPlugins)
+            check((dependencies + model.libraries.drop(1).filterNot { it.name == "dev.kjs.runtime.klib" } + model.processors + model.compilerPlugins)
                 .all { it.isFile && it.canonicalFile.startsWith(installed) })
             println("[shelf] npm package verified, 3 JS KLIBs, 5 KSP and 2 compiler classpath entries")
             readAction {
@@ -684,6 +688,14 @@ class ShelfStarter : ModernApplicationStarter() {
                 val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(path))
                 val psi = readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
                 path.name to psi
+            }
+            if (editorDemo) {
+                verifyEditorPlugin(project,root,sync,files)
+                reverseDeclarations()
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root, ".kjs/verified").writeText("OK")
+                println("[editor] PASS")
+                exitProcess(0)
             }
             for ((name, file) in files) {
                 val errors = errors(file)
@@ -830,6 +842,127 @@ class ShelfStarter : ModernApplicationStarter() {
             t.printStackTrace()
             exitProcess(1)
         }
+    }
+
+    private suspend fun verifyEditorPlugin(project:Project,root:File,sync:ProjectSync,files:Map<String,KtFile>) {
+        val projections=sync.projections
+        val manager=PsiDocumentManager.getInstance(project)
+        val card=files.getValue("BookCard.kt")
+        val shelf=files.getValue("Shelf.kt")
+        val source=readAction { checkNotNull(manager.getDocument(card)) }
+        val caller=readAction { checkNotNull(manager.getDocument(shelf)) }
+        val original=source.text
+        val usage=caller.text
+        val generated=root.resolve(".kjs-idea/kotlin/components/shelf/BookCardKVueGenerated.kt")
+        val stamp=generated.lastModified()
+        val baseline=generated.readText()
+        val first=sync.imported
+        suspend fun await(after:Long) {
+            withTimeout(45000) {
+                while(projections.published<=after) {
+                    check(projections.failure==null) { projections.failure.orEmpty() }
+                    check(sync.failure==null) { sync.failure.orEmpty() }
+                    delay(40)
+                }
+            }
+            withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
+            check(sync.imported===first)
+            check(generated.lastModified()==stamp && generated.readText()==baseline)
+            check(root.resolve("src/BookCard.kt").readText()==original && root.resolve("src/Shelf.kt").readText()==usage)
+            val state=projections.snapshots.getValue("shelf")
+            println("[editor] revision=${projections.published} files=${state.files.size} links=${state.links.size} diagnostics=${state.issues.map { it.code }}")
+        }
+        suspend fun edit(doc:com.intellij.openapi.editor.Document,text:String) {
+            val before=projections.published
+            val start=System.nanoTime()
+            withContext(Dispatchers.EDT) {
+                WriteCommandAction.runWriteCommandAction(project) { doc.setText(text) }
+                manager.commitDocument(doc)
+            }
+            await(before)
+            println("[editor] edit to virtual declarations ${(System.nanoTime()-start)/1_000_000} ms")
+        }
+        suspend fun navigate(name:String,property:String) = withContext(Dispatchers.EDT) {
+            val editor=EditorFactory.getInstance().createEditor(caller,project)
+            try {
+                val offset=caller.text.indexOf(name+" = ").also { check(it>=0) }+1
+                val targets=GotoDeclarationAction.findAllTargetElements(project,editor,offset).orEmpty()
+                println("[editor] $name → "+targets.map { it.containingFile.name+"@"+it.textOffset+":"+it.text.take(68) })
+                check(targets.any { it.containingFile==card && it.textOffset==source.text.indexOf("val $property:")+4 })
+            } finally { EditorFactory.getInstance().releaseEditor(editor) }
+        }
+        await(0)
+        check(projections.snapshots.getValue("shelf").files.size==6)
+        val openEditor=withContext(Dispatchers.EDT) {
+            checkNotNull(FileEditorManager.getInstance(project).openTextEditor(
+                com.intellij.openapi.fileEditor.OpenFileDescriptor(project,shelf.virtualFile),true))
+        }
+        suspend fun markup(code:String?,target:String="") {
+            withTimeout(15000) {
+                while (true) {
+                    val errors=readAction {
+                        com.intellij.codeInsight.daemon.impl.DaemonCodeAnalyzerImpl.getHighlights(
+                            openEditor.document,com.intellij.lang.annotation.HighlightSeverity.ERROR,project)
+                            .map { it.description.orEmpty() to it.startOffset }
+                    }
+                    if (if (code==null) errors.isEmpty() else errors.any { (text,at)->
+                        code in text && caller.text.startsWith(target,at)
+                    }) {
+                        println("[editor] automatic markup: "+(code ?: "cleared"))
+                        break
+                    }
+                    delay(60)
+                }
+            }
+        }
+        for ((name,file) in files) check(errors(file).isEmpty()) { "$name: ${errors(file)}" }
+        check(projections.issues().isEmpty()) { projections.issues() }
+        navigate("onSaved","saved")
+        val extra="@Prop(required = true) private val isbn: String by property()"
+        val added=original.replace("    @Emit private val edit", "    $extra\n    @Emit private val edit")
+        edit(source,added)
+        val missing=errors(shelf)
+        println("[editor] missing: "+missing.map { it.take(110) })
+        check(missing.any { "isbn" in it })
+        check(projections.issues().any { it.code=="REQUIRED_PROP" && "isbn" in it.message })
+        markup("REQUIRED_PROP","BookCard")
+        verifyEditor(project,shelf,"BookCard(key = key,",listOf("BookCard(<caret>, key = key," to listOf("isbn =")),
+            subset=true,nativeCompletion=true)
+        val completed=usage.replace("BookCard(key = key,","BookCard(isbn = \"978\", key = key,")
+        edit(caller,completed)
+        check(errors(shelf).isEmpty()) { errors(shelf) }
+        navigate("isbn","isbn")
+        edit(source,added.replace("val isbn: String","val isbn: Int"))
+        check(errors(shelf).any { "MISMATCH" in it || "Argument type mismatch" in it }) { errors(shelf) }
+        edit(source,original)
+        check(errors(shelf).any { "isbn" in it || "NAMED_PARAMETER" in it }) { errors(shelf) }
+        edit(caller,usage)
+        check(errors(shelf).isEmpty())
+        edit(source,original.replace("val saved: (Int)","val saved: (String)"))
+        check(errors(shelf).any { "MISMATCH" in it || "Argument type mismatch" in it }) { errors(shelf) }
+        edit(source,original.replace("@Emit private val saved", "@Emit(name = \"page-saved\") private val saved"))
+        edit(caller,usage.replace("onSaved =","onPageSaved ="))
+        check(errors(shelf).isEmpty()) { errors(shelf) }
+        navigate("onPageSaved","saved")
+        edit(caller,usage)
+        edit(source,original.replace("@Prop(required = true) private val bookKey", "@Prop private val bookKey"))
+        check(projections.issues().any { it.code=="OPTIONAL_PROP_DEFAULT" }) { projections.issues() }
+        edit(source,original)
+        edit(caller,usage.replace("private var keyword","private val keyword"))
+        check(projections.issues().any { it.code=="BINDING_READ_ONLY" }) { projections.issues() }
+        markup("BINDING_READ_ONLY","keyword")
+        edit(caller,usage.replace("vModel = keyword","vModel = \"fixed\""))
+        check(projections.issues().any { it.code=="BINDING_TARGET" }) { projections.issues() }
+        markup("BINDING_TARGET","\"fixed\"")
+        edit(caller,usage.replace("ShelfHeader()","ShelfHeader { if (true) slot(\"header\") { } }"))
+        check(projections.issues().any { it.code=="SLOT_PLACEMENT" }) { projections.issues() }
+        markup("SLOT_PLACEMENT","slot")
+        edit(caller,usage.replace("ShelfHeader()","ShelfHeader { slot(\"header\") { } }"))
+        check(projections.issues().none { it.code=="SLOT_PLACEMENT" })
+        edit(caller,usage)
+        check(projections.issues().isEmpty() && errors(shelf).isEmpty() && errors(card).isEmpty())
+        markup(null)
+        println("[editor] unsaved component contract, diagnostics and navigation passed without saving, KSP regeneration or project sync")
     }
 
     private suspend fun errors(file: KtFile) = readAction {
