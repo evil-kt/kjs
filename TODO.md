@@ -40,7 +40,7 @@
 [使用场景与判断依据](ROADMAP.md#javascript-实际互操作) · [KVUE jso 示例](examples/kvue-jso/README.md) · [表格实测](benchmarks/native-interop/README.md)
 
 - [x] **JSI-01 · P1** [#86 独立注解包](packages/annotations/README.md)在 KVUE v0.0.2 副本验证通过。直接导入已标注的 `jso` 后，CLI 与 IDEA 从业务 KLIB 读取契约。嵌套读写、错键、别名、跨函数泛型传递和 `.d.mts` 均通过。普通 KMP、未标注的原包和同名重载保持原语义。动态键和不透明的单次展开保留动态结果。[回归测试](integration/annotations.test.mjs) · [旧包转发示例](examples/kvue-jso/src/Jso.kt)
-- [ ] **JSI-02 · P1** 用真实 Element Plus 表格分别输入 Kotlin 行、`jso` 行和纯 JS 行。让 `data` 的元素类型传至列名、`rowKey`、插槽和事件，拒绝不存在的字段、跨表误用与只读写入。区分原始 KVUE 签名、可由适配器补充的类型信息、实际可传的容器。比较原值与 Vue 代理下的编辑、追加、替换、清空、重新赋值和 DOM 结果。禁止靠隐藏复制或强制刷新通过。
+- [ ] **JSI-02 · P1** [泛型插槽与列名](docs/binding-plugins.md#重载和组件契约)已在 KVUE 副本的泛型 Vue 组件中验证，`jso` 行通过原生 `ArrayList` 传入真实 ElTable，追加和点击回传通过。继续覆盖原始绑定以及三种行表示。用真实 Element Plus 表格分别输入 Kotlin 行、`jso` 行和纯 JS 行。让 `data` 的元素类型传至列名、`rowKey`、插槽和事件，拒绝不存在的字段、跨表误用与只读写入。区分原始 KVUE 签名、可由适配器补充的类型信息、实际可传的容器。比较原值与 Vue 代理下的编辑、追加、替换、清空、重新赋值和 DOM 结果。禁止靠隐藏复制或强制刷新通过。
 - [ ] **JS-06 · P1** 在 TS-10 的类型区分之外，检查运行时缺键、显式 `undefined`、`null` 与省略实参的往返。对照默认值、`Object.hasOwn`、赋值、JSON 和泛型传递，记录无法无损区分的情形。以选填 Prop、默认回调与 JS 对象写入为首批场景，核对两端的实参数量、属性存在性和读回值。
 - [ ] **JSI-03 · P1** 用 TS 调用 Kotlin 公开方法，再由 Kotlin 调用 JS / Vue 回调。覆盖同步返回、同步抛错、Promise 成功与拒绝、`suspend`、`Unit?` 和接收者身份。对照纯 JS 行为、[回调矩阵](#cor-05-回调验收矩阵)和 TS 声明，确认参数只求值一次，JS 回调不收到额外的 Continuation，忽略 Promise 的宿主有明确拒绝处理策略。
 
@@ -48,7 +48,7 @@
 
 [构件分工](ROADMAP.md#推荐的-kvue-双栈方案) · [双端对照结果](ROADMAP.md#已做的双端对照) · [现有制包入口](packages/kvue/pack.mjs)
 
-- [ ] **KVUE-01 · P1** 把已跑通的临时 `BookBadge` 对照做成可重复的双消费端样例。Gradle 解析 Maven 产物，kjs 使用本地 npm 归档，各自编译同一份组件，记录实际 KLIB、插件和处理器摘要。回归 Prop、Emit、`jso`、缺少必填参数及事件类型错误。增加浏览器挂载、双向绑定、插槽和卸载，分别核对 DOM、事件次数与清理。kjs 应用不调用 Gradle。
+- [ ] **KVUE-01 · P1** 已在隔离副本用 `RowPicker<T>` 做成双消费端样例。两个渠道的运行库、KVUI、处理器与插件摘要一致，KSP 输出一致，两端的 jsdom 挂载、事件、泛型作用域插槽与卸载通过，kjs 侧另在 Chrome 验证了 Vue 和 Kotlin 热更新。仍需固化上游交付和传统构建的浏览器回归。Gradle 解析 Maven 产物，kjs 使用本地 npm 归档，各自编译同一份组件，记录实际 KLIB、插件和处理器摘要。回归 Prop、Emit、`jso`、缺少必填参数及事件类型错误。增加浏览器挂载、双向绑定、插槽和卸载，分别核对 DOM、事件次数与清理。kjs 应用不调用 Gradle。
 - [ ] **KVUE-02 · P1** 依赖 KVUE-01。用同一批构件生成 Maven 坐标到 npm 包内文件的清单，记录来源、摘要、库生产版本、目标 Kotlin / KSP 组合、编译器插件变体和必要的传递依赖。验证 DOM KLIB、Vue 和共享运行时各自在同一应用内只加载一份。模拟缺失、冲突和不支持的版本，构建前定位到具体构件。先本地制包，不向外部仓库发布。
 - [ ] **WS-03 · P1** 支持在 kjs 消费侧引用已有的本地 KMP JS 产物。声明或 KLIB 更新后通知相应环境、IDEA 和 Vite。无需改动 KVUE 或要求重新发布依赖。依赖 KL-04、INC-05。用替换成功、替换失败、恢复三步检查下游看到的类型和运行时代码是否同版。以 KVUE 的本地构件目录为首个消费样例，保留现有 npm 包路径作为对照。
 - [ ] **PLUG-01 · P1** 以 [BookCard.vue](examples/vue-bindings/src/components/BookCard.vue) 和 [KVUE 适配器](examples/kvue-editor) 对照 npm 入口、平台声明、KLIB、KSP、编译器插件、TS 类型规则、Kotlin 绑定、IDEA 投影与 Vite HMR。列出各能力的提供者、版本、信任要求、来源和更新范围。验证未安装、禁用、不兼容和重装后的诊断与恢复。重点对照两端对默认 Prop、事件别名、`v-model` 及插槽的识别。未保存时的提示与保存后的构建检查要能逐项解释。
