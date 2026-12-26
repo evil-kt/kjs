@@ -69,11 +69,11 @@ function tsImports(env, pkg, platform) {
   return npm
 }
 
-function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
+function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, trace) {
   const name = validateName(config.name ?? (legacy ? config.module : undefined) ?? "app")
   const module = validateName(config.output?.name ?? name)
   const kind = enumValue("output.type", config.output?.type ?? "library", ["library", "application", "klib", "check"])
-  const platform = resolvePlatforms(root, pkg, legacy ? ["browser"] : config.platform ?? [])
+  const platform = resolvePlatforms(root, pkg, legacy ? ["browser"] : config.platform ?? [], trace)
   const compiler = compilerSettings(platform, config)
   const args = compiler.freeCompilerArgs ?? []
   const esm = compiler.moduleKind === "es" && compiler.target !== "es5"
@@ -90,7 +90,8 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
     if (config[k] !== undefined && !(legacy && k === "ksp")) lists[k] = strings(config[k], k)
   }
   const options = { ...lists, kotlin: compiler.version, platforms: platform.names, compilerPlugins: lists.compilerPlugins?.filter(id => id !== "kjs") }
-  const packages = resolveKotlinPackages(root, pkg, legacy ? undefined : options, inspect)
+  const packages = resolveKotlinPackages(root, pkg, legacy ? undefined : options, inspect,
+    trace && (item=>trace.packages.push(item)))
   if (!sharedStdlib?.managed) verifyRuntimeGraph(sharedStdlib,packages)
   const compilerPluginOptions = {}
   for (const [id, opts] of Object.entries(record(config.compilerPluginOptions ?? {}, "compilerPluginOptions"))) {
@@ -150,7 +151,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
     js: join(output, file), types: join(output, dts), klib: join(cache, "current", module + ".klib") }
 }
 
-export function environmentsAt(path, { dev = false, inspect = false, aliases, typesOnly = false, standalone } = {}) {
+export function environmentsAt(path, { dev = false, inspect = false, explain = false, aliases, typesOnly = false, standalone } = {}) {
   const root = projectRoot(path)
   const file = join(root, "kotlin.json")
   const manifest = join(root, "package.json")
@@ -165,12 +166,15 @@ export function environmentsAt(path, { dev = false, inspect = false, aliases, ty
   const map = new Map()
   const outputs = new Set()
   for (const entry of entries) {
-    const { env, inputs } = legacy ? { env: record(entry, "package.json.kjs"), inputs: [] } : readEnvironment(file, record(entry, file), root)
+    const trace = explain && inspect ? {settings:Object.create(null),platforms:[],packages:[],types:[]} : undefined
+    const { env, inputs } = legacy ? { env: record(entry, "package.json.kjs"), inputs: [] } : readEnvironment(file, record(entry, file), root, trace)
+    if (trace && legacy) for (const key of Object.keys(env)) trace.settings[key]=[manifest]
     if (multi && (!env.name || !env.include?.length)) throw new Error("Each environment needs name and include in " + file)
     if (env.compilerPlugins !== undefined) strings(env.compilerPlugins, "compilerPlugins")
     let p
-    try { p = makeProject(root, pkg, env, inputs, multi, legacy, dev, inspect) }
+    try { p = makeProject(root, pkg, env, inputs, multi, legacy, dev, inspect, trace) }
     catch (error) { error.environment=env.name ?? env.module ?? "app"; throw error }
+    if (trace) p.trace=trace
     if (standalone!==undefined && ["application","library"].includes(p.kind)) {
       p.standalone=standalone
       const suffix=p.tools.compilerOptions.moduleKind==="es" ? ".mjs" : ".cjs"

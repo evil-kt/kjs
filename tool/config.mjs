@@ -64,7 +64,7 @@ function merge(base, own) {
 }
 
 // Normalize paths before merging so inherited patterns stay relative to their author.
-export function readEnvironment(file, raw, root) {
+export function readEnvironment(file, raw, root, trace) {
   const inputs = new Set()
   const active = new Set()
   function load(path, data) {
@@ -77,6 +77,11 @@ export function readEnvironment(file, raw, root) {
     if (!data) validate("kotlin", env, path)
     let merged = {}
     for (const base of strings(env.extends, "extends", true)) merged = merge(merged, load(resolve(dir, base)))
+    if (trace) for (const key of Object.keys(env)) {
+      // Record just the origins, never option values or plugin credentials.
+      const fields = nested.includes(key) ? Object.keys(env[key]).map(k=>key+"."+k) : [key]
+      for (const field of fields) (trace.settings[field] ??= []).push(abs)
+    }
     for (const key of ["include", "exclude"]) if (env[key] !== undefined) {
       env[key] = strings(env[key], key).map(s => relative(root, resolve(dir, s)).split(sep).join("/"))
     }
@@ -105,7 +110,7 @@ function packageFile(owner, dir, ref) {
 }
 
 // A platform can contribute declarations and libraries, never executable plugins.
-export function resolvePlatforms(root, pkg, names) {
+export function resolvePlatforms(root, pkg, names, trace) {
   const sources = new Set(), visiting = new Set(), complete = new Set()
   const capabilities = new Set(), libs = new Set(), types = new Set(), globals = new Set()
   const modules = [], libraries = [], defaults = {}
@@ -118,6 +123,7 @@ export function resolvePlatforms(root, pkg, names) {
   }
   function visit(ref, owner, dir) {
     if (ref === "none") return
+    const via = trace && ([...visiting].at(-1) ?? trace.settings.platform?.at(-1))
     let file
     if (ref === "web") ref = "browser"
     if (builtInNames.has(ref)) {
@@ -160,11 +166,17 @@ export function resolvePlatforms(root, pkg, names) {
     }
     if (origins.has(name)) throw Error("Conflicting platform '" + name + "' in " + origins.get(name) + " and " + file)
     origins.set(name,file)
+    const details = trace && { name, ref, file, via, lib:platform.lib ?? [], types:[], libraries:[],
+      globals:platform.bindings?.globals ?? [], modules:platform.bindings?.modules ?? [],
+      defaults:Object.keys(platform.compilerOptions ?? {}) }
+    if (details) trace.platforms.push(details)
     capabilities.add(name)
     for (const v of strings(platform.libraries, "platform.libraries")) {
       const path = packageFile(owner, dir, v)
       if (!path.endsWith(".klib")) throw new Error("Expected .klib: " + path)
-      libraries.push(inspectLibrary(path))
+      const lib=inspectLibrary(path)
+      libraries.push(lib)
+      details?.libraries.push({path,module:lib.module})
       sources.add(path)
     }
     for (const item of strings(platform.lib, "platform.lib")) libs.add(item)
@@ -172,6 +184,7 @@ export function resolvePlatforms(root, pkg, names) {
       const path = item.startsWith(".") || item.endsWith(".ts") || item.endsWith(".mts") ? packageFile(owner, dir, item) : item
       if (path !== item) sources.add(path)
       types.add(path)
+      details?.types.push(path)
     }
     for (const v of strings(platform.bindings?.globals, "bindings.globals")) globals.add(v)
     modules.push(...strings(platform.bindings?.modules, "bindings.modules"))
