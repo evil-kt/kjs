@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { projectAt, importSources } from "../tool/project.mjs"
-import { kotlinImports, completeImport, importCatalog } from "../tool/imports.mjs"
+import { kotlinImports, completeImport, importCatalog, npmValues } from "../tool/imports.mjs"
 import { projectApi } from "../tool/api.mjs"
 import { createInference } from "../tool/infer.mjs"
 
@@ -147,4 +147,35 @@ test("call and construct ambiguity is reported on the original import",t=>{
     assert.equal(e.location.column,20)
     return true
   })
+})
+
+test("expression completion enumerates permitted named values and scoped subpaths without executing packages",t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-npm-index-")))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const put=(path,value)=>{
+    const file=join(root,path)
+    mkdirSync(dirname(file),{recursive:true})
+    writeFileSync(file,typeof value==="string"?value:JSON.stringify(value))
+  }
+  put("package.json",{name:"app",dependencies:{vue:"*","@books/ui":"*",hidden:"*"}})
+  put("kotlin.json",{platform:"browser",dependencies:["vue","@books/ui"]})
+  for (const name of ["vue","@books/ui","hidden"]) {
+    const dir="node_modules/"+name+"/"
+    put(dir+"package.json",{name,version:"1.0.0",exports:{".":{types:"./index.d.ts",import:"./index.js"},
+      "./widgets":{types:"./more.d.ts"},"./parts/*":"./parts/*.d.ts","./parts/private":null}})
+    put(dir+"index.d.ts","export function ref(value:number):number; export type OnlyType=string")
+    put(dir+"index.js","throw Error('must not load')")
+    put(dir+"more.d.ts","export {ref} from './index.js'")
+    put(dir+"parts/visible.d.ts","export const title:string")
+    put(dir+"parts/private.d.ts","export const secret:string")
+  }
+  put("src/Main.kt","fun main() {}")
+  const p=projectAt(root)
+  const api=projectApi(p,undefined,{idea:true})
+  const context={...api.context,catalog:importCatalog(p,[],api.completions)}
+  const values=npmValues(context)
+  assert.deepEqual(completeImport(context,"npm.@books.ui.parts"),["visible"])
+  assert.deepEqual(values.find(v=>v.id==="@books/ui/widgets"),{id:"@books/ui/widgets",path:"npm.`@books`.ui.widgets",names:["ref"]})
+  assert.deepEqual(values.filter(v=>v.names.includes("ref")).map(v=>v.id).sort(),["@books/ui","@books/ui/widgets","vue","vue/widgets"])
+  assert.ok(!values.some(v=>v.id.startsWith("hidden") || v.names.includes("OnlyType") || v.names.includes("secret")))
 })

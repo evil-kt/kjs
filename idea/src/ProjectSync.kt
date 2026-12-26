@@ -127,6 +127,11 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         private set
     @Volatile private var models: List<IdeaModel> = emptyList()
     @Volatile private var clients: Map<String, Inference?> = emptyMap()
+    @Volatile private var npmIndex = emptyMap<String,List<NpmModule>>()
+    fun npmFor(module:String?):List<NpmModule> {
+        val index=npmIndex
+        return index.values.singleOrNull() ?: index[module].orEmpty()
+    }
     fun clientFor(module: String?): Inference? {
         val map = clients
         if (map.size <= 1) return client
@@ -364,6 +369,12 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     item.getAsJsonArray("modules")?.map { it.asString }.orEmpty(), files("excluded"),
                     item.get("outputDir")?.let { File(it.asString) })
             }
+            val exports=records.map { record ->
+                record.getAsJsonArray("npmValues")?.map { item ->
+                    val value=item.asJsonObject
+                    NpmModule(value["path"].asString,value["id"].asString,value.getAsJsonArray("names").map { it.asString })
+                }.orEmpty()
+            }
             val model = nextModels.first()
             val old = process
             withContext(Dispatchers.EDT) {
@@ -383,6 +394,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         current.link(installed.getValue(current.name), installed, models.find { it.name == current.name })
                     }
                     environments = data.getAsJsonArray("environments")?.map { it.asString } ?: listOf(model.name)
+                    npmIndex = mappings.keys.zip(exports).toMap()
                     clients = mappings
                     models = nextModels
                     references.install(child,records)
@@ -440,6 +452,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     if (process === child && !project.isDisposed) {
                         references.disconnected(child,"kjs reference service stopped. Use Tools → Sync kjs Project.")
                         live.disconnected(child)
+                        npmIndex = emptyMap()
                         clients = emptyMap()
                         client = null
                         failure = "Node inference worker exited. Use Tools → Sync kjs Project."
@@ -482,6 +495,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         live.reset()
         references.reset()
         editorImports = emptyMap()
+        npmIndex = emptyMap()
         clients = emptyMap()
         models = emptyList()
         environments = emptyList()
