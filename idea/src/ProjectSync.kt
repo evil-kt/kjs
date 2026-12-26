@@ -302,10 +302,27 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         skippedSyncs++
                         return@withLock
                     }
+                    // Node publishes .kjs-idea before it emits reverse types. Cancelling
+                    // it after publication would strand the previous worker on a stale
+                    // generation. Only coalesce requests still waiting to start.
+                    val job=coroutineContext.job
+                    synchronized(this@ProjectSync) {
+                        if (editorOnly) {
+                            if (editorRefresh!==job) return@withLock
+                            editorRefresh=null
+                        } else {
+                            if (delayed!==job) return@withLock
+                            delayed=null
+                        }
+                    }
                     failure = null
                     sync(root, extra, revision)
                     editorImports = extra
-                    if (!editorOnly) lastInputs = inputs(root)
+                    if (!editorOnly) {
+                        val snapshot=inputs(root)
+                        // Do not mark changes arriving during this import as handled.
+                        synchronized(this@ProjectSync) { lastInputs=if (delayed==null) snapshot else null }
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
