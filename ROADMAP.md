@@ -2,17 +2,105 @@
 
 **目标是让 Kotlin 成为 JavaScript 工程里可以直接使用的语言。** 应用用 npm 生态管理依赖，Kotlin 与 JS、TS、Vue 可以互相调用。在 IntelliJ IDEA 中，开发者应能像处理 Kotlin/JVM 工程一样，沿真实声明导航、检查、重构和撤销。CLI 命令和[仓库](https://github.com/evil-kt/kjs)继续使用 `kjs`。
 
-[0.0.4](https://github.com/evil-kt/kjs/releases/tag/v0.0.4) 已经能脱离源码仓库开发 KVUE 书架。下一轮优先研究 **现代 JavaScript 代码生成**，并用跨语言符号和 KMP 兼容性两组实验约束设计。每项工作的状态、优先级和前置条件只在 [TODO](TODO.md#从哪里开始) 维护。下面的顺序表示技术依赖，版本和日期尚未排定。
+[0.0.4](https://github.com/evil-kt/kjs/releases/tag/v0.0.4) 已能脱离源码仓库开发 KVUE 书架。**近期目标是让现有 JS 库在 Kotlin 中更好用，让同一套 KVUE 组件能通过 Gradle 和 kjs 两条路径交付。** 继续用现有 Kotlin/JS 后端，遇到能复现的互操作问题再改对应环节。任务状态、依赖和验收条件见 [TODO](TODO.md#从哪里开始)。
 
 ## 下一轮先回答三个问题
 
-| 起点 | 要做的最小验证 | 根据结果决定什么 |
+| 先用什么验证 | 想让使用者做到什么 | 首批交付 |
 | --- | --- | --- |
-| [JS-01、JS-02](TODO.md#现代-javascript-代码生成) | 同一份 `Book` Kotlin 源码，比较 0.0.4、现有 IR 扩展优化后的 ESM 和手写 JS。逐项核对读写、方法调用、模块初始化与产物大小 | 哪些问题能在现有后端解决，哪些确实需要控制 JS 生成 |
-| [KS-01、KS-02](TODO.md#ksymbol-与跨语言语义) | 将 `Book.title` 经 `Pick<Book, "title">` 传到 Vue 模板，再加入同名的 `Album.title` | 哪些关系足以支持导航、影响分析或安全改名 |
-| [KMP-01、WS-03](TODO.md#kmp-双栈与工作区) | 同一份上游 JS KLIB 交给传统 Kotlin/JS 与 kjs 分别链接。替换本地产物，观察 CLI、IDEA 与 Vite | 什么范围能复用同一二进制，何时需要分开构建 |
+| [`jso` 与 JS 调用边界](TODO.md#javascript-实际互操作) | 用原有导入得到嵌套补全，写错字段时定位到源码，JS 仍收到原来的对象 | 有来源的类型契约、读写反例与 JS 对照 |
+| [ElTable 和组件回调](TODO.md#javascript-实际互操作) | 让行类型贯穿集合、列名、插槽及回写。明确何时可直接传入，何时必须显式适配 | 真实表格、Vue 代理和回调的双向验收 |
+| [KVUE 双栈](TODO.md#kvue-双栈) | 组件只写一次。KMP 用户继续用 Gradle，kjs 应用只安装 npm 依赖即可构建 | 同源组件、可核对的依赖清单和两个独立消费者 |
 
-三组都能从当前版本开始。先拿到代码生成差异、带来源的引用清单和双向链接结果，再决定要不要增加后端、协议或发布变体。编译服务与框架插件可以先改进现有实现，跨进程共享和公开扩展接口等到有实际使用方再定。
+优先从 `jso` 和 `BookBadge` 开始。遇到问题先定位丢失信息的环节，检查外部声明、Kotlin 投影、生成的调用、运行时对象和 Vue 的访问路径。`KSymbol`、编译服务和通用插件能力围绕这些用例按需推进。独立后端原型和长期维护决策均推至 P100，不进入当前实验、版本排期或验收前置条件。
+
+## JavaScript 实际互操作
+
+[工作清单](TODO.md#javascript-实际互操作) · [现有 KVUE jso 示例](examples/kvue-jso/README.md) · [ElTable 实测](benchmarks/native-interop/README.md) · [组件绑定](docs/binding-plugins.md)
+
+### 从真实调用出发
+
+1. **对象构造。** 现有 [Jso.kt](examples/kvue-jso/src/Jso.kt) 为 KVUE 的 `jso` 增加了 `@JsSignature` 和 `jsinfer`。下一步验证能否由 npm 适配器按声明身份提供同样的类型信息。应用沿用原导入，运行时仍调用原实现。无契约时保留原始 `dynamic` 边界。同名函数不能误套规则。
+2. **表格与插槽。** 已有实测直接把 Kotlin 行对象与集合交给 Element Plus，读写和 Vue 更新与等价 JS 一致。现有 KVUE 表格绑定仍在 `data: Array<Any>`、`prop: String`、`row: dynamic` 处丢失关联。先验证外部契约能否让 `data` 确定行类型 `T`，再让列名、`rowKey`、默认插槽和事件使用同一份 `T`。若真实 Kotlin 参数类型就不接受某个容器，必须提供类型安全的显式入口或报告限制。
+3. **双向调用。** 用 TS 库读取并修改 Kotlin 对象，再从 Kotlin 调用 TS 回调。分别验证属性缺失、显式 `undefined`、`null`、默认参数、同步返回、抛错和 Promise 拒绝。以真实调用参数、返回值和错误传播为准，同时核对 IDE、CLI 和 `.d.mts`。
+
+### 互操作的验收边界
+
+| 观察点 | 正例 | 必须保留的反例 |
+| --- | --- | --- |
+| 类型与值 | `book.info.page` 保留数字类型，表格插槽只提示该表的字段 | `row.email`、只读写入和内层表格误用外层行字段要报错。无法证明的动态键不能伪造精确类型 |
+| 行对象与容器 | JS 修改同一行的公开可写字段，Kotlin 从原引用读回 | 元素相同不代表容器相同。复制出的数组可以用于快照，不能承诺 JS 的 `push`、替换或清空会写回原列表 |
+| 原值与代理 | 比较 Vue 单元格文本、回调和通知次数，覆盖追加、替换、清空和重新赋值 | 同样绕过代理时，两种语言都不触发更新属于对照结果。不得用强制刷新掩盖差异 |
+
+Kotlin 程序在两条构建路径中应保留业务语义。kjs 已有的原生集合、公开属性、`TsType`、`KotlinBinding` 和挂起桥接可以直接用。若仅有类型信息丢失，先补调用契约。若对象在边界已经被复制，修复表示或明确快照语义。对有实际收益的局部 FIR、IR、标准库调整使用同一组调用复验。
+
+## KMP 双栈与工作区
+
+[KVUE 工作清单](TODO.md#kvue-双栈) · [后续通用验证](TODO.md#kmp-双栈与工作区) · [打包原型](packages/kvue/pack.mjs) · [产物锁](packages/kvue/artifacts.lock.json)
+
+### 推荐的 KVUE 双栈方案
+
+**KVUE 继续由 KMP 工程维护。每个运行库模块先生产一份 JS KLIB，Maven 与 npm 引用同一批已校验的二进制。** Gradle 与 kjs 各自负责依赖装配、调用插件、链接标准库和接入 IDE。先验证这个方案能支持的范围，有明确的不兼容用例才为受影响的模块增加变体。
+
+| 责任 | Gradle / Maven | kjs / npm |
+| --- | --- | --- |
+| 上游构建 | 保留 KMP 源集、Maven 模块及 Gradle 插件 | 由同一构建的制包任务读取 JS 目标产物和版本清单。以已有 Maven 构件重打包作为过渡 |
+| 运行库 | 解析 `kvue-runtime` 和 `kvui` 的 JS 变体 | 归档内放置相同的 `kvue-runtime-js`、`kvui-js` KLIB。用 [kjs 清单](packages/kvue/package.json)声明 DOM 需求、依赖角色与 HMR 信息 |
+| 构建工具 | Gradle 插件按消费端 Kotlin 版本选择编译器插件并接入 KSP | 由 kjs 发现处理器、编译器插件和共享依赖。按消费端版本核验兼容组合，不能只按框架版本选 JAR |
+| JS 运行时 | 应用工具链链接自己的 Kotlin/JS 标准库和 Vue | kjs 链接匹配的 `@evil-kt/stdlib`。Vue 由应用提供，核对 DOM KLIB 去重和 Vue 实例身份。框架包避免内联另一份运行时 |
+| 类型与编辑 | 保留普通 Kotlin 声明、KVUE 生成器与原有 IDE 支持 | 通过 npm 适配器提供额外类型契约、未保存组件投影与导航。由独立 kjs IDEA 插件消费，KSP 和编译器插件仍负责正式构建 |
+
+共享的 KMP API 不要求引入 `dev.kjs.*`、`jsinfer` 或 kjs 编辑器依赖。kjs 专有声明可以随适配包交付，按模块、版本和声明签名与原始符号关联。对同一组件应只有一个生成实现和一个编辑期声明提供者。两个 IDE 插件的共存行为仍需专门验证。
+
+首个制包验证保留现有的一个聚合包。将 KLIB 放入 `klib/`，编译器插件与 KSP 处理器分别放入 `compiler/` 和 `ksp/`，共享依赖放入 `shared/`。通过 `kjs.integrity` 记录摘要，Vue 使用 `peerDependencies`。编辑器适配器暂时独立交付。上游由同一份构建产物生成两套清单，分别用干净消费者验证，再由 KVUE 项目决定真实发布。两个渠道的版本号一致仍须核对实际文件。
+
+当前 [KVUE npm 清单](packages/kvue/package.json)是 kjs 仓内的私有制包模板，书架用本地归档和[独立编辑器适配器](examples/kvue-editor)。[示例应用](examples/kvue-vite/package.json)已经能离线消费准备好的依赖。正式双渠道发布、直接从公共 npm 安装 KVUE 和完整兼容矩阵仍待验证。kjs 应用无需运行 Gradle，也无需在安装时解析 Maven 坐标。
+
+### 已做的双端对照
+
+以 KVUE 0.0.2、Vue 3.5.44 和同一份 `BookBadge` 源码做了临时实验。传统消费端使用 Kotlin Multiplatform / Kotlin 2.5.0、KSP 2.3.12、KVUE Gradle 插件 0.0.2。kjs 消费端使用 npm 的 kjs 0.0.4、Kotlin 2.5.0、KSP 2.3.15 和书架随附的 KVUE 包。两端分别编译、链接，在 Node.js 23.11.0 中运行。Gradle 9.7.1 使用 JDK 21 和本地 Maven 依赖缓存，kjs 使用自己管理的工具链。
+
+两端的核心调用相同。`BookBadge` 通过 `@VueComponent`、`@Prop` 和 `@Emit` 声明，`RenderGroup` 的扩展由 KSP 生成。以下摘录展示调用方式。
+
+```kotlin
+val book = jso("title" to "KVUE", "info" to jso("page" to 7))
+var received = 0
+val props = RenderGroup().BookBadge(
+    title = book.title,
+    onSaved = { received = it }
+).buildVNode().asDynamic().props
+check(props.title == "KVUE")
+props.onSaved(book.info.page)
+check(received == 7)
+```
+
+- **构件。** 对照 Gradle 实际解析的文件，两个运行库 KLIB、KVUE 编译器插件和共享诊断 JAR 与 npm 归档中的对应文件 SHA-256 一致。两个运行库的 KLIB 清单均记录 `compiler_version=2.3.21`。必须分别记录库的生产版本、应用编译版本和插件所需版本。
+- **组件。** 声明必填 `title: String` 和事件 `saved: (Int) -> Unit`。两端均输出 `BOOK KVUE 7`，KSP 生成的 `BookBadgeKVueGenerated.kt` 逐字节相同。漏传 `title` 或把回调形参写成 `String`，两端都在相同源码行列拒绝。
+- **数据。** 在两端的应用源码里分别定义 `data class Row(val title: String, val pages: Int)` 和 `val rows = arrayListOf(row)`。将引用交给 JS，得到下表。这里测的是应用自行生成的值，不能据此断言所有第三方 KLIB 内部创建的值都有相同表示。
+
+| JS 直接观察 | 传统 Kotlin/JS 消费端 | kjs 消费端 |
+| --- | --- | --- |
+| `Array.isArray(rows)` | false | true |
+| `rows[0] === row` | false | true |
+| `row.title === "KVUE"` | false | true |
+| `arrayOf(jso(...))` 可用数组下标和属性名读取 | 是 | 是 |
+| 显式给行属性标注 `@JsName("title")`，对列表调用 `toTypedArray()` | 能读字段，保留行引用 | 能读字段，保留行引用 |
+| 向该数组 `push` 一行 | 数组长度 2，原列表长度 1 | 数组长度 2，原列表长度 1 |
+
+这说明同一 KLIB 可以支撑这组组件操作，同时两边应用交给 JS 的对象形态仍可能不同。公共组件契约要区分只读快照和需要原地写回的值。先在两边给出可验证的显式表示，kjs 对已经满足要求的值保留原引用。该实验只检查 VNode 属性和调用，没有挂载 DOM。浏览器渲染、插件变体和跨版本兼容由 KVUE-01、KVUE-02 与 PLUG-01 继续验证。
+
+### 何时需要分开构建
+
+先把失败定位到类型契约、KSP 生成、编译器插件、KLIB ABI、标准库链接或 JS 数据边界。类型和编辑体验差异优先在适配器中处理。插件不兼容时单独选匹配的 JAR。仅当 KLIB 自身依赖特定基类、已内联实现或运行时符号，且现有链接方式无法保证行为时，再为该模块评估两份 KLIB。禁止静默替换或同时加载冲突变体。
+
+[通用兼容实验](integration/stdlib-abi.test.mjs)保留以下扩展矩阵，排在真实 KVUE 两端消费之后。行内两个消费者使用同一摘要的归档。分别记录解析、链接、运行和 IDE 结果。
+
+| 生产者 | 传统 Kotlin/JS 消费 | kjs 消费 |
+| --- | --- | --- |
+| 上游 Kotlin/JS 编译出的 KLIB | 原工具链对照 | 核对标准库替换、inline、继承及成员引用 |
+| kjs 编译出的 KLIB | 验证是否依赖 kjs 专有声明、ABI 或插件 | 验证索引、共享运行时、JS 与 TS 消费 |
+
+同一桥接层通过验证后再研究反向消费。kjs 生成的 KLIB 能否交给传统 Kotlin/JS、公开发布时如何标注变体，分别由 KMP-01、KMP-02 和 REL-01 跟踪。
 
 ## 目前能用到哪里
 
@@ -33,45 +121,6 @@
 - **FIR 管语义，IR 管执行。** 前端做好推断、子类型判断与诊断。IR 可以擦除投影视图，同时保留实际调用、构造、属性读写和类型判断所需的信息。公开 KLIB 契约、IDE 索引与运行时反射分别演进。
 - **由最终打包器决定可达性。** 保持默认按文件输出 ESM、跨包共享 `@evil-kt/stdlib`，允许 JS/TS 直接引用标准库。改善输出布局时由 Vite、Bun 等工具验证裁剪结果。
 - **工作范围为 kjs。** KVUE 继续作为 Kotlin Multiplatform 项目和评估对象。使用已发布产物、独立样例或可丢弃的副本。无需改动原 KVUE 工程、处理器、组件声明或发布方式。
-
-## 现代 JavaScript 代码生成
-
-[工作清单](TODO.md#现代-javascript-代码生成) · [现有编译阶段](compiler/backend/JsPipeline.kt) · [互操作实测](docs/interop-round.md)
-
-### 先比较同一段程序
-
-```kotlin
-data class Book(val id: Int, var title: String)
-fun rename(book: Book, title: String): Book {
-    book.title = title
-    return book
-}
-```
-
-先看 JS 调用方能否读写 `book.title`、`rename(book, "new") === book` 是否成立，再从 Kotlin 检查 `copy`、解构、`equals`、`hashCode` 和 `is`。加入一个用 getter 记录读取次数的反例，防止优化重复求值。用同一个 TS 消费端检查 `.d.mts`，用两个独立 npm 包检查构造器身份和初始化次数。
-
-保留三组产物。0.0.4 提供 Kotlin 行为基准，手写 ESM 展示 JS 使用方式，实验输出只改变待测的生成步骤。分别记录直接 JS、运行时依赖、最终包和 gzip 字节数，以及冷编译和单文件重建成本。手写样例如果省略了 Kotlin 能力，要单列相应成本。
-
-### 何时需要独立后端
-
-1. **先复用现有驱动。** 使用现有 FIR、KLIB、IR 和 [JS 驱动](compiler/backend/JsDriver.kt)，从一处能复现的冗余调用或包装入手。若已有配置或局部 IR 转换足够，保留这条路径。
-2. **有证据再试独立生成。** 若相同问题仍由上游 JS 生成阶段引入，保留最小复现，在隔离实验中仅替换有限 IR 子集到 ESM 的生成。先覆盖一个模块的类、函数、导入和导出。遇到不支持的 IR 时，明确拒绝或整模块交回原驱动，避免混用不一致的 ABI。
-3. **最后决定是否维护第二套后端。** 需要同时看到可复现收益、完整语义对照、跨模块链接、源码映射、声明、增量与升级成本。任一关键契约无法满足，保留已有后端并记录原因。正式路径继续使用原版 Kotlin 编译器类。
-
-### 逐项决定语言表示
-
-| 议题 | 已有行为与下一步判断 |
-| --- | --- |
-| class、data class、`@JsObject` | 已保留公开属性名和显式 `@JsName`，静态键 `jsObject` 能生成空原型对象。先试显式选择纯记录语义，核对构造校验、原型、枚举、JSON、复制和类型判断。普通 data class 不默认变成字面量 |
-| sealed 与 enum | 先在 TS 声明与 JS 边界验证可辨识联合、字面量枚举、穷尽分支和反向转换。保留 Kotlin 侧分支身份与枚举对象行为 |
-| 缺失值 | 前端已区分可选、`undefined` 和 `null`。继续核对运行时缺键、显式传值、默认参数、写回和跨包声明能否往返 |
-| 集合 | 已有原生 Array、Map、Set 子类。逐个判断哪些操作可直接使用 JS 方法。检查越界、惰性、只读限制、结构相等、对象键和 `SameValueZero` 差异 |
-| 协程 | 已有 `suspend` 与 Promise 双向桥接。以直接生成 `async/await` 为实验，保留 Kotlin 内部 `Unit`、JS `undefined`、显式等待、拒绝传播、回调参数数量和取消语义 |
-| 反射与体积 | [KModuleMetadata 实验](experiments/reflection/README.md)已可跨 KLIB 读取类型、注解和默认参数。要单独评估多库注册和成员保留。标准库布局另按 RT-05 比较，避免把反射元数据强加给所有使用方 |
-
-### 协程与 Promise
-
-`suspend fun load(): Book` 与 `fun load(): Promise<Book>` 在 JS 侧可以有相同签名。Kotlin 侧仍要区分挂起上下文与可保存、可显式等待的 Promise。JS 回调允许忽略返回值时，仍须区分宿主是否等待、处理拒绝或负责取消。候选生成方式应通过[回调验收矩阵](TODO.md#cor-05-回调验收矩阵)，确保 Kotlin 内部挂起约定不会泄漏到 JS。
 
 ## KSymbol 与跨语言语义
 
@@ -113,21 +162,6 @@ CLI 和 IDEA 使用相同的 FIR 符号生成与作用域规则。`jsinfer` 与 
 
 下游 Kotlin 通过 `@JsView` 和 [KLIB 索引](tool/klib.mjs)恢复结构和泛型规则。TS 和 Node 通过同一份 [npm 包](examples/klib/README.md)的 `exports` 分别读取 `.d.mts` 和 ESM。验证新增来源关系时，移走上游源码和 TS 声明，再用 Kotlin 消费者检查类型能否恢复。缺少源码时应说明可达的声明位置，不能把二进制或生成文件当作可编辑源码。
 
-## KMP 双栈与工作区
-
-[工作清单](TODO.md#kmp-双栈与工作区) · [传统 KLIB 兼容范围](docs/native-interop.md#兼容范围) · [现有 ABI 用例](integration/stdlib-abi.test.mjs)
-
-**一个 KMP 源码工程能否只构建一份 JS KLIB，同时服务 Maven / Gradle 与 npm / kjs？** 0.0.4 已验证部分传统 KLIB 和跨包集合用例。验证结论必须区分同一份源码、同一个 KLIB 文件和同一个 JS 运行时实例。
-
-| 生产者 | 传统 Kotlin/JS 消费 | kjs 消费 |
-| --- | --- | --- |
-| 上游 Kotlin/JS 编译出的 KLIB | 原工具链对照 | 核对标准库替换、inline、继承及成员引用 |
-| kjs 编译出的 KLIB | 验证是否依赖 kjs 专有声明、ABI 或插件 | 验证索引、共享运行时、JS 与 TS 消费 |
-
-每行的两个消费者必须读取 **同一摘要** 的 KLIB，首次对照锁定相同 Kotlin 版本。分开记录解析、链接、运行、IDEA 体验和所需插件。纯 TS 消费 ESM 成功不能替代 Kotlin 链接测试。
-
-按实际结果选择单一 KLIB、标明限制的兼容子集，或从同一源码产生两种可区分的构件。遇到不兼容的基类、已内联实现、标准库 ABI 或插件要求时，给出模块、来源和修复建议。分别记录 Maven 坐标、npm 版本与实际 JS 入口。双渠道发布规范保留到 P10，近期先打通本地 KMP 产物更新。
-
 ## 编译服务与增量更新
 
 [工作清单](TODO.md#编译服务与增量更新) · [快照复用](benchmarks/ts-snapshots/README.md) · [源码增量边界](docs/source-tree.md)
@@ -151,3 +185,44 @@ CLI 和 IDEA 使用相同的 FIR 符号生成与作用域规则。`jsinfer` 与 
 先用 `BookCard.vue` 和 KVUE 复验属性、事件、插槽与泛型传递，再用一个普通 JS 库或第二个框架验证通用性。React、SolidJS 可以作为候选。Node.js、Bun 属于平台适配。Vue 模板语义由框架提供者负责，核心只消费经过映射的语义事实。
 
 IDEA 保留原生编辑体验。TS 7 / ts-go、Volar 等提供者按能力接入，独立 LSP 可以显式限制到 Kotlin 能力。其他工具的限制不降低 IDEA 中的重构要求。详见[未来路线](TODO.md#p100-未来路线)。
+
+## 现代 JavaScript 代码生成
+
+[工作清单](TODO.md#现代-javascript-代码生成) · [现有编译阶段](compiler/backend/JsPipeline.kt) · [互操作实测](docs/interop-round.md)
+
+以下为演示阶段稳定后的专项研究。只有确认现有互操作存在可观察的问题或代价，才对相应调用做对照。近期的类型、插件和双栈任务不依赖 JS-01、JS-02 或任何新生成路径。
+
+### 先比较同一段程序
+
+```kotlin
+data class Book(val id: Int, var title: String)
+fun rename(book: Book, title: String): Book {
+    book.title = title
+    return book
+}
+```
+
+先看 JS 调用方能否读写 `book.title`、`rename(book, "new") === book` 是否成立，再从 Kotlin 检查 `copy`、解构、`equals`、`hashCode` 和 `is`。加入一个用 getter 记录读取次数的反例，防止优化重复求值。用同一个 TS 消费端检查 `.d.mts`，用两个独立 npm 包检查构造器身份和初始化次数。
+
+保留三组产物。0.0.4 提供 Kotlin 行为基准，手写 ESM 展示 JS 使用方式，实验输出只改变待测的生成步骤。分别记录直接 JS、运行时依赖、最终包和 gzip 字节数，以及冷编译和单文件重建成本。手写样例如果省略了 Kotlin 能力，要单列相应成本。
+
+### 逐项决定语言表示
+
+| 议题 | 已有行为与下一步判断 |
+| --- | --- |
+| class、data class、`@JsObject` | 已保留公开属性名和显式 `@JsName`，静态键 `jsObject` 能生成空原型对象。先试显式选择纯记录语义，核对构造校验、原型、枚举、JSON、复制和类型判断。普通 data class 不默认变成字面量 |
+| sealed 与 enum | 先在 TS 声明与 JS 边界验证可辨识联合、字面量枚举、穷尽分支和反向转换。保留 Kotlin 侧分支身份与枚举对象行为 |
+| 缺失值 | 前端已区分可选、`undefined` 和 `null`。继续核对运行时缺键、显式传值、默认参数、写回和跨包声明能否往返 |
+| 集合 | 已有原生 Array、Map、Set 子类。逐个判断哪些操作可直接使用 JS 方法。检查越界、惰性、只读限制、结构相等、对象键和 `SameValueZero` 差异 |
+| 协程 | 已有 `suspend` 与 Promise 双向桥接。以直接生成 `async/await` 为实验，保留 Kotlin 内部 `Unit`、JS `undefined`、显式等待、拒绝传播、回调参数数量和取消语义 |
+| 反射与体积 | [KModuleMetadata 实验](experiments/reflection/README.md)已可跨 KLIB 读取类型、注解和默认参数。要单独评估多库注册和成员保留。标准库布局另按 RT-05 比较，避免把反射元数据强加给所有使用方 |
+
+### 协程与 Promise
+
+`suspend fun load(): Book` 与 `fun load(): Promise<Book>` 在 JS 侧可以有相同签名。Kotlin 侧仍要区分挂起上下文与可保存、可显式等待的 Promise。JS 回调允许忽略返回值时，仍须区分宿主是否等待、处理拒绝或负责取消。候选生成方式应通过[回调验收矩阵](TODO.md#cor-05-回调验收矩阵)，确保 Kotlin 内部挂起约定不会泄漏到 JS。
+
+## 远期研究
+
+### 何时需要独立后端
+
+[JS-09 与 FUT-07](TODO.md#p100-未来路线) 均为 P100。当前不启动原型，也不为它迁移既有编译链。即使出现一处上游生成限制，也优先用现有驱动、局部转换或明确的互操作契约处理。只有多组高价值用例持续受阻，且现有路径的对照数据能说明问题时，再评估有限 IR 到 ESM 的原型。是否长期维护还需单独衡量语言覆盖、跨包 ABI、源码映射、增量更新、用户收益和版本升级成本。
