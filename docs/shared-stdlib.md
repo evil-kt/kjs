@@ -88,11 +88,12 @@ isEntry({ first: "Ada", second: 4 })      // false
 
 ## 构建原理
 
-- [标准库打包器](../packages/stdlib/pack.mjs) 将[从锁定源码生成的 kjs KLIB](native-interop.md) 作为链接根。普通分模块链接只保留当前客户端引用的跨模块导出。[打包时的编译器覆盖层](../packages/stdlib/RuntimeExports.kt) 把标准库中具名的定义加入导出集合，用 Kotlin 原有的算法生成跨模块符号。该修改仅用于生产标准库，生成的 JAR 和覆盖层不进入 npm 包。
+- [标准库打包器](../packages/stdlib/pack.mjs) 将[从锁定源码生成的 kjs KLIB](native-interop.md) 作为链接根。普通分模块链接只保留当前客户端引用的跨模块导出。[标准库链接入口](../packages/stdlib/StdlibLink.kt)向 Kotlin 2.5.0 的 `CrossModuleDependenciesResolver` 传入一个虚拟消费模块。它请求标准库 `definitions` 与 `nameBindings.keys` 交集内的全部符号。解析器按原有算法命名，kjs 检查导出是否一一对应，随后丢弃虚拟模块，只写出真实模块。
+- [制包用 IR 转换](../packages/stdlib/StdlibLowering.kt)与应用链接共用[协程互操作规则](../compiler/backend/CoroutineInterop.kt)。标准库中的 `iterator` 和 `DeepRecursive` 也需要挂起回调适配器。缺少这两处转换会让 Kotlin 2.5.0 的 ESM 导出从 7794 个减少到 7792 个。制包使用原版编译器类，沿用 Kotlin 的阶段顺序和符号编号。升级 Kotlin 时需要复核挂起函数桥接阶段与输出布局。
 - 包内 `stdlib.mjs` 提供共享实例。`stdlib.d.mts` 公开 Kotlin 生成的 `Pair`，编译器使用的带哈希的内部符号不属于手写 TS 接口。`kotlin-stdlib-js.klib` 和 JS 运行时共用 `kjs-js-collections-v2` ABI。导入时核对源码指纹、版本和各文件的 SHA-256。
 - [链接辅助 KLIB](../packages/stdlib/Exports.kt) 使两端都按 JS 导出规则生成 `Pair` 字段以及 List、Map、Set 的只读和可变视图方法。没有这一约束，某些调用会读取 `first_1`，而公开对象仅有 `first`。该库只进入链接过程，消费端源码不可见。
 - [业务链接](../tool/stdlib.mjs) 校验包内容和跨模块导入，改写标准库依赖，默认保留文件间的 ESM 导入。在显式按模块输出时使用关闭 Tree Shaking 的 Rolldown 合并其余模块。输出保留对共享包的 ESM 引用。构建期间 Kotlin 仍会临时生成分模块 JS。不能据此推断编译更快。
-- 共享模式关闭 Kotlin 整程序 DCE。它可能改变构造器的调用约定，曾使 `IllegalArgumentException` 的构造失败。由 JS 打包器继续裁剪。[回归用例](../integration/stdlib.test.mjs)覆盖列表、Map、异常、Unit 和未直接导出的 Pair。
+- 共享模式关闭 Kotlin 整程序 DCE。它可能改变构造器的调用约定，曾使 `IllegalArgumentException` 的构造失败。由 JS 打包器继续裁剪。[回归用例](../integration/stdlib.test.mjs)对照已发布的同一 Kotlin ABI，核对两个 ESM 入口的 7794 个导出、TypeScript 声明及初始化行为，并在按文件和按模块编译的消费端交叉验证 `Pair` 构造器、集合、异常与 `Unit` 身份。
 
 ## Tree Shaking
 

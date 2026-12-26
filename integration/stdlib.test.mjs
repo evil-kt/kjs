@@ -78,6 +78,27 @@ test("shared ESM ABI across independent Kotlin/JS link jobs", async t=>{
       /does not match Kotlin/)
   })
 
+  await t.test("the virtual consumer preserves the published Kotlin 2.5.0 ESM surface",async()=>{
+    // Both reference.mjs and the package come from the current linker. An
+    // independent baseline catches exports missing from both (including the
+    // two suspend adapters generated for iterator and DeepRecursive).
+    const previous=join(root,"previous")
+    mkdirSync(previous)
+    await extract({file:join(repo,"examples/klib/consumer/vendor/evil-kt-stdlib-0.0.1-2.5.0.tgz"),
+      cwd:previous,strip:1})
+    for (const file of ["stdlib.mjs","per-file.mjs"]) {
+      const expected=await import(pathToFileURL(join(previous,"dist",file)))
+      const actual=await import(pathToFileURL(join(dir,"dist",file)))
+      const keys=Object.keys(expected)
+      assert.equal(keys.length,7794)
+      assert.deepEqual(Object.keys(actual),keys)
+      for (const key of keys) assert.equal(typeof actual[key],typeof expected[key],key)
+    }
+    assert.deepEqual(readFileSync(join(dir,"dist/stdlib.d.mts")),readFileSync(join(previous,"dist/stdlib.d.mts")))
+    for (const file of [join(root,"reference.mjs"),join(dir,"dist/stdlib.mjs"),join(dir,"dist/per-file.mjs")])
+      assert.ok(!readFileSync(file,"utf8").includes("kjs-stdlib-consumer"),file)
+  })
+
   await t.test("the package keeps the original bindings, class metadata and numeric hash semantics",async()=>{
     const before = await import(pathToFileURL(join(root,"reference.mjs")))
     const after = await import(pathToFileURL(join(dir,"dist/stdlib.mjs")))
@@ -146,9 +167,21 @@ test("shared ESM ABI across independent Kotlin/JS link jobs", async t=>{
     const {producer,reader}=Object.fromEntries(await Promise.all(Object.keys(sources).map(async name=>
       [name,await import(pathToFileURL(join(project(name),"dist",name+".mjs")))])))
     const [a,b]=await build(false)
+    const {Pair}=await import(pathToFileURL(join(dir,"dist/stdlib.mjs")))
+    const sharedPair=new Pair("shared",1)
+    for (const source of [producer,a]) {
+      const pair=source.boxed()
+      assert.equal(pair.constructor,Pair)
+      assert.equal(pair instanceof Pair,true)
+      for (const consumer of [reader,b]) {
+        assert.equal(consumer.first(pair),"name")
+        assert.equal(consumer.first(sharedPair),"shared")
+        assert.equal(consumer.isUnit(source.unit()),true)
+      }
+    }
+    assert.equal(producer.unit(),a.unit())
+    assert.equal(producer.problem().constructor,a.problem().constructor)
     assert.equal(reader.msg(a.problem()),"sample")
-    assert.equal(b.isUnit(producer.unit()),true)
-    assert.equal(reader.first(a.boxed()),"name")
   })
   await t.test("reject unsupported configurations and modified runtimes before compilation",()=>{
     const app = project("reader")
