@@ -328,7 +328,12 @@ export async function provision(options: ToolchainOptions = {}) {
   if (includeStdlib && (options.projection !== false || coroutineLibs || libs.some(f => libraryProjection(f.path) || libraryRuntime(f.path).usesRuntime))) {
     const base = inspectLibrary(stdlib)
     const sources = ["JsSignature.kt","Promise.kt","Interop.kt"].map(name=>fileURLToPath(new URL("../tool/"+name, import.meta.url)))
-    const markers = builtin(java, compiler, kotlinVersion, "dev.kjs.runtime", sources, [base], ["-Xallow-kotlin-package"])
+    // A KMP package may ship the standalone annotation KLIB. Keep a single
+    // owner for dev.kjs.JsSignature / JsIgnore without an extra compiler run.
+    const annotations = libs.find(lib => lib.module === "dev.kjs:kjs-annotations")
+    if (!annotations) sources.push(fileURLToPath(new URL("../tool/annotations/Annotations.kt", import.meta.url)))
+    const markers = builtin(java, compiler, kotlinVersion, "dev.kjs.runtime", sources,
+      annotations ? [base, annotations] : [base], ["-Xallow-kotlin-package"])
     libs.push(markers)
     if (coroutineLibs && !managed.coroutineLibs) {
       const sources = ["Streams.kt","Tasks.kt"].map(name=>join(coroutineRoot,"src",name))

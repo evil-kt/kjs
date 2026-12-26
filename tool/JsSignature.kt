@@ -11,18 +11,6 @@ annotation class JsAutoExport
 @Retention(AnnotationRetention.BINARY)
 internal annotation class JsModuleExport
 
-/** Hide a JS API without changing Kotlin visibility. On a file, opt back
- * in to individual exports with @JsExport. */
-@Target(AnnotationTarget.FILE, AnnotationTarget.CLASS, AnnotationTarget.PROPERTY,
-    AnnotationTarget.FUNCTION, AnnotationTarget.CONSTRUCTOR)
-@Retention(AnnotationRetention.BINARY)
-annotation class JsIgnore
-
-/** Refine the result at each call using a TypeScript call signature. */
-@Target(AnnotationTarget.FUNCTION)
-@Retention(AnnotationRetention.BINARY)
-annotation class JsSignature(val value: String)
-
 /** Compile-time marker. No JS wrapper or runtime type check is required. */
 external interface jsinfer
 
