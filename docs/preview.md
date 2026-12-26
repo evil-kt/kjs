@@ -75,3 +75,9 @@ npm 11.21.3、pnpm 10.34.10、Yarn 4.19.0、Bun 1.3.6、Deno 2.9.10 五项通过
 在已设置 `IDEA_HOME` 的环境执行 `node --test integration/preview/idea.test.mjs`。使用 IntelliJ IDEA 2026.3（263.7307.200）、自带的 Kotlin K2 与 TypeScript 服务。在仓库外安装候选包，逐文件对照插件、FIR 和开发编译器输入。运行候选 CLI 的 `kjs idea --prepare` 后，隔离的无头 IDEA 实例加载同一插件源码和测试入口，禁用 Gradle 插件。书架、引用示例与实时编辑分别从新的临时目录导入，不启动 Vite。
 
 三组场景全部通过。关闭缺 Vue 的通知后未自动安装，手动恢复并同步后，`ref` 自动导入、参数信息和快速文档就绪。`Book.title` 在 Kotlin、JS、TS 和 Vue 间的跳转、重命名、撤销和重做通过，提交给 CLI 的重命名结果同样通过检查。同步编辑 Kotlin 和 TS 时，迟到的成功与错误响应均被丢弃。连续 20 次编辑、属性与函数增删、改类型、撤销和保存后的 CLI 诊断均符合预期。
+
+## PRE-07 重装、离线与故障恢复
+
+运行 `node --test integration/preview/recovery.test.mjs`。使用专用运行时缓存副本，复用已经准备好的编译器、内置库、JRE 和插件。禁用安装脚本后执行 `init`、`setup --offline` 和 `compile --offline`。重装与链接被清理后，分别通过 `setup` 和命中缓存的编译恢复链接。清单、锁文件、自定义平台和筛选配置保持不变。
+
+运行时文件缺失或损坏时，离线命令退出并提示修复。恢复正确的缓存文件后可继续编译。分别移除 `Book.mjs`、`Book.export.mjs`、`Book.export.d.mts` 均能自动重建，并由 Node 验证入口返回 `ready`。平台配置损坏时上次产物仍可运行，恢复原文后缓存命中。用户自建包和软链接冲突均提前报错，原文件保留。
