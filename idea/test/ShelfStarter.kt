@@ -737,7 +737,30 @@ class ShelfStarter : ModernApplicationStarter() {
             "return index.<caret>" to listOf("get"),
             "return indexFactory().<caret>" to listOf("invoke")
         ))
-        println("[store] KLIB-only generics, constructors and members passed")
+        verifyEditor(project,archive,"return row.label + code",listOf(
+            "return state.<caret>" to listOf("child","id","name","greet"),
+            "return ArchiveService().state.child.<caret>" to listOf("child","id","name","greet")
+        ),"missing",mapOf("id" to "Double","name" to "String"),subset=true)
+        val documents=PsiDocumentManager.getInstance(project)
+        val client=readAction { checkNotNull(documents.getDocument(archive)) }
+        val valid=client.text
+        suspend fun updateArchive(text:String)=withContext(Dispatchers.EDT) {
+            WriteCommandAction.runWriteCommandAction(project) { client.setText(text) }
+            documents.commitDocument(client)
+        }
+        try {
+            updateArchive(valid.replace("return row.label + code","""
+                state.child.greet(1)
+                state.child.missing
+                state.id = 2.0
+                return row.label + code
+            """.trimIndent()))
+            val invalid=errors(archive)
+            check(invalid.any { "TS2345" in it } && invalid.any { "UNRESOLVED_REFERENCE on missing" in it } &&
+                invalid.any { "VAL_REASSIGNMENT on state.id" in it }) { invalid }
+        } finally { updateArchive(valid) }
+        check(errors(archive).isEmpty())
+        println("[store] KLIB-only generics, constructors, properties and members passed")
         verifyEditor(project,file,"local.store.BookSummary",listOf(
             "local.store.<caret>" to listOf("Book","BookSummary","Author","Page","default","Store")
         ),expectedTypes=mapOf("Book" to "type","Store" to "type + value"),subset=true)
