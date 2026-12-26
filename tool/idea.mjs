@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url"
 import { randomUUID } from "node:crypto"
 import { createInterface } from "node:readline"
 import { once } from "node:events"
+import { dependencyAdvice } from "./dependency-advice.mjs"
 import { provision } from "../lib/toolchain.js"
 import { suspendLambdaExports } from "../lib/kotlin.js"
 import { projectApi } from "./api.mjs"
@@ -93,7 +94,7 @@ export async function openIdeaProject(root, send, additions, messages) {
     const required = new Set(active.flatMap(p => p.dependencies))
     for (const dep of graph) if (required.has(dep)) await compileEnvironment({ ...dep, outputDir: undefined })
     for (const p of active) {
-      const tools = await provision(p.tools)
+      const tools = await provision(p.tools).catch(error=>{error.environment=p.name;throw error})
       const { kotlin, scripts } = importSources(p, { allowEmpty: true, idea:true, additions })
       const candidates = messages ? referenceSources(p,scripts) : []
       const reverse = ["library","application"].includes(p.kind) && p.tools.compilerOptions.generateDts &&
@@ -128,7 +129,7 @@ export async function openIdeaProject(root, send, additions, messages) {
         followSymbolicLinks: false
       })))].filter(file => !included.has(file) && !active.some(other =>
         other !== p && other.roots.some(source => file.startsWith(source + sep))))
-      models.push({ callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
+      models.push({ advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
         excluded, consumers, bridges, reverse,
         generated: join(output, sub, "kotlin"), libraries: tools.classpath.filter(lib => !modules.some(dep => dep.klib === lib)),
         options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},
@@ -206,7 +207,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     await closed
     await service.close()
   } catch (e) {
-    send({ event: "error", message: e.message })
+    const advice=dependencyAdvice(process.cwd(),e)
+    send({ event: "error", message: advice?.message ?? e.message, advice })
     process.exitCode = 1
   } finally {
     process.stdin.pause()

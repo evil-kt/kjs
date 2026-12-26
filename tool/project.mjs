@@ -161,7 +161,9 @@ export function environmentsAt(path, { dev = false, inspect = false, aliases, ty
     const { env, inputs } = legacy ? { env: record(entry, "package.json.kjs"), inputs: [] } : readEnvironment(file, record(entry, file), root)
     if (multi && (!env.name || !env.include?.length)) throw new Error("Each environment needs name and include in " + file)
     if (env.compilerPlugins !== undefined) strings(env.compilerPlugins, "compilerPlugins")
-    const p = makeProject(root, pkg, env, inputs, multi, legacy, dev, inspect)
+    let p
+    try { p = makeProject(root, pkg, env, inputs, multi, legacy, dev, inspect) }
+    catch (error) { error.environment=env.name ?? env.module ?? "app"; throw error }
     if (standalone!==undefined && ["application","library"].includes(p.kind)) {
       p.standalone=standalone
       const suffix=p.tools.compilerOptions.moduleKind==="es" ? ".mjs" : ".cjs"

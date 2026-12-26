@@ -8,6 +8,7 @@ import { locate } from "../lib/packages.js"
 import { packageName } from "../lib/bindings.js"
 import { typeContext } from "./typescript.mjs"
 import { importable, symbolLabel, symbolSpaces } from "./symbols.mjs"
+import { dependencyAdvice } from "./dependency-advice.mjs"
 import { bindingPlugins, resolveBindingSource } from "./bindings.mjs"
 
 const roots = new Set(["local","npm","node"])
@@ -231,6 +232,7 @@ function resolveImport(p, parts, site, declared, plugins) {
 
 export function discoverImports(p, kotlin, scripts, { additions, idea } = {}) {
   const plugins = bindingPlugins(p)
+  const advice = new Map()
   const declared = dependencies(p.manifestData)
   const modules = new Map(), globals=new Set()
   for (const file of kotlin) {
@@ -244,7 +246,11 @@ export function discoverImports(p, kotlin, scripts, { additions, idea } = {}) {
       let entry
       try { entry = modules.get(pkg) ?? resolveImport(p,parts,site,declared,plugins) }
       catch (error) {
-        if (idea && error.location) continue
+        if (idea && error.location) {
+          const suggestion=dependencyAdvice(p.root,error,p.name)
+          if (suggestion) advice.set(suggestion.name,suggestion)
+          continue
+        }
         throw error
       }
       if (name !== "*" && !identifier.test(name)) {
@@ -268,7 +274,7 @@ export function discoverImports(p, kotlin, scripts, { additions, idea } = {}) {
   }
   const key = JSON.stringify([entries.map(e=>[e.pkg,e.source,e.module,e.exports]),[...globals].sort()])
   const resources = entries.filter(e=>e.loader).map(e=>e.source)
-  return p.imports = { entries, locals, sidecars, key, plugins, resources, kotlin, globals }
+  return p.imports = { advice:[...advice.values()], entries, locals, sidecars, key, plugins, resources, kotlin, globals }
 }
 
 // Index paths, not every export in node_modules. Only an explicit request
