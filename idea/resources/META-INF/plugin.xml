@@ -2,7 +2,7 @@
     <id>dev.kjs.query</id>
     <name>kjs Kotlin/JS</name>
     <vendor>kjs</vendor>
-    <version>0.0.1</version>
+    <version>0.0.2</version>
     <idea-version since-build="263" until-build="263.*"/>
     <description>Import kotlin.json environments, Kotlin/JS libraries from npm, KSP-generated sources and TypeScript 6 call projections. Navigate, find and rename usages of exported Kotlin properties in JS, TS and Vue.</description>
     <depends>com.intellij.modules.platform</depends>
