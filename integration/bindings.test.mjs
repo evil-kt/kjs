@@ -235,35 +235,43 @@ private fun <T> pass(value:T):T = value
 test("generic SFC, model update, slot content and exposed instance stay typed through an alias",async t=>{
   const {root,put,path}=fixture(t)
   put("tsconfig.json",{compilerOptions:{paths:{"@cards/*":["./src/components/*"]},strict:true}})
-  put("src/components/Reader.vue",`<script setup lang="ts" generic="T">
-defineProps<{book:T}>()
+  put("src/components/Reader.vue",`<script setup lang="ts" generic="T extends { readonly id:number }">
+defineProps<{book:T; field?:keyof T & string}>()
 defineEmits<{select:[item:T]}>()
-defineSlots<{default(scope:{caption:string}):unknown}>()
+defineSlots<{default(scope:{caption:string; row:T; meta:{current:T; index:number}; other?:T}):unknown}>()
 defineModel<string>({required:true})
 defineExpose({name:"reader"})
 </script>
-<template><slot caption="open"/></template>`)
+<template><slot caption="open" :row="book" :meta="{current:book,index:1}"/></template>`)
   const app=`@file:OptIn(kotlin.js.ExperimentalJsExport::class)
 package cards
 import \`@cards/Reader.vue\`.default as Reader
 import com.IceCreamQAQ.KVUE.vdom.RenderFun
 import com.IceCreamQAQ.KVUE.vdom.buildVNodes
-import com.IceCreamQAQ.KVUE.kvui.*
+import com.IceCreamQAQ.KVUE.kvui.span
 import local.catalog.findBook
 private var result=""
 private fun <T> pass(value:T)=value
 @JsExport fun log():String=result
 @JsExport fun card():dynamic=RenderFun {
-    pass(Reader)(book=findBook(1.0),modelValue="before",
+    pass(Reader)(book=findBook(1.0),field="title",modelValue="before",
         onSelect={result+=it.title},
         onUpdateModelValue={result+=it.uppercase()},
         onExpose={result+=it?.name ?: "gone"},
-        slotDefault={ scope -> RenderFun { span("slot-"+scope.caption) } })
+        slotDefault={ scope -> RenderFun {
+            span("slot-"+scope.caption+"-"+scope.row.title+"-"+scope.meta.current.title+"-"+scope.meta.index)
+        } })
+}.buildVNodes()[0]
+data class Author(val penName: String, val id: Int = 2)
+@JsExport fun other():dynamic=RenderFun {
+    val alias=pass(Reader)
+    alias(book=Author("Ada"),field="penName",modelValue="ready",
+        slotDefault={ s -> RenderFun { span(s.row.penName + (s.other?.penName ?: "!")) } })
 }.buildVNodes()[0]`
   put("src/App.kt",app)
   const model=projectApi(projectAt(root),undefined,{idea:true})
   assert.equal(model.bindings[0].source.file,path("src/components/Reader.vue"))
-  put("entry.js",'export {card,log} from "./src/App.kt"')
+  put("entry.js",'export {card,log,other} from "./src/App.kt"')
   await build({root,configFile:false,resolve:{alias:{"@cards":path("src/components")}},plugins:[kotlinJs(),vue()],logLevel:"error",
     build:{lib:{entry:path("entry.js"),formats:["es"],fileName:()=>"reader.mjs"},
       rolldownOptions:{external:["vue"]},minify:false}})
@@ -275,9 +283,26 @@ private fun <T> pass(value:T)=value
   node.props.ref({name:"reader"})
   node.props.ref(null)
   assert.equal(m.log(),"selectedOKreadergone")
-  assert.match(await renderToString(createSSRApp({render:()=>node})),/slot-open/)
-  put("src/App.kt",app.replace("it.title","it.email").replace("scope.caption","scope.bad").replace("it?.name","it?.unknown"))
-  await assert.rejects(compileProject(root),e=>/email/.test(e.message) && /unknown/.test(e.message) && /bad/.test(e.message))
+  assert.match(await renderToString(createSSRApp({render:()=>node})),/slot-open-.*-.*-1/)
+  assert.match(await renderToString(createSSRApp({render:()=>m.other()})),/Ada!/)
+  put("src/App.kt",app.replace('field="title"','field="penName"').replace("val id: Int = 2","val rank: Int = 2"))
+  await assert.rejects(compileProject(root),e=>/TS2322.*penName/.test(e.message) && /TS2344.*id/.test(e.message))
+  put("src/App.kt",app.replace("it.title","it.email").replace("scope.caption","scope.bad").replace("it?.name","it?.unknown")
+    .replace("scope.meta.current.title","scope.meta.current.penName").replace("s.row.penName","s.row.title"))
+  await assert.rejects(compileProject(root),e=>/email/.test(e.message) && /unknown/.test(e.message) && /bad/.test(e.message) && /'penName'/.test(e.message) && /'title'/.test(e.message))
+})
+
+test("a native list infers record fields for constrained slot and event arguments",async t=>{
+  const {root,put}=fixture(t)
+  const sample=join(import.meta.dirname,"fixtures/generic-slot")
+  put("src/components/Grid.vue",read(join(sample,"Grid.vue")))
+  const src=read(join(sample,"GridUse.kt"))
+  put("src/App.kt",src)
+  await compileProject(root)
+  put("src/App.kt",src.replace('rowKey="isbn"','rowKey="title"')
+    .replace("it.isbn","it.unknownEvent").replace("cell.item.isbn","cell.item.price"))
+  await assert.rejects(compileProject(root),e=>/TS2322.*title/.test(e.message) &&
+    /unknownEvent/.test(e.message) && /'price'/.test(e.message))
 })
 
 test("compatible binding plugins offer separate K2 overloads with independent lowerings",async t=>{
