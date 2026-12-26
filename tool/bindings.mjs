@@ -22,12 +22,14 @@ function sync(value, phase) {
 // compilation process, never while installing, inspecting or prefetching.
 export function bindingPlugins(p) {
   const plugins = []
-  const names = new Set()
+  const names = new Map()
   for (const pkg of p.tools.packages) for (const path of pkg.plugins ?? []) {
     const plugin = require(path).default
-    if (!plugin || typeof plugin.name!=="string" || !/^[\w.-]+$/.test(plugin.name) || names.has(plugin.name))
+    if (!plugin || typeof plugin.name!=="string" || !/^[\w.-]+$/.test(plugin.name))
       throw Error("Missing or duplicate kjs plugin name in "+path)
-    names.add(plugin.name)
+    const owner=pkg.name+"@"+pkg.version+" ("+path+")"
+    if (names.has(plugin.name)) throw Error("Duplicate kjs plugin name "+plugin.name+" in "+names.get(plugin.name)+" and "+owner)
+    names.set(plugin.name,owner)
     plugins.push(plugin)
   }
   return plugins

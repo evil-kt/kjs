@@ -144,3 +144,49 @@ test("the four selection lists are independent across installs and upgrades",t=>
   assert.throws(()=>resolveKotlinPackages(app,pkg,{platforms:["kotlin"],trustedPlugins:["first"]}),
     /second.*ksp.*compilerPlugins.*plugins.*trustedPlugins/)
 })
+
+test("linked workspace packages resolve physical peers once, preserving separate versions and traces", t=>{
+  const {root,app,put,install}=workspace(t)
+  const shared=join(root,"packages","linked")
+  put(join(shared,"package.json"),{name:"linked",version:"1.0.0",dependencies:{widgets:"*"},
+    kjs:{format:1,plugins:["./entry.mjs"]}})
+  put(join(shared,"entry.mjs"),"not executed")
+  const bridge=install("bridge",{format:1},{dependencies:{linked:"*"}})
+  for (const dir of [bridge,app]) {
+    mkdirSync(join(dir,"node_modules"),{recursive:true})
+    symlinkSync(shared,join(dir,"node_modules/linked"))
+  }
+  const widget=(base,version,module)=>{
+    const where=install("widgets",{format:1,libraries:["./api.klib"]},{version},base)
+    put(join(where,"api.klib"),klib(module))
+    return where
+  }
+  const first=widget(shared,"1.0.0","v1"),second=widget(app,"2.0.0","v2")
+  const config={dependencies:{linked:"*",widgets:"*",bridge:"*"}}
+  const trace=[]
+  const read=()=>resolveKotlinPackages(app,config,{platforms:[]},true,item=>trace.push(item))
+  const entries=read()
+  assert.deepEqual(entries.flatMap(p=>p.plugins ?? []),[join(shared,"entry.mjs")])
+  assert.deepEqual(entries.filter(p=>p.name==="widgets").map(p=>p.version),["1.0.0","2.0.0"])
+  assert.deepEqual(entries.flatMap(p=>p.libraries.map(l=>l.module)),["v1","v2"])
+  assert.equal(trace.find(row=>row.roles.package==="already-visited").version,"1.0.0")
+  assert.deepEqual(trace.filter(row=>row.name==="widgets").map(row=>row.via),[["bridge","linked"],[]])
+  put(join(second,"api.klib"),klib("v1","different"))
+  assert.throws(read,e=>/Conflicting KLIB v1.*widgets@1\.0\.0.*widgets@2\.0\.0/.test(e.message) &&
+    e.message.includes(first) && e.message.includes(second))
+})
+
+test("duplicate service classes from different JARs cannot silently take precedence",t=>{
+  const {root,app,install,put}=workspace(t)
+  const outer=install("bridge",{format:1},{dependencies:{widgets:"*"}})
+  const setup=(base,version,service)=>{
+    const dir=install("widgets",{format:1,processors:["./processor.jar"]},{version},base)
+    put(join(dir,"processor.jar"),jar(provider,service))
+  }
+  const read=()=>resolveKotlinPackages(app,{dependencies:{bridge:"*",widgets:"*"}},{platforms:[]})
+  setup(root,"2.0.0","test.Processor")
+  setup(outer,"1.0.0","test.Processor\n# V1")
+  assert.throws(read,/Conflicting processors provider test.Processor.*widgets@1\.0\.0.*widgets@2\.0\.0/)
+  setup(outer,"2.0.0","test.Processor")
+  assert.equal(read().flatMap(p=>p.processors).length,1)
+})
