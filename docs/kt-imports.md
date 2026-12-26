@@ -58,7 +58,11 @@ export default defineConfig({ plugins: [kotlinJs()] })
 
 在 TypeScript 中按相对路径直接导入[未隐藏的公开声明](typescript-exports.md#默认导出与主动隐藏)。文件需要匹配一个能输出 JS 的 Kotlin 环境，多个环境同时匹配时用 `kotlinJs({ env: "app" })` 指定归属。`./App.kt`、`virtual:kotlin` 和 `virtual:kotlin/<环境名>` 可以混用。同一环境的三个入口会得到同一份函数和模块状态。
 
-kjs 为每个公开文件生成对应的类型入口，例如 `.kjs/dev/kt/src/App.d.kt.ts` 只转发 `App.export.d.mts` 中的声明。`kjs check` 自动使用当轮生成的声明。要让编辑器和独立 `tsc` 也能识别，先执行一次 `npm run check`、`npm run dev` 或同步 IDEA，再在单环境的 `tsconfig.json` 中配置以下选项。
+## 独立 TypeScript 检查
+
+`kjs check` 自动使用当轮声明。独立 TypeScript 6 项目在第一次执行 `tsc` 前运行 `npx kjs types`，它在 `.kjs/ts` 内准备各环境的声明，并打印相对项目根目录的配置片段。它不会改写用户配置、发布到 `output.dir` 或启动 Vite。调用方由紧接着运行的 `tsc` 诊断。
+
+把打印的选项一次性合并进使用 Kotlin 的 `tsconfig.json`。如果根配置只列出项目引用，把选项放在实际编译应用的 `tsconfig.app.json`。保留原有的 `types`、路径别名和其他设置，在已有的 `paths` 和 `rootDirs` 中逐项加入下面的映射。单环境 `app` 示例为
 
 ```json
 {
@@ -66,12 +70,24 @@ kjs 为每个公开文件生成对应的类型入口，例如 `.kjs/dev/kt/src/A
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "allowArbitraryExtensions": true,
-    "rootDirs": [".", ".kjs/dev/kt", ".kjs/current/kt", ".kjs-idea/kt"]
+    "rootDirs": [".", "./.kjs/ts/app/current/kt"],
+    "paths": {
+      "@/*": ["./src/*"],
+      "virtual:kotlin": ["./.kjs/ts/app/current/app.d.mts"],
+      "virtual:kotlin/app": ["./.kjs/ts/app/current/app.d.mts"]
+    }
   }
 }
 ```
 
-多环境工程将后三项改为对应的 `.kjs/modules/<环境名>/dev/kt`、`.kjs/modules/<环境名>/current/kt` 和 `.kjs-idea/<环境名>/kt`。独立 TypeScript 工具按配置顺序选择已存在的声明。只使用生产构建时可以只配置生产目录。
+`rootDirs` 让 `./Book.kt` 解析到声明镜像 `kt/src/Book.d.kt.ts`，需要默认分文件模式。多环境中按输出追加 `virtual:kotlin/<环境名>` 和对应镜像。相同源码属于多个环境时，仅把当前 TS 工程所需环境的镜像加入 `rootDirs`。`kjs types --env app` 只准备该环境及其依赖。环境或输出名变化时同步更新映射。避免在这些路径后追加旧开发缓存，防止已删除的符号重新出现。
+
+把配置提交到仓库，忽略 `.kjs`。每轮检查或生产构建都先执行声明准备，确保移动、删除和修改后的声明及时生效。两种常见脚本分别为
+
+```sh
+kjs types && tsc --noEmit
+kjs types && tsc -b && vite build
+```
 
 ## 依赖和热替换
 
