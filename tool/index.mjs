@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads"
 import { resolve } from "node:path"
 import { provision, cacheRoot } from "../lib/toolchain.js"
-import { environmentsAt, selectProject } from "./project.mjs"
+import { environmentsAt, selectProject, supportsResidentCompiler } from "./project.mjs"
 import { pluginDir } from "./compiler.mjs"
 
 export { environmentsAt, projectAt } from "./project.mjs"
@@ -14,7 +14,7 @@ export async function setup(root = ".", { env, prefetchOnly = false } = {}) {
     const tools = await provision({ ...p.tools, moduleLibraries: [] })
     if (!prefetchOnly && tools.projection && (tools.includeStdlib || p.api || Object.keys(p.npm).length || p.hmr || tools.hmr)) {
       await pluginDir(tools)
-      if (tools.hmr) await pluginDir(tools, true)
+      if (tools.hmr && supportsResidentCompiler(tools.kotlinVersion)) await pluginDir(tools, true)
     }
     if (p === target) selected = tools
     console.log("[kjs] " + p.name + " Kotlin " + tools.kotlinVersion + " ready in " + cacheRoot)

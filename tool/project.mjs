@@ -69,6 +69,10 @@ function tsImports(env, pkg, platform) {
   return npm
 }
 
+// The resident FIR and IR APIs follow the locked compiler version.
+// Other supported versions use their standalone driver for each rebuild.
+export const supportsResidentCompiler = version => version === versions.kotlin
+
 function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, trace) {
   const name = validateName(config.name ?? (legacy ? config.module : undefined) ?? "app")
   const module = validateName(config.output?.name ?? name)
@@ -122,7 +126,8 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, tra
   const npm = tsImports(config, pkg, platform)
   const fallback = enumValue("typescript.fallback", config.typescript?.fallback ?? "typescript", ["typescript", "dynamic", "error"])
   const cache = multi ? join(root, ".kjs/modules", name) : join(root, ".kjs")
-  const hmr = dev && tools.projection && kind === "library" && !config.output?.dir && platform.names.includes("browser") && compiler.moduleKind === "es" &&
+  const hmr = dev && supportsResidentCompiler(tools.kotlin) && tools.projection &&
+    kind === "library" && !config.output?.dir && platform.names.includes("browser") && compiler.moduleKind === "es" &&
     compiler.generateDts && (packages.some(pkg => pkg.hmr) || perFile && platform.names.includes("kotlin"))
   const output = join(cache, hmr ? "dev" : "current")
   const es = compiler.moduleKind === "es"

@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process"
 import { join, resolve, dirname } from "node:path"
 import { tmpdir } from "node:os"
 import { compileProject } from "../tool/compile.mjs"
+import { developmentSession, projectAt } from "../tool/index.mjs"
+import { pathToFileURL } from "node:url"
 
 const repo = resolve(import.meta.dirname, "..")
 function fixture(t) {
@@ -18,6 +20,21 @@ function fixture(t) {
   put("package.json", {name:"test-project", type:"module",private:true})
   return {root,put}
 }
+
+test("a 2.4.21 browser session rebuilds through its standalone compiler",async t=>{
+  const {root,put}=fixture(t)
+  put("kotlin.json",{name:"compat",platform:"browser",compilerOptions:{version:"2.4.21"}})
+  const dev=developmentSession(root)
+  t.after(()=>dev.close())
+  for(const value of ["before","after"]) {
+    put("src/App.kt",`fun label():String = "${value}"`)
+    assert.equal(projectAt(root,{dev:true}).hmr,false)
+    const result=await dev.build({})
+    // A new Node process also reloads the entry's per-file dependencies.
+    const script=`import {label} from ${JSON.stringify(pathToFileURL(result.js).href)}; console.log(label())`
+    assert.equal(execFileSync(process.execPath,["--input-type=module","-e",script],{encoding:"utf8"}).trim(),value)
+  }
+})
 
 test("two Kotlin versions execute the same TS call with isolated Node outputs", async t => {
   const {root,put}=fixture(t)
