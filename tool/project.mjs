@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { globSync } from "tinyglobby"
 import picomatch from "picomatch"
-import { typeContext } from "./typescript.mjs"
+import { typeContext, lockInputs } from "./typescript.mjs"
 import { discoverImports } from "./imports.mjs"
 import { validateVersions, versions } from "../lib/toolchain.js"
 import { resolveKotlinPackages, uniqueLibraries } from "../lib/packages.js"
@@ -125,10 +125,12 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect) {
   if (tsconfig && !existsSync(tsconfig)) throw new Error("Missing tsconfig " + tsconfig)
   const watches = [...new Set([...inputs, ...platform.sources, ...packages.map(pkg => pkg.manifest),
     ...platform.libraries.map(lib=>lib.path), ...packages.flatMap(pkg=>pkg.libraries.map(lib=>lib.path)),
+    ...packages.flatMap(pkg=>[...pkg.processors,...pkg.compilerPlugins].map(item=>item.path)),
     ...packages.flatMap(pkg=>pkg.plugins ?? []),
     ...(sharedStdlib ? [sharedStdlib.manifest,sharedStdlib.klib,sharedStdlib.layout,sharedStdlib.js,
       ...(sharedStdlib.perFile ? [sharedStdlib.perFile] : [])] : []),
-    join(root, "package.json"), ...(tsconfig ? [tsconfig] : [])])]
+    join(root, "package.json"), join(root,"kotlin.json"), ...lockInputs(root),
+    ...(tsconfig ? [tsconfig] : !multi ? [join(root,"tsconfig.json")] : [])])]
   const outputDir = config.output?.dir
   if (outputDir && (outputDir === root || [".kjs", ".kjs-idea", "node_modules"].some(folder =>
     outputDir === join(root,folder) || outputDir.startsWith(join(root,folder) + sep)))) throw new Error("Invalid output.dir " + outputDir)
@@ -240,13 +242,17 @@ export function matches(p, path) {
   const file = relative(p.root, path).split(sep).join("/")
   return picomatch(p.include, { ignore: p.exclude, dot: true })(file)
 }
+export function isGenerated(p,file) {
+  return [join(p.root,".kjs"),join(p.root,".kjs-idea"),p.outputDir].some(dir=>dir && (file===dir || file.startsWith(dir+sep)))
+}
+
 export function sources(p, { allowEmpty = false } = {}) {
   const glob = patterns => globSync(patterns, { cwd: p.root, absolute: true, ignore: p.exclude, dot: true, followSymbolicLinks: false }).sort()
   const kotlin = glob(p.include).filter(f => f.endsWith(".kt"))
   const scripts = p.config.typescript?.files ?? (p.tsconfig ? typeContext(p).scripts : glob(p.roots.map(dir =>
     (relative(p.root,dir) || ".") + (dir === p.root ? "/*.{mts,ts,js,mjs,tsx,jsx}" : "/**/*.{mts,ts,js,mjs,tsx,jsx}"))))
   if (!kotlin.length && !allowEmpty) throw new Error("No Kotlin sources for " + p.name + " matching " + p.include.join(", "))
-  return { kotlin, scripts: [...new Set([...scripts, ...(p.api ? [p.api] : [])])] }
+  return { kotlin, scripts: [...new Set([...scripts.filter(file=>!isGenerated(p,file)), ...(p.api ? [p.api] : [])])] }
 }
 
 // Keep discovery out of setup, file watchers and diagnostics. In particular,

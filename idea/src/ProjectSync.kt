@@ -82,7 +82,8 @@ private fun manifest(root: File) = File(root, "package.json").reader().use { Jso
 private fun isProject(root: File) = File(root, "kotlin.json").isFile ||
     manifest(root).getAsJsonObject("kjs")?.let { !it.has("format") && (!it.has("platforms") || it.has("module")) } == true
 
-private val configFiles = setOf("kotlin.json", "package.json", "package-lock.json", "tsconfig.json")
+private val configFiles = setOf("kotlin.json", "package.json", "package-lock.json", "tsconfig.json", "npm-shrinkwrap.json",
+    "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "deno.lock", "deno.json", "deno.jsonc")
 private val sourceKinds = setOf("kt", "ts", "js", "mts", "mjs", "tsx", "jsx", "cts", "cjs", "vue")
 private val ignored = setOf(".idea", ".git", ".kjs", ".kjs-idea", "dist", "node_modules")
 private const val ENV_KEY = "kjs.selectedEnvironment"
@@ -175,9 +176,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             bus.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
                 override fun after(events: List<VFileEvent>) {
                     if (events.any {
+                        if (isOutput(it.path)) return@any false
                         val relative = it.path.removePrefix(root.path + "/")
                         relative in configFiles || (it.path.startsWith(root.path + "/") &&
-                            relative.substringAfterLast('.') in sourceKinds && relative.split('/').none { dir -> dir in ignored }) ||
+                            (relative.substringAfterLast('.') in sourceKinds || failure != null && relative.endsWith(".json")) && relative.split('/').none { dir -> dir in ignored }) ||
                             models.any { m -> (m.npmFiles + m.inputs).any { f -> f.path == it.path } }
                     }) schedule(root, 750)
                 }
@@ -255,6 +257,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
 
     // Use exactly the CLI's PSI rule for edits that leave generated declarations
     // unchanged. An adapter can identify the body of a rendering lambda.
+    private fun isOutput(path: String) = models.any { model ->
+        model.outputDir?.let { path == it.path || path.startsWith(it.path + "/") } == true
+    }
+
     private suspend fun inputs(root: File): ByteArray {
         val hash = MessageDigest.getInstance("SHA-256")
         for (file in models.flatMap { it.npmFiles + it.inputs }.distinct()) {
@@ -265,7 +271,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             hash.update(0)
         }
         val files = configFiles.map { root.resolve(it) }.filter { it.isFile } + root.walkTopDown()
-            .onEnter { it.name !in ignored && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+            .onEnter { it.name !in ignored && !isOutput(it.path) && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
             .filter { it.isFile && it.extension in sourceKinds }.sorted().toList()
         for (file in files) {
             val model = models.find { file in it.kotlinFiles }
@@ -355,7 +361,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     files("processors"), files("compilerPlugins"), files("packages"),
                     hmr?.get("bodyProperty")?.asString, hmr?.get("bodyFactory")?.asString,
                     files("watch"), files("files"), options, item.getAsJsonArray("friends")?.map { it.asString }.orEmpty(),
-                    item.getAsJsonArray("modules")?.map { it.asString }.orEmpty(), files("excluded"))
+                    item.getAsJsonArray("modules")?.map { it.asString }.orEmpty(), files("excluded"),
+                    item.get("outputDir")?.let { File(it.asString) })
             }
             val model = nextModels.first()
             val old = process
