@@ -113,7 +113,9 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
 
     // Keep the initial literal values on the expression, outside the interned
     // interface. Two calls with different initializers share one mutable row.
-    fun projectResult(t: TsType, partial: Boolean = false): TsType {
+    fun projectResult(t: TsType, partial: Boolean = false, dynamicResult: Boolean = false): TsType {
+        // A successful call may produce JS keys with no Kotlin member name.
+        if (dynamicResult && t.kind == "record" && t.parts.any { !identifier.matches(it.text) }) return TsType("dynamic")
         val view = project(t,partial)
         if (t.kind != "record" || t.text.isNotEmpty() || view.kind != "shape") return view
         val literals = t.parts.filter { f ->

@@ -131,7 +131,8 @@ internal class TypeSnapshot(endpoint: String) {
 // File offsets belong to diagnostics, not inference cache identity. Distinct
 // modules and snapshots each own a separate Inference instance.
 internal data class CallSite(val file: String = "", val start: Int = -1, val end: Int = -1)
-internal data class Binding(val name: String, val signature: String? = null, val declaration: String = name)
+internal data class Binding(val name: String, val signature: String? = null, val declaration: String = name,
+                           val dynamicResult: Boolean = false)
 internal data class TypeCall(val binding: Binding, val arguments: List<TsType>, val typeArguments: List<TsType> = emptyList())
 internal data class Query(val environment: String, val call: TypeCall, val site: CallSite)
 

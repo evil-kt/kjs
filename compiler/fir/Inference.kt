@@ -32,7 +32,7 @@ private fun FirExpression.arrayElements(): List<FirExpression>? {
 // CallInfo has the original arguments. The checker sees a packed vararg.
 internal fun Binding.arguments(args: List<FirExpression>): List<FirExpression> =
     args.flatMap { (it as? FirVarargArgumentsExpression)?.arguments ?: listOf(it) }.flatMap {
-        if (it is FirSpreadArgumentExpression && it.isSpread && rowKey.matches(name.substringBefore('.')))
+        if (it is FirSpreadArgumentExpression && it.isSpread && (dynamicResult || rowKey.matches(name.substringBefore('.'))))
             it.expression.arrayElements() ?: listOf(it)
         else listOf(it)
     }
@@ -163,6 +163,9 @@ private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, ann
             }
         }
     }
+    // Stored pairs carry their element types, but no longer prove literal keys.
+    if (annotated && type?.classId?.asSingleFqName()?.asString() == "kotlin.Pair" && !type.isMarkedNullable)
+        return TsType("pair", parts = type.typeArguments.map { typed(it.type,session) })
     val view = typed(type,session)
     if (arg is FirFunctionCall && view.kind == "shape") {
         val fields = type?.attributes?.get(JsEvidence::class)?.metadata
@@ -446,9 +449,13 @@ internal class Inference(private val endpoint: String?,
                 val inner = (arg as? FirSpreadArgumentExpression)?.expression ?: arg
                 val value = projection.argumentType(projection.argument(inner, contextual, binding.signature != null, session))
                 if (arg is FirSpreadArgumentExpression && arg.isSpread && value.isArray &&
-                    projection.operation(binding.name)!=null) unary("spread",value[0]) else value
+                    (binding.dynamicResult || projection.operation(binding.name)!=null)) unary("spread",value[0]) else value
             }
             catch (e: UnmappedType) {
+                // With a single opaque spread (e.g. Array<Pair<*, *>>) only K2
+                // knows the element type. Never suppress checks on other args.
+                if (binding.dynamicResult && args.size == 1 && arg is FirSpreadArgumentExpression &&
+                    arg.isSpread && e.type != null && !e.type.hasError()) return Outcome.Resolved(TsType("dynamic"))
                 if (e.type == null || e.type !== arg.coneTypeOrNull || e.type.hasError()) {
                     return Outcome.Invalid(i.toString(), e.message.orEmpty())
                 }
@@ -541,7 +548,8 @@ internal class Inference(private val endpoint: String?,
         val partial = snapshot.fallback == "dynamic"
         return when (val result = LocalCalls(plan, projection.rows, partial, exactOptional).evaluate(query.call)) {
             is Outcome.Resolved -> try {
-                if (result.type.kind == "input") result else Outcome.Resolved(projection.projectResult(result.type,partial),result.precomputed)
+                if (result.type.kind == "input") result else Outcome.Resolved(
+                    projection.projectResult(result.type,partial,query.call.binding.dynamicResult),result.precomputed)
             }
                 catch (e: NoRule) {
                     result.projectionError?.let { Outcome.Invalid("-1",it,projection=true) } ?: Outcome.Unsupported(e.reason, e.path)
