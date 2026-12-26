@@ -121,6 +121,10 @@ internal fun ConeKotlinType.editorKey(registry:TypeProjection,session:FirSession
     val id=classId ?: return null
     val key=id.editorRow() ?: return null
     if (id.isNestedClass) return registry.named.valueFor(key)
+    registry.bindingRecords.byId[key]?.let { template ->
+        val args = typeArguments.map { it.viewArgument(session) ?: TsType("unknown") }
+        return template.view(registry,args)
+    }
     if (!registry.named.generic(key)) return key
     val args=typeArguments.map { arg->
         arg.type?.editorKey(registry,session)?.let { TsType("shape",it) } ?: arg.viewArgument(session) ?: TsType("unknown")
@@ -199,12 +203,19 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
     private val owner by lazy { declaredOwner ?: session.symbolProvider.getClassLikeSymbolByClassId(inferId) as FirRegularClassSymbol }
     private val types = session.tsTypes()
     private val registry = view.registry
-    private val fields by lazy { registry.row(view.id).parts.associateBy { Name.identifier(it.text) } }
+    private val template = registry.bindingRecords.byId[view.id]
+    private val fields by lazy { (template?.record ?: registry.row(view.id)).parts.associateBy { Name.identifier(it.text) } }
     private val props = ConcurrentHashMap<Name,FirPropertySymbol>()
     private val functions = ConcurrentHashMap<Pair<Name,Int>,FirNamedFunctionSymbol>()
     private val key = MemberKey(view.id)
     private val operations = ConcurrentHashMap<Pair<Name,Int>,FirNamedFunctionSymbol>()
-    private val invocation = registry.invocation(view.id)
+    // Native ArrayList is already a JS Array. A single required readonly
+    // array permits a second K2 signature without ambiguous omitted inputs.
+    private val invocation = registry.invocation(view.id)?.flatMap { binding ->
+        val input = binding.parameters.singleOrNull { it.kind=="required" && it.only.kind=="readonlyArray" }
+        val direct = binding to null
+        if (input!=null && session.hasNativeLists()) listOf(direct,binding to input.text) else listOf(direct)
+    }
     private val invokeName = Name.identifier("invoke")
     override fun getCallableNames() = (base.getCallableNames() + fields.keys).let { if (invocation == null) it else it + invokeName }
     override fun mayContainName(name: Name) = name in fields || (name == invokeName && invocation != null) || base.mayContainName(name)
@@ -218,7 +229,11 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
         if (f.kind in setOf("operator","operation","remoteMethod")) return
         processor(props.computeIfAbsent(name) {
             with(types) {
-                createMemberProperty(owner,key,name,type(f.readType(),registry,declaredOwner).asProjectedMember(),
+                val field = if (template == null) type(f.readType(),registry,declaredOwner)
+                    else bindingType(f.readType(), registry, session) { variable ->
+                        owner.typeParameterSymbols[template.variables.indexOf(variable)].constructType(emptyArray(),false)
+                    }
+                createMemberProperty(owner,key,name,field.asProjectedMember(),
                     isVal = !f.writable,hasBackingField = false) {
                     modality = Modality.ABSTRACT
                     status { isExternal = true }
@@ -229,32 +244,30 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
 
     override fun processFunctionsByName(name: Name, processor: (FirNamedFunctionSymbol) -> Unit) {
         if (name == invokeName && invocation != null) {
-            for ((index,binding) in invocation.withIndex()) processor(functions.computeIfAbsent(name to index) {
+            for ((index,variant) in invocation.withIndex()) processor(functions.computeIfAbsent(name to index) {
+                val (binding,nativeList) = variant
                 val result = binding.classType(binding.result)
                 types.createMemberFunction(owner,InvokeKey(binding),name,result) {
                     modality = Modality.ABSTRACT
                     status { isOperator = true }
                     binding.context?.let { contextReceiver(binding.classType(it)) }
                     for (p in binding.generics) typeParameter(Name.identifier(p.text)) {
-                        p.parts.singleOrNull()?.let { bound(types.type(registry.project(it),registry)) }
+                        // A structural bound is checked after K2 has inferred the actual
+                        // class. Nominal jsinfer bounds would reject plain Kotlin objects.
+                        p.parts.singleOrNull()?.takeUnless { it.kind=="record" || it.kind=="object" }
+                            ?.let { bound(types.type(registry.project(it),registry)) }
                     }
                     for (param in binding.parameters) {
                         val fn = binding.callbacks[param.text]?.type
-                        val type = if (fn==null) param.only else fn.copy(parts=fn.parts.dropLast(1)+TsType("unknown"))
+                        val type = when {
+                            param.text == nativeList -> param.only.copy(text="ArrayList")
+                            fn!=null -> fn.copy(parts=fn.parts.dropLast(1)+TsType("unknown"))
+                            else -> param.only
+                        }
                         valueParameter(Name.identifier(param.text),{ variables ->
-                            fun resolve(t: TsType): ConeKotlinType = when (t.kind) {
-                                "param" -> variables[binding.generics.indexOfFirst { it.text==t.text }]
-                                    .symbol.constructType(emptyArray(),false)
-                                "function" -> ClassId.topLevel(FqName("kotlin.Function"+(t.parts.size-1)))
-                                    .constructClassLikeType(t.parts.map(::resolve).toTypedArray(),false)
-                                "array","readonlyArray" -> {
-                                    val item = resolve(t.only)
-                                    arrayId.constructClassLikeType(arrayOf(if(t.kind=="array") item else ConeKotlinTypeProjectionOut(item)),false)
-                                }
-                                "nullable" -> resolve(t.only).nullableView(t.text,session)
-                                else -> types.type(registry.project(t),registry)
+                            types.bindingType(type, registry, session) { variable ->
+                                variables[binding.generics.indexOfFirst { it.text==variable }].symbol.constructType(emptyArray(),false)
                             }
-                            resolve(type)
                         },hasDefaultValue = param.kind == "optional")
                     }
                 }.symbol

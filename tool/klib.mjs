@@ -51,7 +51,7 @@ export function verifyInvocation(call) {
       throw Error("Invalid invoke generic for "+op)
     generics.add(name)
     for (const bound of bounds) visit(bound,([kind])=>{
-      if (!["string","boolean","number","record","val","var","val?","var?","unknown"].includes(kind))
+      if (!["string","boolean","number","record","val","var","val?","var?","unknown","object"].includes(kind))
         throw Error("Nonportable invoke bound for "+op)
     })
   }

@@ -73,12 +73,13 @@ export function editorPlugins(project,tools,classpath) {
     config:{annotations:[...annotations],callAnnotations:[...calls],plugins:plugins.map(p=>p.name)},
     async project(snapshot,signal) {
       const files=[],diagnostics=[],links=[],owners=new Set(),anchors=new Set()
-      for (const cls of snapshot.classes) {
+      for (const owner of snapshot.classes) for (const cls of [owner,...(owner.nested ?? [])]) {
         anchors.add(cls.anchor)
         for(const p of cls.properties ?? []) {
           anchors.add(p.anchor)
           if (p.delegate) anchors.add(p.delegate.anchor)
         }
+        for (const method of cls.methods ?? []) anchors.add(method.anchor)
       }
       for(const call of snapshot.calls ?? []) {
         anchors.add(call.anchor)

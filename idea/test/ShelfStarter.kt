@@ -310,6 +310,16 @@ class ShelfStarter : ModernApplicationStarter() {
                 exitProcess(0)
             }
             if (root.name == "shelf-bindings") {
+                val gridFile = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/GridUse.kt")))
+                val grid = readAction { PsiManager.getInstance(project).findFile(gridFile) as KtFile }
+                val gridIssues = errors(grid)
+                check(gridIssues.isEmpty()) { gridIssues }
+                verifyEditor(project,grid,"cell.item.isbn",listOf(
+                    "cell.<caret>" to listOf("item","previous","select"),
+                    "cell.item.<caret>" to listOf("id","isbn"),
+                    "cell.previous?.<caret> ?: \"none\"" to listOf("id","isbn")
+                ),"price",subset=true,nativeCompletion=true,absent=setOf("price","title"))
+                check(errors(grid).isEmpty())
                 val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/App.kt")))
                 val file = readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
                 val initial = errors(file)

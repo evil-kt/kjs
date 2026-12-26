@@ -23,6 +23,7 @@ internal object EditorKey:GeneratedDeclarationKey()
 internal fun TypeProjection.namedClass(key:String,runtime:Boolean)=ClassId.topLevel(FqName(
     EDITOR_TYPES+(if (runtime) "runtime." else "")+key+"."+(editorNames[key] ?: "JsType")))
 internal fun TypeProjection.arity(key:String):Int {
+    bindingRecords.byId[key]?.let { return it.variables.size }
     val params=plan.named[key]?.get(1)?.parts.orEmpty()
     if (fullArity) return params.size
     return minOf(params.size,maxOf(1,params.indexOfLast { it[1]==TsType.missing }+1))
@@ -48,6 +49,7 @@ internal class EditorDeclarations(session:FirSession,private val registrar:Query
     override fun getTopLevelClassIds():Set<ClassId> {
         val r=registry ?: return emptySet()
         return buildSet {
+            for (id in r.bindingRecords.byId.keys) add(r.namedClass(id,false))
             for ((id,d) in r.plan.named) if (d[0].kind=="type") {
                 add(r.namedClass(id,false))
                 if (r.named.valueFor(id)!=null) add(r.namedClass(id,true))
@@ -58,7 +60,7 @@ internal class EditorDeclarations(session:FirSession,private val registrar:Query
         val id=classId.editorRow() ?: return null
         val r=registry ?: return null
         val runtime=classId==r.namedClass(id,true)
-        if (r.plan.named[id]?.get(0)?.kind!="type" || classId!=r.namedClass(id,runtime) ||
+        if ((r.plan.named[id]?.get(0)?.kind!="type" && id !in r.bindingRecords.byId) || classId!=r.namedClass(id,runtime) ||
             runtime && r.named.valueFor(id)==null) return null
         val kind=if (runtime && r.named.constructor(id,null)!=null) ClassKind.CLASS else ClassKind.INTERFACE
         val result=createTopLevelClass(classId,EditorKey,kind) {
@@ -71,7 +73,7 @@ internal class EditorDeclarations(session:FirSession,private val registrar:Query
             if (runtime) superType { typeParameterRefs -> r.namedClass(id,false).constructClassLikeType(typeParameterRefs.map {
                 it.symbol.constructType(emptyArray(),false)
             }.toTypedArray(),false) }
-            if (!r.named.generic(id) && (!runtime || kind==ClassKind.CLASS)) for (other in shapes) if (other!=id) {
+            if (id !in r.bindingRecords.byId && !r.named.generic(id) && (!runtime || kind==ClassKind.CLASS)) for (other in shapes) if (other!=id) {
                 val a=TsView(id,r)
                 val b=TsView(other,r)
                 if (a.isSubtypeOf(b) && (id !in shapes || !b.isSubtypeOf(a) || r.row(id).parts.size>r.row(other).parts.size))

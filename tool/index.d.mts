@@ -61,6 +61,10 @@ export interface EditorType {
   receiver?: EditorType
   suspend?: boolean
 }
+export interface EditorProperty {
+  name:string, anchor:number, annotations:EditorAnnotations, type:EditorType, mutable:boolean,
+  delegate?:{id?:string,parameters?:number,arguments:number,anchor:number}
+}
 export interface EditorClass {
   anchor:number
   name:string
@@ -68,9 +72,16 @@ export interface EditorClass {
   visibility:string
   parameters:string[]
   annotations:EditorAnnotations
-  properties:ReadonlyArray<{
-    name:string, anchor:number, annotations:EditorAnnotations, type:EditorType, mutable:boolean,
-    delegate?:{id?:string,parameters?:number,arguments:number,anchor:number}
+  properties:ReadonlyArray<EditorProperty>
+  /** Additional declaration facts supplied by recent hosts. */
+  bounds?:ReadonlyArray<readonly EditorType[]>
+  nested?:ReadonlyArray<{
+    name:string, anchor:number, annotations:EditorAnnotations, interface:boolean, visibility:string,
+    parameters:string[], properties:ReadonlyArray<EditorProperty>
+  }>
+  methods?:ReadonlyArray<{
+    name:string, anchor:number, annotations:EditorAnnotations, returns:EditorType,
+    arguments:ReadonlyArray<{name:string, type:EditorType, annotations:EditorAnnotations}>
   }>
 }
 export interface EditorCall {

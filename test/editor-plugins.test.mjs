@@ -55,3 +55,15 @@ test("editor output is scoped to source owners and colliding declarations fail",
   assert.throws(()=>create({name:"unsupported",editor:{version:2}}),/Invalid editor provider/)
   assert.deepEqual(create(kvue).config.plugins,["kvue-editor"])
 })
+
+test("scoped declarations and methods expose only their own navigation anchors",async()=>{
+  const owner={anchor:1,package:"demo",properties:[],methods:[{anchor:2}],
+    nested:[{anchor:3,properties:[{anchor:4}]}]}
+  function run(target) {
+    const plugin=provider(()=>({files:[{owner:1,package:"demo",file:"Grid.kt",source:"package demo",
+      classifiers:["Grid"],callables:["show"],origins:{"Scope.row":target,first:2}}]}))
+    return create(plugin).project({classes:[owner],calls:[]}, new AbortController().signal)
+  }
+  assert.equal((await run(4)).files[0].origins["Scope.row"],4)
+  await assert.rejects(run(5),/Invalid editor declaration/)
+})

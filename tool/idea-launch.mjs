@@ -199,6 +199,11 @@ if (mode === "build") {
         writeFileSync(join(project,"src/reexport.ts"),'export { default as Catalog } from "./store.js"; export type { Book as Reading, default as ReadCatalog } from "./store.js"\n')
         writeFileSync(join(project,"src/extra.ts"),'export interface More { readonly isbn: string }\nexport interface Book { readonly edition: string }\n')
       }
+      if (bindings) {
+        const sample=join(root,"integration/fixtures/generic-slot")
+        cpSync(join(sample,"Grid.vue"),join(project,"src/components/Grid.vue"))
+        cpSync(join(sample,"GridUse.kt"),join(project,"src/GridUse.kt"))
+      }
       if (typeSystem) {
         const manifest = join(project,"kotlin.json")
         const options = JSON.parse(read(manifest))

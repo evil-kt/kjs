@@ -65,6 +65,13 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
     return ["self"]
   }
   const flags = t.flags
+  if (options.binding) {
+    if (flags & ts.TypeFlags.TypeParameter) return ["param", t.symbol.name]
+    if (flags & ts.TypeFlags.NonPrimitive) return ["objectBound"]
+    const keys = flags & ts.TypeFlags.Index ? t : t.isIntersection() && t.types.length===2 &&
+      t.types.some(p=>p.flags & ts.TypeFlags.String) && t.types.find(p=>p.flags & ts.TypeFlags.Index)
+    if (keys && keys.type.flags & ts.TypeFlags.TypeParameter) return ["keyof", keys.type.symbol.name]
+  }
   if (kotlinInteger(t)) return ["Int"]
   if (literals && t.isStringLiteral()) return ["text", t.value]
   if (literals && t.isNumberLiteral()) return ["numeric", String(t.value)]
@@ -86,7 +93,10 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
     if (lazy && t.types.length===2 && callbacks.length===1 && callbacks[0].getCallSignatures().length===1) {
       return ["undefinable",project(checker,callbacks[0],rows,origin,options,stack)]
     }
-    const present = t.getNonNullableType()
+    // getNonNullableType(T | undefined) creates T & {}. In a binding
+    // the original type variable must reach the Kotlin call unchanged.
+    const defined = options.binding && t.types.filter(v => !(v.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)))
+    const present = defined?.length === 1 ? defined[0] : t.getNonNullableType()
     if (present !== t) {
       const hasNull = t.types.some(member => member.flags & ts.TypeFlags.Null)
       const undef = t.types.some(member => member.flags & ts.TypeFlags.Undefined)
@@ -312,7 +322,7 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
 // short-lived Program used to inspect the source module.
 export function bindingType(checker, type) {
   const rows = new Map()
-  return projected(project(checker,type,rows,undefined),rows)
+  return projected(project(checker,type,rows,undefined,{binding:true}),rows)
 }
 
 function describe([kind, value, fields]) {

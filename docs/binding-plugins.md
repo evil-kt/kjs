@@ -99,6 +99,7 @@ lowerings: {
 
 - KLIB 保存公开视图中的调用契约和操作名。下游从当前插件找到适配函数，缺少相应实现时调用会报错。Kotlin 专有的 `invoke` 不写成 TS 可调用签名。没有原生值类型信息时，直接导出的组件值保守写为 `unknown`。
 - KLIB 制作者必须为运行时组件提供 npm 子路径，对应 `<包名>/<组件路径>`。集成测试先将 SFC 打成 ESM，再删除上游源码。下游使用 KLIB 完成推断，运行时加载该 ESM。
+- KSP 生成的 `ComponentDefinition<out Grid<*>>` 与普通定义使用相同的 HMR 注册流程。建议将供 JS 直接导入的顶层函数和组件实现放入不同 Kotlin 文件，混合导出还需要通知普通 JS 导入方。
 - 修改模板但保留契约时，开发编译器复用 Kotlin 输出。修改 Props 或事件签名会重新建立受影响环境的编译上下文。失败时保留上一次成功输出。
 - 入口仍须有源码根内的物理文件。`resolveId` 可接收由 TS paths 或 Vite 解析的 `resolved`，返回路径或 `{file, runtime: "virtual:labels/source"}`。后一种形式由物理文件提供 IDE 和 CLI 的类型与更新来源，运行时模块由相应的 Vite 插件加载。TS 和 Vite 别名冲突会报错。
 
@@ -106,9 +107,15 @@ lowerings: {
 
 `overloads` 的每个签名带有 `operation`、可选 `generics` 和参数表。类型变量用 `["param", "T"]` 引用，K2 从实际参数推断类型。`key` 可将 Kotlin 的合法参数名映射到含冒号的 JS 属性，例如 `onUpdateModelValue` 对应 `onUpdate:modelValue`。KLIB 仅保存这些数据。下游自己决定加载哪些适配器。
 
-[泛型组件测试](../integration/bindings.test.mjs)使用 `<script setup lang="ts" generic="T">`，从 `book: T` 推断 `onSelect` 的载荷。`defineModel<string>` 提供模型值与更新事件，`defineSlots` 的单个作用域参数映射到返回 `RenderFun` 的插槽回调。`defineExpose` 的公开对象通过可空的 `onExpose` 实例回调访问，卸载时接收 null。Kotlin 示例继续调用现有 KVUE 运行时，未修改 KVUE 项目。
+[泛型组件测试](../integration/bindings.test.mjs)从 `book: T` 推断 `onSelect` 的载荷，检查 `defineModel` 的更新事件、`defineExpose` 的可空实例及 `defineSlots` 的回调。每次调用由 K2 独立推断。组合后的作用域仍保留类型变量，`row: T`、`meta: { current: T }` 和 `previous?: T` 分别得到本次调用的行类型、嵌套行类型和可空行类型。
 
-目前适合类型式 Props、固定元组事件、直接泛型变量及数组、简单约束、可独立分析的暴露对象和单个具体插槽作用域。组合宏、嵌套条件泛型和完整模板检查仍需要 Vue 工具。
+[Grid.vue](../integration/fixtures/generic-slot/Grid.vue) 与 [GridUse.kt](../integration/fixtures/generic-slot/GridUse.kt) 是 CLI 和 IDEA 的共用输入。组件约束为 `T extends { readonly id: number }`。传入含 `id`、`isbn` 的原生 `ArrayList` 后，`cell.item` 和 `cell.previous` 只暴露这两个业务字段，`rowKey = "title"` 在字符串处报告 TS2322。缺少 `id` 的行报告 TS2344。
+
+- 绑定插件通过 `project(checker, type)` 保留嵌套的 `param`。FIR 端从契约创建[泛型记录](../compiler/fir/BindingRecords.kt)，K2 为每次调用替换实际类型。运行时直接使用原插槽对象，KLIB 只需保存原契约。没有为每种行生成额外的 Kotlin 源文件。
+- 结构约束在 K2 推断之后检查。`keyof T` 目前检查可枚举字段的字符串字面量。运行时计算的字符串仍需调用方保证合法。只有一个必填只读数组参数时，原生集合模式还接受 `ArrayList<T>`，不进行复制。
+- 对声明了相关注解的编辑器插件，[EditorClass](../tool/index.d.mts) 还可提供类型参数上界、方法与带注解的直接嵌套类。嵌套类的普通属性也带有类型和导航锚点，按 `类名.字段名` 查找来源可区分不同插槽的同名字段。旧版宿主可能缺少这些字段。
+
+当前示例适用于类型式 Props、固定元组事件、泛型变量、数组、可独立分析的暴露对象和单个作用域参数。任意条件类型、复杂依赖约束和完整模板检查仍需要 Vue 工具。
 
 ## 验证
 
