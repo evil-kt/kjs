@@ -4,7 +4,7 @@ import ts from "typescript"
 import { checkDiagnostics } from "../lib/bindings.js"
 
 export const lockInputs = root => ["package-lock.json","npm-shrinkwrap.json","node_modules/.package-lock.json",
-  "pnpm-lock.yaml","yarn.lock","bun.lock"].map(name=>join(root,name))
+  "pnpm-lock.yaml","yarn.lock","bun.lock","bun.lockb","deno.lock","deno.json","deno.jsonc"].map(name=>join(root,name))
 
 // Resolve npm exports twice. Declaration branches may intentionally point
 // elsewhere, but all hosts sharing one Kotlin environment need one JS entry.

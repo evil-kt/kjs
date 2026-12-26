@@ -417,10 +417,11 @@ export function developmentCompiler(root, env, watch) {
   }
 
   let resolvedAliases
-  async function build({ force = false, timestamp, aliases } = {}) {
+  async function build({ force = false, timestamp, aliases, recheck = false } = {}) {
     if (aliases !== undefined) resolvedAliases = aliases
     const start = performance.now()
     const p = projectAt(root, { dev: true, env, aliases:resolvedAliases })
+    p.watch=watch
     for (const dep of p.dependencies) await compileEnvironment(dependencyProject(dep),false,watch)
     if (!p.hmr) return compileEnvironment(p, force, watch)
     await provisionLibraries(p.tools)
@@ -430,7 +431,7 @@ export function developmentCompiler(root, env, watch) {
     const sameImports = s && s.p.api === p.api && s.p.imports.key === p.imports.key && !force
     const reuseApi = sameImports && !s.api.refs?.length && s.scriptsHash === scriptsHash
     const api = reuseApi ? s.api : projectApi(p, p.perFile && sameImports ? s.api : undefined,{watch})
-    if (watch && reuseApi && p.dependencies.length) {
+    if (watch && reuseApi) {
       watch(api.inputs)
       watch(api.context.snapshotInputs)
     }
@@ -442,7 +443,8 @@ export function developmentCompiler(root, env, watch) {
       await close()
       s = null
     }
-    if (s && s.scriptsHash !== scriptsHash) {
+    if (s && (s.scriptsHash !== scriptsHash || recheck)) {
+      if (recheck) s.tsCheck={}
       // If both sides changed, the old .d.mts may be incompatible with the
       // new TS caller. Check them as a pair once K2 has produced the new ABI.
       s.checkScripts = p.perFile && (key !== s.key || !!s.held)

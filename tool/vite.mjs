@@ -1,8 +1,8 @@
 import { normalizePath } from "vite"
-import { readFileSync, realpathSync, statSync } from "node:fs"
+import { readFileSync, realpathSync, statSync, watchFile, unwatchFile } from "node:fs"
 import { basename, join, relative } from "node:path"
 import { compile, developmentSession } from "./index.mjs"
-import { environmentsAt, matches, selectProject, sources } from "./project.mjs"
+import { environmentsAt, matches, selectProject, sources, isGenerated } from "./project.mjs"
 import { componentExports, componentModule, factoryModule } from "./file-modules.mjs"
 import { kotlinImports, importError } from "./imports.mjs"
 import { diagnostics } from "./diagnostics.mjs"
@@ -109,12 +109,33 @@ export function kotlinJs(options = {}) {
   const ready = new Set(), lastStats = new Map()
   const sessions = new Map(), builds = new Map()
   const typeInputs = new Map(), failedInputs = new Map()
-  let watcher
+  let watcher, configurationError=false
+  // Vite ignores node_modules by default. Observe just the manifests and
+  // declarations actually used by this graph, never the entire package tree.
+  const polled=new Map()
+  function observe(paths) {
+    if (!watcher) return
+    for (const path of paths) {
+      const file=normalizePath(path)
+      if (graph.some(p=>isGenerated(p,file))) continue
+      if (!file.includes("/node_modules/")) {
+        watcher.add(file)
+        continue
+      }
+      if (polled.has(file) || file.includes("/node_modules/@evil-kt/stdlib/")) continue
+      const listener=(next,old)=>{
+        if (next.ctimeMs!==old.ctimeMs || next.ino!==old.ino)
+          watcher?.emit(!next.ino?"unlink":!old.ino?"add":"change",file)
+      }
+      polled.set(file,listener)
+      watchFile(file,{interval:450,persistent:false},listener)
+    }
+  }
   const localModules = new Map()
   const files = new Map(), factories = new Map(), perFile = new Map()
   const adapters = new Map(), registrations = new Map()
   let tail = Promise.resolve()
-  function rebuild(p, force, timestamp) {
+  function rebuild(p, force, timestamp, recheck = false) {
     if (!["library", "application"].includes(p.kind)) throw new Error("No JS output in " + p.name)
     const next = tail.then(async () => {
       let result
@@ -122,7 +143,7 @@ export function kotlinJs(options = {}) {
       if (!p.hmr || options.incremental === false) result = await compile(p.root, { force, dev: p.hmr, env: p.name, aliases, watchInputs: dev })
       else {
         if (!sessions.has(p.name)) sessions.set(p.name, developmentSession(p.root, p.name))
-        result = await sessions.get(p.name).build({ force, timestamp, aliases })
+        result = await sessions.get(p.name).build({ force, timestamp, aliases, recheck })
       }
       if (p.perFile && (!adapters.has(p) || result.graph || result.layout || (result.changed && !result.update))) {
         const manifest = JSON.parse(readFileSync(join(p.output,"kt-modules.json"),"utf8"))
@@ -146,8 +167,8 @@ export function kotlinJs(options = {}) {
       failedInputs.delete(p)
       if (result.typeInputs) {
         const inputs = result.typeInputs.map(normalizePath)
-        typeInputs.set(p,new Set(inputs))
-        watcher?.add(inputs)
+        typeInputs.set(p,new Set([...typeInputs.get(p) ?? [], ...inputs]))
+        observe(inputs)
       }
       ready.add(p)
       if (result.stats) lastStats.set(p,result.stats)
@@ -160,7 +181,7 @@ export function kotlinJs(options = {}) {
       if (dev && error.typeInputs?.length) {
         const files = error.typeInputs.map(normalizePath)
         failedInputs.set(p,new Set(files))
-        watcher?.add(files)
+        observe(files)
       }
       if (dev) issues.report(p,error)
       if (builds.get(p) === next) {
@@ -171,6 +192,47 @@ export function kotlinJs(options = {}) {
     })
     tail = next.catch(() => {})
     return next
+  }
+  let refreshing
+  async function reset() {
+    await tail
+    for (const [file,listener] of polled) unwatchFile(file,listener)
+    polled.clear()
+    configurationError=false
+    await Promise.all([...sessions.values()].map(session => session.close()))
+    sessions.clear()
+    builds.clear()
+    files.clear()
+    factories.clear()
+    perFile.clear()
+    adapters.clear()
+    localModules.clear()
+    typeInputs.clear()
+    failedInputs.clear()
+    registrations.clear()
+    ready.clear()
+    lastStats.clear()
+  }
+  async function refresh(server) {
+    // Keep Vite and its socket alive while replacing the Kotlin graph. A
+    // malformed edit must not destroy the server needed for recovery.
+    let next, selected
+    try {
+      next=environmentsAt(main.root,{dev:true})
+      selected=selectProject(next,options.env)
+    } catch(error) {
+      configurationError=true
+      issues.report(main,error)
+      return
+    }
+    await reset()
+    for (const p of graph) issues.recovered(p)
+    graph=next
+    main=selected
+    observe(graph.flatMap(p=>[...p.roots,...p.watches]))
+    try { await rebuild(main,false) } catch { return }
+    server.moduleGraph.invalidateAll()
+    server.ws.send({type:"full-reload"})
   }
   const relevant = (p, file) => [p, ...p.dependencies].some(item =>
     file.endsWith(".kt") ? matches(item, file) : item.api === file ||
@@ -217,20 +279,9 @@ export function kotlinJs(options = {}) {
       },
     },
     async closeBundle() {
-      await tail
-      await Promise.all([...sessions.values()].map(session => session.close()))
-      sessions.clear()
-      builds.clear()
-      files.clear()
-      factories.clear()
-      perFile.clear()
-      adapters.clear()
-      localModules.clear()
-      typeInputs.clear()
-      failedInputs.clear()
-      registrations.clear()
-      ready.clear()
-      lastStats.clear()
+      await refreshing
+      await reset()
+      watcher=undefined
       issues.clear()
     },
     async resolveId(id, importer) {
@@ -311,13 +362,16 @@ export function kotlinJs(options = {}) {
           console.log("[kjs] " + mode + " Vite → Vue DOM → ack " + (Date.now() - timestamp) + " ms")
         }
       })
-      server.watcher.add(graph.flatMap(p => [...p.roots, ...p.watches]))
+      observe(graph.flatMap(p => [...p.roots, ...p.watches]))
     },
     async hotUpdate({ type, file, server, modules, timestamp }) {
       if (this.environment.name !== "client") return
       const moduleGraph = this.environment.moduleGraph
-      if (graph.some(p => p.watches.includes(file))) {
-        await server.restart()
+      await refreshing
+      if (graph.some(p=>isGenerated(p,file))) return
+      if (graph.some(p => p.watches.includes(file)) || configurationError && file.endsWith(".json")) {
+        refreshing=refresh(server)
+        try { await refreshing } finally { refreshing=undefined }
         return []
       }
       if (!/\.(kt|m?[jt]sx?)$/.test(file)) {
@@ -336,7 +390,7 @@ export function kotlinJs(options = {}) {
         if (!relevant(p, file)) continue
         const first = !ready.has(p)
         let result
-        try { result = await rebuild(p, false, timestamp) }
+        try { result = await rebuild(p, false, timestamp, !file.endsWith(".kt") && typeInputs.get(p)?.has(file)) }
         catch { return [] } // keep the previous graph and the running application
         const { changed, changedModules = [], removedModules = [], update, graph:reset } = result
         if (first) {

@@ -13,7 +13,7 @@ import { compileWithInference } from "./compiler.mjs"
 import { projectionLibraries } from "./klib.mjs"
 import { processKotlin } from "./ksp.mjs"
 import { componentBridge, componentRevision } from "./hmr.mjs"
-import { environmentsAt, selectProject, sources, importSources } from "./project.mjs"
+import { environmentsAt, selectProject, sources, importSources, isGenerated } from "./project.mjs"
 
 export function checkTS(project, scripts, types, api, cache) {
   if (!scripts.length) return
@@ -48,6 +48,8 @@ export function checkTS(project, scripts, types, api, cache) {
   }
   const program = ts.createProgram([...new Set([...scripts,...roots])],options,host,old)
   host.getSourceFile = load
+  if (project.watch) project.watch(program.getSourceFiles().filter(f=>!program.isSourceFileDefaultLibrary(f) &&
+    !isGenerated(project,f.fileName)).map(f=>f.fileName))
   const related=(api.refs ?? []).map(d=>d.source+" ↔ "+d.file+":"+d.line+":"+d.column+" ("+d.fqn+")")
   const details=related.length ? "\n"+[...new Set(related)].join("\n") : ""
   checkDiagnostics("TypeScript check failed"+details, ts.getPreEmitDiagnostics(program))
@@ -81,7 +83,7 @@ export function fingerprint(project, kotlin, api) {
   add(JSON.stringify(project.tools))
   add(nativeKey)
   for (const file of Object.values(project.imports?.sidecars ?? {})) add(readFileSync(file))
-  for (const file of new Set([project.manifest, ...api.inputs, ...project.platform.sources, ...project.tools.moduleLibraries,
+  for (const file of new Set([project.manifest, ...api.inputs, ...project.platform.sources, ...project.watches.filter(file=>file.endsWith(".jar")), ...project.tools.moduleLibraries,
     ...project.tools.platformLibraries.map(lib=>lib.path), ...project.tools.packages.flatMap(pkg=>pkg.libraries.map(lib=>lib.path)),
     ...typeContext(project).snapshotInputs])) {
     add(file)
@@ -287,6 +289,7 @@ export function dependencyProject(p) {
 }
 
 export async function compileEnvironment(p, force = false, watch, emit = true) {
+  p.watch = watch
   // JS bindings can import the standard library on the very first build.
   await provisionLibraries(p.tools)
   const { kotlin, scripts } = importSources(p)
