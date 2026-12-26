@@ -6,6 +6,9 @@ import com.google.gson.JsonPrimitive
 import org.jetbrains.kotlin.analysis.api.fir.types.KaFirType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 
+internal fun KaType.hasEditorView() =
+    (this as? KaFirType)?.coneType?.attributes?.get(TsView::class)!=null
+
 // A draft can expose a projected row (including under Promise) without
 // recompiling the module. Only read in-memory rows and local declarations.
 // No checker call is allowed from a K2 read action.

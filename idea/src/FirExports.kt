@@ -122,7 +122,7 @@ internal class FirExports(private val unit:LiveUnit, private val destinations: M
                     asyncResult(nested(t.returnType), t.isSuspend,t.returnType is KaTypeParameterType)
             }
             is KaClassType -> {
-                val fq = t.classId.asSingleFqName().asString()
+                val fq = if (t.hasEditorView()) "dev.kjs.jsinfer" else t.classId.asSingleFqName().asString()
                 when (fq) {
                     "kotlin.Byte","kotlin.Short","kotlin.Int","kotlin.Float","kotlin.Double","kotlin.Number" -> "number"
                     "kotlin.String" -> "string"

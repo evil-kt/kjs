@@ -18,6 +18,7 @@ import { globSync } from "tinyglobby"
 import { startInference } from "./service.mjs"
 import { startNavigation } from "./idea-navigation.mjs"
 import { documentAdapters, sourceProvider } from "./idea-references.mjs"
+import { packageName } from "../lib/bindings.js"
 import { referenceChannel } from "./idea-queries.mjs"
 
 // A file with no exports has no exporter in K2JS's manifest. Give it an
@@ -112,6 +113,23 @@ export async function openIdeaProject(root, send, additions, messages) {
       const generated = join(next, sub, "kotlin")
       mkdirSync(generated, { recursive: true })
       cpSync(join(scratch, "bindings"), join(generated, "bindings"), { recursive: true })
+      // A stock K2 session refines return types at calls, but cannot
+      // intercept member lookup on a binary-annotated external val. Route
+      // only the IDE copy through a private getter. Keep real KSP, IR and
+      // reverse declaration inputs untouched in scratch.
+      if (process.env.KJS_IDEA_STOCK==="1" && api.bindings?.length) {
+        for (const route of p.imports.entries.filter(e=>e.loader)) {
+          const symbols=api.bindings.filter(s=>s.alias===route.alias)
+          if (!symbols.length) continue
+          const lines=["package "+route.kotlin,""]
+          for (const [index,symbol] of symbols.entries()) {
+            const ref="__kjsView_"+route.alias+"_"+index
+            lines.push('private external fun '+ref+'(): @dev.kjs.JsView("'+symbol.view+'") dev.kjs.jsinfer',
+              "val "+packageName(symbol.export)+" get() = "+ref+"()")
+          }
+          writeFileSync(join(generated,"bindings/Npm_"+route.alias+".kt"),lines.join("\n")+"\n")
+        }
+      }
       if (components.length) cpSync(join(scratch, "generated"), join(generated, "components"), { recursive: true })
       const types = join(sub, basename(p.types))
       const routes = new Map(p.imports.entries.map(e=>[e.alias,e]))

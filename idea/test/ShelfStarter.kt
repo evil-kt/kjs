@@ -49,6 +49,12 @@ class ShelfStarter : ModernApplicationStarter() {
     override suspend fun start(args: List<String>) {
         try {
             val root = File(args.last()).canonicalFile
+            if (java.lang.Boolean.getBoolean("kjs.stock")) {
+                check(!IdeaHooks.install())
+                check(PluginManagerCore.getPlugin(PluginId.getId("com.IceCreamQAQ.KVUE.idea"))==null)
+                check(PluginManagerCore.getPlugin(PluginId.getId("org.kvue.idea"))==null)
+                println("[stock] no K2 overlay or KVUE IDEA plugin")
+            }
             check(root.name.startsWith("shelf-") && !File(root, ".idea").exists())
             println("[shelf] importing clean project $root")
             check(PluginManagerCore.isDisabled(PluginId.getId("com.intellij.gradle")))

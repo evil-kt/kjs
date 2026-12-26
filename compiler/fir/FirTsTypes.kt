@@ -63,12 +63,17 @@ internal fun FirSession.tsTypes() = extensionService.declarationGenerators.filte
 // Fields and methods are created only when the receiver scope is queried.
 internal class FirTsTypes(session: FirSession, private val registrar: QueryRegistrar) : FirDeclarationGenerationExtension(session) {
     val projection get() = registrar.client(session)?.projection
+    private val views by lazy { registrar.viewFactory(session) }
 
     fun restore(ref: FirTypeRef): ConeKotlinType? {
         val t = (ref as? FirResolvedTypeRef)?.coneType as? ConeClassLikeType ?: return null
-        if (t.classId != inferId || t.attributes[TsView::class] != null) return null
+        if (t.classId != inferId || (views==null && t.attributes[TsView::class] != null)) return null
         val key = t.viewKey() ?: return null
         val registry = projection ?: return null
+        if (views!=null) {
+            val restored=type(TsType("shape",key),registry)
+            return if (t.isMarkedNullable) restored.withNullability(true,session.typeContext) else restored
+        }
         return t.withAttributes(t.attributes.add(TsView(key,registry)))
     }
 
@@ -104,8 +109,9 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
             .constructClassLikeType(t.parts.map { type(it, registry) }.toTypedArray(), false)
         "kotlin" -> ClassId.topLevel(FqName(t.text)).constructClassLikeType(emptyArray(),false)
         "shape" -> {
-            val base = inferId.constructClassLikeType(emptyArray(),false)
-            val attrs = base.attributes.add(TsView(t.text,registry))
+            val view=TsView(t.text,registry)
+            val base = views?.invoke(view) ?: inferId.constructClassLikeType(emptyArray(),false)
+            val attrs = base.attributes.add(view)
             base.withAttributes(t.initializer?.let { attrs.add(JsEvidence(it)) } ?: attrs)
         }
         else -> error("Unexpected TS projection: " + t.kind)

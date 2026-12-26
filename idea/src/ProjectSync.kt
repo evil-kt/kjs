@@ -57,10 +57,10 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 class ProjectRegistrar : QueryRegistrar() {
-    private val enabled = IdeaHooks.install()
+    private val hooks = IdeaHooks.install()
+    internal override fun viewFactory(session:FirSession) = if (hooks) null else EditorViews(session)
 
     internal override fun client(session: FirSession): Inference? {
-        if (!enabled) return null
         val source = session as? LLFirSession ?: return null
         val project = source.project
         if (project.isDisposed) return null
@@ -338,7 +338,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
         val pkg = manifest(root)
         if (!isProject(root)) return
-        check(IdeaHooks.install()) { "This kjs version requires the FIR runtime. Launch the project with npx kjs idea." }
+        val patched = IdeaHooks.install()
+        if (!patched) log.info("kjs using stock Kotlin plugin")
         val tool = "@evil-kt/kjs"
         val dependencies = listOf("dependencies","devDependencies","optionalDependencies")
             .mapNotNull { pkg.getAsJsonObject(it) }
@@ -361,6 +362,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             environment()["KJS_OFFLINE"] = "1"
             environment()["KJS_IDEA_NAVIGATION"] = "1"
             environment()["KJS_IDEA_REFERENCES"] = "1"
+            environment()["KJS_IDEA_STOCK"] = if (patched) "0" else "1"
             environment().remove("KJS_IDEA_IMPORTS")
             if (extra.isNotEmpty()) environment()["KJS_IDEA_IMPORTS"] = "1"
             (requestedEnvironment ?: PropertiesComponent.getInstance(project).getValue(ENV_KEY))

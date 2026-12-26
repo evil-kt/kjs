@@ -65,6 +65,7 @@ class QueryCliRegistrar : CompilerPluginRegistrar() {
 
 open class QueryRegistrar : FirExtensionRegistrar() {
     internal open fun client(session: FirSession): Inference? = Inference.cli
+    internal open fun viewFactory(session:FirSession): ((TsView) -> ConeClassLikeType)? = null
 
     override fun ExtensionRegistrarContext.configurePlugin() {
         +{ session: FirSession -> FirTsTypes(session, this@QueryRegistrar) }

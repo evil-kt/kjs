@@ -11,12 +11,14 @@ const info = JSON.parse(readFileSync(join(installedHome, mac ? "Resources/produc
 if (!info.buildNumber.startsWith("263.")) throw new Error("Set IDEA_HOME to the IDEA 2026.3 installation")
 const command = process.argv[2] ?? "build"
 const mode = ({"test-fir-klib":"test", "run-fir-klib":"run-klib"})[command] ?? command
-const arg = process.argv[3]
+const stock = process.argv.includes("--stock") || process.env.KJS_IDEA_STOCK==="1"
+const arg = process.argv[3] === "--stock" ? undefined : process.argv[3]
 const prepareOnly = arg === "--prepare" || process.argv.includes("--prepare")
 const path = arg === "--prepare" ? undefined : arg
 const { sandboxHome } = await import("./idea-home.mjs")
 const { cacheRoot } = await import("../lib/toolchain.js")
-const home = mode === "build" ? installedHome : await sandboxHome(resolve(installedHome),info.buildNumber)
+const home = mode === "build" || stock ? resolve(installedHome) : await sandboxHome(resolve(installedHome),info.buildNumber)
+if (stock) console.log("[idea] stock IDEA and bundled Kotlin",home)
 const javaHome = join(home, "jbr", mac ? "Contents/Home" : "")
 const java = join(javaHome, "bin/java")
 const kotlinHome = join(home, "plugins/Kotlin/kotlinc")
@@ -37,11 +39,12 @@ const typeSystem = mode === "run-types" || mode === "test" && process.env.KJS_TE
 const klib = command === "test-fir-klib" || mode === "run-klib" || test && process.env.KJS_TEST_KLIB === "1"
 const pkg = JSON.parse(readFileSync(join(root, "package.json")))
 const workspace = query ? mode+"-"+query : test && klib ? "klib" : test && typeSystem ? "types" : jso ? "jso" : environments ? "environments" : mode
-const work = mode === "idea" ? join(cacheRoot,"idea","workspace-"+info.buildNumber+"-"+pkg.version) : join(root, ".kjs/idea-" + workspace)
+const variant = stock ? "-stock" : ""
+const work = mode === "idea" ? join(cacheRoot,"idea","workspace-"+info.buildNumber+"-"+pkg.version+variant) : join(root, ".kjs/idea-" + workspace+variant)
 const sandbox = join(work, "sandbox")
 const classes = join(work, "classes")
 const plugin = join(sandbox, "plugins/kjs")
-const release = join(root, "release", "kjs-idea-" + pkg.version + ".zip")
+const release = join(root, "release", stock ? "stock-idea" : "", "kjs-idea-" + pkg.version + ".zip")
 const read = f => readFileSync(f, "utf8")
 function invoke(exe, args, options = {}) {
   const result = spawnSync(exe, args, { cwd: root, stdio: "inherit", ...options })
@@ -241,6 +244,7 @@ fun invalid() = choose(false)
     "-Dide.no.platform.update=true", "-Dsplash=false","-Dfile.encoding=UTF-8",
     "-Djava.nio.file.spi.DefaultFileSystemProvider=com.intellij.platform.core.nio.fs.MultiRoutingFileSystemProvider",
     ...(test ? ["-Djava.awt.headless=true"] : []),
+    ...(stock ? ["-Dkjs.stock=true"] : []),
     ...(live && process.env.KJS_LIVE_CONTROL==="1" ? ["-Dtypescript.service.geterr.delayMs=0"] : []),
     "-cp", launch.bootClassPathJarNames.map(n=>join(home,"lib",n)).join(delimiter),launch.mainClass,
     ...(test ? ["kjsImportTest"] : []), project]

@@ -272,6 +272,7 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
         "kotlin.Nothing" -> TsType(if (!type.isMarkedNullable) "never" else if (undefined != null) "undefined" else "null")
         "kotlin.Any" -> TsType("unknown")
         else -> when {
+            type?.attributes?.get(TsView::class)!=null -> TsType("shape",checkNotNull(type.viewKey()))
             id?.packageFqName?.asString() == LEGACY_PROJECTIONS -> TsType("shape", id.shortClassName.asString())
             name!=null && suspendCallableName.matches(name) -> {
                 val args = type.typeArguments.map { typed(it.type,session) }
