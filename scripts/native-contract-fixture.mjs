@@ -26,6 +26,7 @@ export async function nativeContractFixture(dir,{legacy=false}={}) {
 package platform
 external interface Cell<T> { var value: T }
 @JsName("ref") external fun <T> create(value: T): Cell<T>
+external fun <T> shallowRef(value: T): Cell<T>
 external fun <T: Any> reactive(target: T): T
 external fun <T: Any> shallowReactive(target: T): T
 @JsName("toRaw") external fun <T> original(input: T): T
@@ -52,6 +53,9 @@ class ReadHandle<T>(val raw: platform.Cell<T>) {
     val value: T get() = raw.value
 }
 fun readHandle(input:Int) = ReadHandle(platform.create(input))
+
+@JsSignature("typeof import('vue').shallowRef")
+fun <T> hold(value: T): Handle<T> = Handle(platform.shallowRef(value))
 
 @JsSignature("typeof import('vue').ref")
 fun <T> wrap(value: T): Handle<T> = Handle(platform.create(value))
@@ -90,6 +94,34 @@ import bridge.shallow
 import bridge.original as unwrap
 
 class Box<T>(val entry: T)
+private typealias Wrap<T> = Handle<T>
+private enum class Section { Home, List }
+private class Query<T>(initial: T) {
+    var value by bridge.hold(initial)
+}
+private fun <T> forwardCell(value:T): Wrap<T> = bridge.hold(value)
+private fun <T> nullableCell(value: T?): Handle<T?> = bridge.hold<T?>(value)
+private fun <T> send(value:T): T {
+    val q = Query(value)
+    val box = Box(forwardCell(q.value))
+    q.value = box.entry.value
+    return q.value
+}
+fun opaqueViews(): String {
+    var calls = 0
+    fun initial(): Section { calls++; return Section.Home }
+    val first = bridge.hold(initial())
+    var section by first
+    check(section === Section.Home && calls == 1)
+    section = Section.List
+    check(first.value === Section.List)
+    val empty = Query<Section?>(null)
+    empty.value = send(section)
+    check(empty.value === Section.List)
+    empty.value = null
+    check(nullableCell<Section>(empty.value).value == null)
+    return first.value.name
+}
 class Member(val handle: Handle<Int>) {
     var calls = 0
     private fun select(): Handle<Int> { calls++; return handle }

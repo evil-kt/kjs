@@ -1,5 +1,56 @@
 package dev.kjs.query
 
+// Only the parameter side needs solving when FIR already has a declared
+// carrier<T>. Keep zero-argument overloads out, but never guess between
+// competing one-argument signatures or discard a generic constraint.
+internal fun TypePlan.acceptsOpaqueInput(carrier: TsType): Boolean {
+    val signatures = bindings["__signature"]?.parts ?: return false
+    if (signatures.any { it.kind != "signature" }) return false
+    val signature = signatures.singleOrNull { it[1].parts.isNotEmpty() } ?: return false
+    val parameter = signature[1].parts.singleOrNull() ?: return false
+    val variable = signature[0].parts.singleOrNull() ?: return false
+    val input = TsType("param",variable.text)
+    if (parameter.kind != "required" || parameter.only != input || variable[0] != TsType.missing) return false
+
+    // Check the payload in every branch without deciding a conditional
+    // against a fabricated shape. An identity arm is valid only behind a
+    // test for the carrier itself. Inspect aliases with a bounded budget.
+    val field = carrier[1][0]
+    var fuel = 48
+    val guards = mutableSetOf<String>()
+    val wrappers = mutableSetOf<String>()
+    fun forwards(t: TsType, guard: String?): Boolean {
+        if (--fuel < 0) return false
+        return when (t.kind) {
+            "param" -> {
+                if (guard == null || t != input) return false
+                guards.add(guard)
+                true
+            }
+            "ref" -> {
+                val target = body(t)
+                val valid = forwards(target, guard)
+                if (valid && target.kind in setOf("tagged","record")) wrappers.add(t.text)
+                valid
+            }
+            "if" -> {
+                val key = if (t[0] == input && t[1].kind == "ref") t[1].text else guard
+                forwards(t[2], key) && forwards(t[3], guard)
+            }
+            "intersection" -> t.parts.filterNot {
+                it.kind == "tagged" && it[0] == TsType("record") && it.parts.drop(1).all { brand -> brand.optionalBrand() }
+            }.singleOrNull()?.let { forwards(it, guard) } == true
+            "tagged" -> forwards(t[0], guard)
+            "record" -> t.parts.any { p ->
+                p.text == field.text && p.kind in setOf("val","var") && p[0] == input &&
+                    (field[0].kind != "var" || p.kind == "var" && (p.parts.getOrNull(1) ?: p[0]) == input)
+            }
+            else -> false
+        }
+    }
+    return try { forwards(signature[2], null) && wrappers.containsAll(guards) } catch (_: NoRule) { false }
+}
+
 // Only decide a call when every competing overload can be ruled out. Keeping
 // "maybe" separate is important for the error and dynamic fallback policies.
 internal class LocalCalls(

@@ -143,7 +143,7 @@ internal class TypeSnapshot(endpoint: String) {
 // modules and snapshots each own a separate Inference instance.
 internal data class CallSite(val file: String = "", val start: Int = -1, val end: Int = -1)
 internal data class Binding(val name: String, val signature: String? = null, val declaration: String = name,
-                           val dynamicResult: Boolean = false)
+                           val dynamicResult: Boolean = false, val declaredCarrier: TsType? = null)
 internal data class TypeCall(val binding: Binding, val arguments: List<TsType>, val typeArguments: List<TsType> = emptyList())
 internal data class Query(val environment: String, val call: TypeCall, val site: CallSite)
 

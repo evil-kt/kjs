@@ -91,6 +91,16 @@ open class QueryRegistrar() : FirExtensionRegistrar() {
 private val signatureId = ClassId.topLevel(FqName("dev.kjs.JsSignature"))
 private val projectionId = ClassId.topLevel(FqName("dev.kjs.JsProjection"))
 
+// A concrete Kotlin carrier already owns substitution and delegate access.
+// Require the very same type parameter, not just equal parameter names.
+private fun FirNamedFunctionSymbol.forwardedCarrier(result: ConeKotlinType?, session: FirSession): TsType? {
+    val parameter = valueParameterSymbols.singleOrNull()?.resolvedReturnType as? ConeTypeParameterType ?: return null
+    if (parameter.isMarkedNullable || result == null || result.isMarkedNullable ||
+        result.typeArguments.singleOrNull()?.type != parameter) return null
+    val carrier = result.nativeType(session)?.takeIf { it.property.isNotEmpty() } ?: return null
+    return carrier.application(listOf(TsType("input","0")))
+}
+
 private fun FirNamedFunctionSymbol.resultCarrier(binding: Binding, session: FirSession): NativeResult? {
     if (binding.signature?.trimStart()?.startsWith("typeof ") != true ||
         (resolvedReturnType !is ConeDynamicType && resolvedReturnType.classId != inferId)) return null
@@ -142,7 +152,7 @@ private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: Query
             // Older inline call signatures still refine dynamic / jsinfer only.
             if (result is ConeDynamicType || result?.classId == inferId || contract.trimStart().startsWith("typeof "))
                 return Binding(name.asString(), contract, callableId.asSingleFqName().asString(),
-                    dynamicResult = result is ConeDynamicType)
+                    dynamicResult = result is ConeDynamicType, declaredCarrier = forwardedCarrier(result, session))
         }
     }
     val target = when {
