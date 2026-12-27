@@ -16,6 +16,11 @@ export function npmBindingFixture(put) {
       return {overloads:[
         {operation:"show",parameters:[{name:"text",type:["string",""]},{name:"total",optional:true,type:["number",""]}]},
         {operation:"show",generics:[{name:"T"}],parameters:[{name:"item",type:["param","T"]},
+          {name:"items",type:["readonlyArray","",["param","T"]],optional:true},
+          {name:"format",type:["function","",["param","T"],["string",""]]}]},
+        {operation:"show",generics:[{name:"T"}],parameters:[
+          {name:"entries",type:["readonlyArray","",["record","",["val","value",["param","T"]],["val","label",["string",""]]]]},
+          {name:"item",type:["param","T"]},
           {name:"format",type:["function","",["param","T"],["string",""]]}]}
       ]}
     },
@@ -44,6 +49,9 @@ private class Book(val name:String)
 fun original():dynamic = pass(Default)
 fun run():String {
     val alias = pass(Label)
+    val entries = arrayOf(dev.kjs.jsObject("value" to "K", "label" to "Key"))
+    check(alias(entries=entries, item="K", format={ it.lowercase() })=="@k")
+    check(alias(items=arrayListOf("K"), item="K", format={ it.lowercase() })=="@k")
     return alias.prefix + alias(item=Book("Ada"), format={ up(it.name) }) +
         Other(text="!", total=pass(2)) + Legacy(text="old")
 }`
