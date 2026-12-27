@@ -235,7 +235,7 @@ fun invalid() = choose(false)
       if (candidate) cpSync(resolve(candidate),join(temp,pkg.name.slice(1).replace("/", "-")+"-"+pkg.version+".tgz"))
       else invoke("npm", ["pack", "--silent", "--pack-destination", temp])
       const sample = JSON.parse(read(join(demo, "package.json")))
-      if (jso) {
+      if (jso || live) {
         const {nativeContractFixture,nativeProbe}=await import("../scripts/native-contract-fixture.mjs")
         const lib=await nativeContractFixture(join(temp,"plain"))
         const dir=join(temp,"native-bridge")
@@ -243,7 +243,7 @@ fun invalid() = choose(false)
         cpSync(lib,join(dir,"klib/bridge.klib"))
         const config=join(project,"kotlin.json")
         writeFileSync(config,JSON.stringify({...JSON.parse(read(config)),localKlibs:["../native-bridge/klib"]}))
-        writeFileSync(join(project,"src/Native.kt"),nativeProbe)
+        if (jso) writeFileSync(join(project,"src/Native.kt"),nativeProbe)
       }
       if (editorDemo) {
         cpSync(join(root,"examples/kvue-editor"),join(project,"editor"),{recursive:true})

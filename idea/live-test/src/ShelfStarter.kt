@@ -316,6 +316,66 @@ class ShelfStarter : ModernApplicationStarter() {
                 println("[live] coroutine exports, generic resolution, projected fields and undo passed")
             }
 
+            suspend fun verifyNativeEdits() {
+                val writable = original + """
+
+                    fun draftCount() = bridge.wrap(bridge.wrap(1))
+                    class State(val count: bridge.Handle<Int>)
+                    fun draftState() = bridge.deep(State(draftCount()))
+                """.trimIndent()+"\n"
+                val usage = originalTS + """
+
+                    const reference = fromModule.draftCount()
+                    const good: number = reference.value
+                    const bad: string = reference.value
+                    reference.value = 3
+                    const nativeField: number = fromModule.draftState().count
+                    fromModule.draftState().count.value
+                """.trimIndent()+"\n"
+                suspend fun update(text:String) = withContext(Dispatchers.EDT) {
+                    WriteCommandAction.runWriteCommandAction(project) { editor.document.setText(text) }
+                    pm.commitDocument(editor.document)
+                }
+                try {
+                    edit(writable)
+                    awaitUpdate()
+                    check("draftCount" in complete("fromModule")) { live.failure.orEmpty() }
+                    update(usage)
+                    check("value" in complete("reference"))
+                    diagnostics("native reference") { ds ->
+                        ds.any { (it.startsWith("TS2339") || it.startsWith("TS2551")) && "'value'" in it && "'number'" in it } &&
+                            ds.count { it.startsWith("TS2322") } == 2 &&
+                            ds.none { "TS2540" in it || "TS2395" in it || "draftCount" in it || "draftState" in it }
+                    }
+                    withContext(Dispatchers.EDT) {
+                        val offset = usage.indexOf(".draftCount()") + 1
+                        val targets = GotoDeclarationAction.findAllTargetElements(project,editor,offset).orEmpty()
+                        check(targets.any { it.containingFile.virtualFile==kotlin &&
+                            (it as? PsiNamedElement)?.name=="draftCount" }) { targets.toList() }
+                        check("draftCount" !in path.readText())
+                    }
+                    edit(writable.replace("bridge.deep(","bridge.shallow("))
+                    awaitUpdate()
+                    diagnostics("native shallow") { ds ->
+                        ds.any { it.startsWith("TS2322") && "Ref<" in it } &&
+                            ds.none { "'value' does not exist" in it }
+                    }
+                    edit(writable.replace("bridge.wrap(bridge.wrap(1))","bridge.readHandle(1)")
+                        .replace("State(draftCount())","State(bridge.wrap(1))"))
+                    awaitUpdate()
+                    diagnostics("native readonly") { ds -> ds.any { it.startsWith("TS2540") && "value" in it } }
+                    edit(writable)
+                    awaitUpdate()
+                    diagnostics("native restored") { ds -> ds.none { it.startsWith("TS2540") } }
+                } finally {
+                    update(originalTS)
+                    edit(original)
+                    awaitUpdate()
+                }
+                check("draftCount" !in complete("fromModule") && emitted()==disk && path.readText()==original)
+                println("[live] native reference, deep proxy, readonly and undo passed")
+            }
+
             suspend fun verifyCollectionEdits() {
                 val maps = original + """
 
@@ -547,6 +607,7 @@ class ShelfStarter : ModernApplicationStarter() {
             verifyEdits()
             verifyCoroutineEdits()
             verifyCollectionEdits()
+            verifyNativeEdits()
             verifyConcurrentEditors()
             verifyFirstExport()
             verifyRemoval()
