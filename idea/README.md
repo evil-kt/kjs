@@ -15,6 +15,8 @@
 
 **同版发布，按兼容性使用。** 发布流程要求 CLI 和插件 ZIP 的版本号一致。工程导入时允许版本号不同。兼容时不弹更新提示，也不会自动安装插件、降级 CLI 或改写工程依赖。
 
+0.0.6 的 CLI 需要 0.0.6 或更高版本的插件。它依赖宿主解析 `@JsType` 以及未保存的深浅代理、只读引用和类型变化。旧插件缺少相应的 FIR 支持，单独更新项目的语言包无法提供这些能力。
+
 0.0.5 使用桥协议 2。已发布的 0.0.4 插件只接受协议 1，遇到新工程会提示 `Unsupported IDEA bridge ... (protocol 2)`，首次迁移需要更新插件。0.0.5 插件仍可打开协议 1 工程。
 
 | 情况 | IDEA 行为 | 可选操作 |
@@ -33,7 +35,7 @@
     "protocol": 2,
     "language": 1,
     "typeIR": "kjs-ts-3",
-    "minPluginVersion": "0.0.5",
+    "minPluginVersion": "0.0.6",
     "capabilities": {
       "required": [
         "project-language-runtime"
@@ -72,7 +74,7 @@
 
 `npm run test:idea:language` 在隔离实例中同时打开两个真实 npm 工程。测试临时编译一份过滤下划线字段的变体，验证同一 Kotlin 源码的补全、未保存诊断、同版本替换、跨版本替换、损坏及不兼容恢复和项目关闭。测试变体仅用于验证加载路径。还可用 `npm run test:idea:installed` 检查书架、生成声明和导航。
 
-仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.5.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。该示例额外携带匹配的本地标准库，方便离线验证。
+仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.6.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。该示例额外携带匹配的本地标准库，方便离线验证。
 
 仍可运行 `npx kjs idea` 启动隔离实例。此方式默认读取 `~/Applications/IntelliJ IDEA.app/Contents`，可通过 `IDEA_HOME` 指定其他目录。旧参数 `--stock` 仍可用。独立 ZIP 安装无需指定 IDEA 路径。
 
