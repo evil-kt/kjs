@@ -3,8 +3,42 @@
 package dev.kjs.query
 
 import com.google.gson.JsonPrimitive
+import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.annotations.KaAnnotationValue
+import org.jetbrains.kotlin.analysis.api.types.KaClassType
+import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolModality
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolVisibility
+import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.analysis.api.fir.types.KaFirType
 import org.jetbrains.kotlin.analysis.api.types.KaType
+
+context(session: KaSession)
+internal fun KaClassType.liveNativeType(): NativeType? {
+    val klass = symbol as? KaNamedClassSymbol ?: return null
+    val marker = klass.annotations.firstOrNull { it.classId?.asSingleFqName()?.asString()=="dev.kjs.JsType" } ?: return null
+    if (!klass.isExternal && (klass.modality!=KaSymbolModality.FINAL ||
+            klass.annotations.none { it.classId?.asSingleFqName()?.asString()=="dev.kjs.KjsInline" })) return null
+    fun arg(key:String) = (marker.arguments.firstOrNull { it.name.asString()==key }?.expression as?
+        KaAnnotationValue.ConstantValue)?.value?.value as? String ?: ""
+    val module = arg("module")
+    val name = arg("name")
+    val field = arg("valueProperty")
+    if (!nativeReferenceIsValid(module,name,field,typeArguments.size))
+        throw PendingExport("Invalid @JsType on $classId")
+    val mutable = field.isNotEmpty() && with(session) { klass.declaredMemberScope }.callables(Name.identifier(field))
+        .filterIsInstance<KaPropertySymbol>().any {
+            it.visibility==KaSymbolVisibility.PUBLIC && it.setter?.visibility==KaSymbolVisibility.PUBLIC
+        }
+    return NativeType(classId.asSingleFqName().asString(),module,name,field,mutable)
+}
+
+internal fun nativeReference(module: String, name: String, readonly: Boolean, args: List<String>): String {
+    val ref = "import(" + JsonPrimitive(module) + ")." + name +
+        if (args.isEmpty()) "" else args.joinToString(", ", "<", ">")
+    return if (readonly) "Readonly<$ref>" else ref
+}
 
 internal fun KaType.hasEditorView() =
     (this as? KaFirType)?.coneType?.attributes?.get(TsView::class)!=null
@@ -29,6 +63,11 @@ internal fun liveProjection(type: KaType): String {
                         registry.named.materialize(t.text)
                     child(registry.rows[t.text] ?: throw PendingExport("Unresolved JS result"))
                 } finally { active.remove(t.text) }
+            }
+            "externalType" -> {
+                val info = t[1][0]
+                nativeReference(t[0].text, t.text, info.text.isNotEmpty() && !info[0].writable,
+                    t.parts.drop(2).map(::child))
             }
             "record" -> t.parts.joinToString("; ","{ "," }") { field ->
                 if (field.kind !in setOf("val","var","val?","var?") || field.parts.size!=1)

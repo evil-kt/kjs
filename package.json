@@ -5,7 +5,7 @@
     "protocol": 2,
     "language": 1,
     "typeIR": "kjs-ts-3",
-    "minPluginVersion": "0.0.5",
+    "minPluginVersion": "0.0.6",
     "capabilities": {
       "required": ["project-language-runtime"],
       "optional": ["live-typescript", "cross-language-rename"]

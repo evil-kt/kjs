@@ -123,7 +123,11 @@ internal class FirExports(private val unit:LiveUnit, private val destinations: M
             }
             is KaClassType -> {
                 val fq = if (t.hasEditorView()) "dev.kjs.jsinfer" else t.classId.asSingleFqName().asString()
-                when (fq) {
+                val native = t.liveNativeType()
+                if (native != null) nativeReference(native.module,native.name,
+                    native.property.isNotEmpty() && !native.writable,
+                    t.typeArguments.map { nested(it.type ?: pending("Star projection in $fq")) })
+                else when (fq) {
                     "kotlin.Byte","kotlin.Short","kotlin.Int","kotlin.Float","kotlin.Double","kotlin.Number" -> "number"
                     "kotlin.String" -> "string"
                     "kotlin.Boolean" -> "boolean"

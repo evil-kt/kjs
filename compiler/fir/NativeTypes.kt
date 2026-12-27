@@ -29,6 +29,10 @@ internal data class NativeType(val owner: String, val module: String, val name: 
     ) + args)
 }
 
+internal fun nativeReferenceIsValid(module: String, name: String, property: String, arity: Int): Boolean =
+    moduleName.matches(module) && identifier.matches(name) &&
+        (property.isEmpty() || identifier.matches(property) && arity == 1)
+
 internal fun ConeKotlinType.nativeType(session: FirSession): NativeType? {
     val id = classId ?: return null
     if (id.isLocal || id.isNestedClass || id.packageFqName.asString().startsWith("kotlin.")) return null
@@ -44,8 +48,7 @@ internal fun ConeKotlinType.nativeType(session: FirSession): NativeType? {
     val name = argument("name")
     val property = argument("valueProperty")
     val owner = id.asSingleFqName().asString()
-    require(moduleName.matches(module) && identifier.matches(name) &&
-        (property.isEmpty() || identifier.matches(property) && cls.typeParameterSymbols.size == 1)) {
+    require(nativeReferenceIsValid(module, name, property, cls.typeParameterSymbols.size)) {
         "@JsType on $owner requires a package, an exported identifier and an optional unary payload property"
     }
     val field = if (property.isEmpty()) null else cls.fir.declarations.filterIsInstance<FirProperty>()
