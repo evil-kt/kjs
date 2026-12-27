@@ -11,7 +11,6 @@ import org.jetbrains.kotlin.ir.builders.*
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
 import org.jetbrains.kotlin.ir.symbols.*
-import org.jetbrains.kotlin.ir.visitors.transformChildrenVoid
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.starProjectedType
@@ -22,8 +21,13 @@ import org.jetbrains.kotlin.name.FqName
 private val marker = FqName("dev.kjs.KjsInline")
 private val jsExport = FqName("kotlin.js.JsExport")
 private fun IrClass.marked() = hasAnnotation(marker)
+private fun IrFile.location(offset: Int): String {
+    val line = if (offset >= 0) fileEntry.getLineNumber(offset) + 1 else 0
+    val column = if (offset >= 0) fileEntry.getColumnNumber(offset) + 1 else 0
+    return "${module.name} ${fileEntry.name}:$line:$column"
+}
 private fun reject(fn: IrFunction, detail: String): Nothing =
-    error("@KjsInline ${fn.parentAsClass.fqNameWhenAvailable}.${fn.name}: $detail")
+    error("${fn.file.location(fn.startOffset)}: @KjsInline ${fn.parentAsClass.fqNameWhenAvailable}.${fn.name}: $detail")
 
 // Interpret only forwarding expressions. All operands of the original call
 // are evaluated before substituting the expression, including unused delegate
@@ -86,14 +90,14 @@ private fun IrBuilderWithScope.emit(step: Step, params: List<IrVariable>, result
 
 private fun IrClass.checkLayout() {
     fun requireShape(ok: Boolean, detail: String) {
-        check(ok) { "@KjsInline $fqNameWhenAvailable: $detail" }
+        check(ok) { "${file.location(startOffset)}: @KjsInline $fqNameWhenAvailable: $detail" }
     }
     requireShape(kind == ClassKind.CLASS && !isInner && modality in setOf(Modality.FINAL, Modality.ABSTRACT),
         "expected a final wrapper or abstract carrier")
     requireShape(!hasAnnotation(jsExport) && !file.hasAnnotation(jsExport),
         "a wrapper with a JavaScript class export cannot be erased")
     requireShape(declarations.none { it is IrClass }, "nested classes and companion objects are unsupported")
-    val primary = primaryConstructor ?: error("@KjsInline $name requires a primary constructor")
+    val primary = primaryConstructor ?: error("${file.location(startOffset)}: @KjsInline $name requires a primary constructor")
     val input = primary.parameters.singleOrNull() ?: reject(primary, "expected a single carrier parameter")
     requireShape(!input.type.isNullable() && input.type.classOrNull?.owner?.isExternal == true,
         "the carrier must be a non-null external reference")
@@ -169,7 +173,8 @@ internal class InlineValues {
         if (erased.isEmpty() && methods.isEmpty()) return
         val rewrite = Rewrite(context)
         for (file in files) {
-            file.transformChildrenVoid(rewrite)
+            // Enter the file scope as well as its declarations so diagnostics can locate the caller.
+            file.transform(rewrite, null)
             file.declarations.removeAll { it is IrClass && it.symbol in erased }
         }
     }
@@ -216,19 +221,19 @@ internal class InlineValues {
             val target = expression.typeOperand.classOrNull
             if (target in erased && expression.operator in setOf(
                 IrTypeOperator.INSTANCEOF, IrTypeOperator.NOT_INSTANCEOF, IrTypeOperator.CAST, IrTypeOperator.SAFE_CAST))
-                error("@KjsInline does not support explicit runtime checks or casts to ${target?.owner?.name}")
+                error("${currentFile.location(expression.startOffset)}: @KjsInline does not support explicit runtime checks or casts to ${target?.owner?.fqNameWhenAvailable}")
             return super.visitTypeOperator(expression)
         }
 
         override fun visitRichCallableReference(expression: IrRichCallableReference<*>): IrExpression {
             val member = expression.reflectionTargetSymbol?.owner as? IrDeclaration
             if (member?.parentClassOrNull?.symbol in erased)
-                error("@KjsInline does not support callable references to erased members")
+                error("${currentFile.location(expression.startOffset)}: @KjsInline does not support callable references to erased members of ${member?.parentClassOrNull?.fqNameWhenAvailable}")
             return super.visitRichCallableReference(expression)
         }
 
         override fun visitClassReference(expression: IrClassReference): IrExpression {
-            if (expression.symbol in erased) error("@KjsInline does not support class references")
+            if (expression.symbol in erased) error("${currentFile.location(expression.startOffset)}: @KjsInline does not support class references to ${(expression.symbol.owner as? IrClass)?.fqNameWhenAvailable}")
             return super.visitClassReference(expression)
         }
     }
