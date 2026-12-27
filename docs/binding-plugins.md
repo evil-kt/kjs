@@ -47,6 +47,23 @@ Vue 的 Props 要求 `book: Book`，可选 `disabled: boolean`。事件 `select:
 
 安装和 `kjs deps` 只检查插件清单与入口。工程构建与 IDEA 导入会在当前用户的 Node 进程中执行插件代码，插件也可以提供 Kotlin 源码。仅使用可信包。若配置了 `trustedPlugins`，Node 与 JVM 插件都必须通过该列表。`trustedPlugins` 只限制外部可执行插件，不影响 KLIB 和内置 `kjs`。省略它时遵循各角色的选择，显式空数组拒绝所有外部插件。旧 `package.json.kjs` 工程未设置信任列表时按空数组处理，迁移时保留这一限制。关闭投影时也应设置 `plugins: []`，否则在加载 Node 入口前报告冲突。入口必须位于所属 npm 包内。插件包如声明 `kjs.integrity`，也要包含入口的 SHA-256。
 
+## KVUE 双栈的能力归属
+
+旧示例使用独立的 Vue 绑定包和编辑器适配器。KVUE 0.0.3 候选包把入口放进同一个 npm 包。`kjs deps` 检查选取的文件与版本，`kjs why <包名>` 查看来源。工程需受信任，启用的可执行提供者还要通过 `trustedPlugins` 的筛选。
+
+| 能力 | 提供者与选择 | 何时更新 |
+| --- | --- | --- |
+| 运行库、KVUI 与 DOM | 业务 KLIB 来自 `dependencies` 或 `localKlibs`，DOM 由浏览器平台提供。按模块与摘要去重 | 替换 KLIB 时重建使用它的环境 |
+| 原生类型和调用 | `dev.kjs.JsType`、`JsSignature` 由 KLIB 声明携带，kjs 内置 FIR 与项目 TS 6 声明计算视图，`KjsInline` 由链接器执行 | 类型来源、转发实现和依赖版本随环境重新验证 |
+| Kotlin 组件 | KSP 处理器、编译器插件与共享依赖分别按包清单选取。候选组合为 Kotlin 2.5.0、KSP 2.3.15 | 源码或生成契约变化后重新运行相应构建，不能由编辑器虚拟声明替代 |
+| Vue SFC 与调用 | npm `plugins` 中的 Vue 和 KVUE 入口提供 Props、泛型、事件别名、`v-model`、插槽和 render 绑定 | 默认值与可选性应和 TS 声明相符。模板改动交给 Vue，类型变化重新检查 Kotlin 调用 |
+| IDEA | 同一包内的 `editor` API 1 读取未保存快照，提供投影、导航和诊断。旧版可由独立适配器提供 | 只提交当前文档版本，撤销后恢复。禁用、卸载或发生冲突时检查包版本和具体入口 |
+| Vite | 应用安装 Vue 的 Vite 插件与 `kotlinJs()`，框架包提供 HMR 清单 | 检查失败保留旧结果，修复后允许热替换或按需重新加载 |
+
+同一能力只选一个提供者。缺包时先看 `kjs deps`。入口加载失败或编辑器协议不兼容时，根据诊断中的包名、版本和路径修复依赖，再重新同步工程。重新安装并改变插件实现后应重启已经加载旧 Node 模块的服务。禁用编辑器适配器不能改变构建的 KSP 和编译器插件选择。
+
+验证入口为 [BookCard.vue](../examples/vue-bindings/src/components/BookCard.vue)、[绑定与 Vite 回归](../integration/bindings.test.mjs)、[编辑器提供者回归](../test/editor-plugins.test.mjs) 以及 `npm run test:idea:bindings`。
+
 ## 从模块到调用
 
 接口类型见 [tool/index.d.mts](../tool/index.d.mts)，加载与生成见 [tool/bindings.mjs](../tool/bindings.mjs)。使用同步的 ESM 默认导出，当前不支持顶层 await 和异步钩子。

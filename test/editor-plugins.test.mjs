@@ -67,3 +67,36 @@ test("scoped declarations and methods expose only their own navigation anchors",
   assert.equal((await run(4)).files[0].origins["Scope.row"],4)
   await assert.rejects(run(5),/Invalid editor declaration/)
 })
+
+test("editor provider errors report the selected package and recover when reinstalled",async t=>{
+  const {bindingPlugins}=await import("../tool/bindings.mjs")
+  const {mkdtempSync,writeFileSync,rmSync}=await import("node:fs")
+  const {join}=await import("node:path")
+  const {tmpdir}=await import("node:os")
+  const root=mkdtempSync(join(tmpdir(),"kjs-editor-provider-"))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const p={tools:{packages:[]}}
+  const sync=()=>{
+    p.imports={plugins:bindingPlugins(p)}
+    return editorPlugins(p,{})
+  }
+  const install=(version,api)=>{
+    const file=join(root,"adapter-"+version+".mjs")
+    p.tools.packages=[{name:"@demo/component",version,plugins:[file]}]
+    if(api!=null)writeFileSync(file,`export default {name:"bridge",editor:{
+      version:${api},annotations:["sample.View"],project(){return {}}}}`)
+  }
+  assert.equal(sync(),undefined)
+  install("1.0.0",null)
+  assert.throws(sync,/Cannot load kjs plugin @demo\/component@1.0.0.*adapter-1.0.0/)
+  install("1.0.0",2)
+  assert.throws(sync,/bridge in @demo\/component@1.0.0.*expected API 1, received 2/)
+  p.tools.packages[0].plugins=[]
+  assert.equal(sync(),undefined)
+  install("1.0.1",1)
+  const recovered=sync()
+  assert.deepEqual(recovered.config.plugins,["bridge"])
+  assert.deepEqual(recovered.config.annotations,["sample.View"])
+  assert.match(p.bindingOrigins.get("bridge"),/@demo\/component@1.0.1/)
+  recovered.close()
+})
