@@ -2,11 +2,11 @@
 
 一次发版包含三个 npm 包、GitHub Release 上的 IDEA 插件 ZIP 和 [Maven Central 注解库](maven-release.md)。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
 
-| npm 包 | 0.0.5 版本 | 内容 |
+| npm 包 | 0.0.6 版本 | 内容 |
 | --- | --- | --- |
-| `@evil-kt/stdlib` | `0.0.5-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
-| `@evil-kt/coroutines` | `0.0.5-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
-| `@evil-kt/kjs` | `0.0.5` | CLI、Vite 插件、IDEA 支持和两个运行时包的版本及校验清单 |
+| `@evil-kt/stdlib` | `0.0.6-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
+| `@evil-kt/coroutines` | `0.0.6-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
+| `@evil-kt/kjs` | `0.0.6` | CLI、Vite 插件、IDEA 支持和两个运行时包的版本及校验清单 |
 
 [制包脚本](../scripts/runtime-release.mjs)按 `kjs 版本-上游版本` 生成实际的 npm 版本。库版本在 SemVer 中属于预发布版本，发布时显式指定 `--tag latest`。CLI 使用精确版本，不依赖标签和范围解析。每个库的 tarball SHA-512 和文件 SHA-256 都写入 CLI 的 `lib/runtime.lock.json`。发布后如需更换任一库的内容，需要重新确定版本并生成对应的 CLI。
 
@@ -83,7 +83,7 @@ KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno npm run test:registry
 发布后检查 GitHub 标签提交与 Actions 的提交一致，从 Release 下载两个附件，执行以下命令。
 
 ```sh
-shasum -a 256 -c kjs-idea-0.0.5.zip.sha256
+shasum -a 256 -c kjs-idea-0.0.6.zip.sha256
 ```
 
 发布后，在三个包的 npm 版本页核对来源仓库、工作流、提交和运行记录。可在临时项目安装三个精确版本后执行 `npm audit signatures`，并将从 npm 取回的归档与该次运行的 SHA-256 清单逐一比较。

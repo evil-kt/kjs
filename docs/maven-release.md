@@ -1,11 +1,11 @@
 # 发布 kjs 注解到 Maven Central
 
-[注解包](../packages/annotations/README.md)和 npm CLI 共用 [Annotations.kt](../tool/annotations/Annotations.kt)。只有 `@JsSignature` 和 `@JsIgnore` 进入独立注解库。从下一版 0.0.6 起，版本由[根清单](../package.json)统一提供。CLI 0.0.5 对应已发布的注解 0.0.1，保留这个历史组合，不补发中间版本。
+[注解包](../packages/annotations/README.md)和 npm CLI 共用 [Annotations.kt](../tool/annotations/Annotations.kt)。独立注解库包含 `@JsSignature`、`@JsIgnore` 和 `@KjsInline`。从 0.0.6 起，版本由[根清单](../package.json)统一提供。CLI 0.0.5 对应已发布的注解 0.0.1，保留这个历史组合，不补发中间版本。
 
 | 用途 | 标识 |
 | --- | --- |
-| KMP 的 `jsMain` 依赖 | `com.evil-kt.kjs:kjs-annotations:0.0.1` |
-| Kotlin/JS 变体 | `com.evil-kt.kjs:kjs-annotations-js:0.0.1` |
+| KMP 的 `jsMain` 依赖 | `com.evil-kt.kjs:kjs-annotations:0.0.6` |
+| Kotlin/JS 变体 | `com.evil-kt.kjs:kjs-annotations-js:0.0.6` |
 | KLIB 模块名 | `dev.kjs:kjs-annotations`，供已有 kjs 识别和去重 |
 | Kotlin 包名 | `dev.kjs` |
 
