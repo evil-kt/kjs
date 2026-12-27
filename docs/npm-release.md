@@ -1,12 +1,12 @@
 # kjs 的 npm 发布
 
-每次发布包含三个包。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
+每次发布包含三个 npm 包和 GitHub Release 上配套的同版 IDEA 插件 ZIP。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
 
-| npm 包 | 0.0.4 版本 | 内容 |
+| npm 包 | 0.0.5 版本 | 内容 |
 | --- | --- | --- |
-| `@evil-kt/stdlib` | `0.0.4-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
-| `@evil-kt/coroutines` | `0.0.4-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
-| `@evil-kt/kjs` | `0.0.4` | CLI、Vite 插件、IDEA 支持和两个运行时包的版本及校验清单 |
+| `@evil-kt/stdlib` | `0.0.5-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
+| `@evil-kt/coroutines` | `0.0.5-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
+| `@evil-kt/kjs` | `0.0.5` | CLI、Vite 插件、IDEA 支持和两个运行时包的版本及校验清单 |
 
 [制包脚本](../scripts/runtime-release.mjs)按 `kjs 版本-上游版本` 生成实际的 npm 版本。库版本在 SemVer 中属于预发布版本，发布时显式指定 `--tag latest`。CLI 使用精确版本，不依赖标签和范围解析。每个库的 tarball SHA-512 和文件 SHA-256 都写入 CLI 的 `lib/runtime.lock.json`。发布后如需更换任一库的内容，需要重新确定版本并生成对应的 CLI。
 
@@ -66,10 +66,10 @@ KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno npm run test:registry
 
 工作流并行构建 npm 包和 IDEA 插件。npm 任务从固定的 JetBrains/kotlin 提交检出 Maven 源码归档缺少的源集。按 `compiler/stdlib/sources.json` 逐个校验并缓存，避免在 CI 逐文件请求原始源码。升级 Kotlin 时需同时更新锁文件和工作流的源码提交。插件任务下载固定的 Linux x64 IntelliJ IDEA 2026.3（263.7307.200），按固定的 SHA-256 和构建号校验，使用自带的 JBR 与 Kotlin 编译器运行 `npm run build:idea`。随后 `node scripts/idea-release.mjs` 核对插件 ID、版本、JavaScript 支持、入口类与 ZIP 结构，排除测试入口及 Kotlin 覆盖类。
 
-1. 关闭 `publish` 运行只验证模式。从本次运行的 `npm-release-0.0.4` 和 `idea-plugin-0.0.4` 取回三个 npm 包、插件 ZIP 和相应的校验文件。此模式不会创建标签或 Release。
+1. 关闭 `publish` 运行只验证模式。从本次运行的 `npm-release-0.0.5` 和 `idea-plugin-0.0.5` 取回三个 npm 包、插件 ZIP 和相应的校验文件。此模式不会创建标签或 Release。
 2. 在三个 npm 包上分别配置 [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。组织 `evil-kt`、仓库 `kjs`、文件 `npm-release.yml`、环境 `npm-release`。允许工作流的 Release 任务写入仓库内容。
 3. 正式发布时选择 `master`，勾选 `publish`，输入根 `package.json` 的完整版本号。两个构建任务均成功后，工作流会确认版本一致、`master` 仍指向本次提交且版本标签未被占用。随后核对 npm 归档、校验清单与运行时锁，依次发布标准库、协程和 CLI。
-4. npm 成功后，独立的 `release` 任务重新校验同次运行的 ZIP，使用 `gh release create` 将 `v0.0.4` 指向同一个提交，并上传 `kjs-idea-0.0.4.zip` 和 `kjs-idea-0.0.4.zip.sha256`。发布说明包含安装方法和构建链接。不会上传到 JetBrains Marketplace。
+4. npm 成功后，独立的 `release` 任务重新校验同次运行的 ZIP，使用 `gh release create` 将 `v0.0.5` 指向同一个提交，并上传 `kjs-idea-0.0.5.zip` 和 `kjs-idea-0.0.5.zip.sha256`。发布说明从清单读取协议与最低插件版本，并附安装方法和构建链接。发布时检查 ZIP 与 CLI 同版，导入时依据兼容性声明独立判断。不会上传到 JetBrains Marketplace。
 
 `publish` 任务独占 GitHub OIDC 权限，要求 npm 来源证明，无需 npm 令牌。`release` 任务独占 `contents: write`，不检出仓库，也不重新构建。验证运行和正式运行各自产出构件，部署时只使用正式运行验证过的文件。
 
@@ -78,7 +78,7 @@ KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno npm run test:registry
 发布后检查 GitHub 标签提交与 Actions 的提交一致，从 Release 下载两个附件，执行以下命令。
 
 ```sh
-shasum -a 256 -c kjs-idea-0.0.4.zip.sha256
+shasum -a 256 -c kjs-idea-0.0.5.zip.sha256
 ```
 
 发布后，在三个包的 npm 版本页核对来源仓库、工作流、提交和运行记录。可在临时项目安装三个精确版本后执行 `npm audit signatures`，并将从 npm 取回的归档与该次运行的 SHA-256 清单逐一比较。

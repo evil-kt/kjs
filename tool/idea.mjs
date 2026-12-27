@@ -21,10 +21,14 @@ import { documentAdapters, sourceProvider } from "./idea-references.mjs"
 import { referenceChannel } from "./idea-queries.mjs"
 import { editorPlugins, editorChannel } from "./editor-plugins.mjs"
 import { packageName } from "../lib/bindings.js"
+import { negotiateIdea } from "./idea-compatibility.mjs"
 
 // The installed CLI identifies itself, even when npm hoists it or uses a symlink.
 const cliPackage = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
 const cli = { version: cliPackage.version, protocol: cliPackage.kjsIdea.protocol, node: process.versions.node }
+if (process.env.KJS_IDEA_CAPABILITIES) {
+  Object.assign(cli,negotiateIdea(cliPackage,JSON.parse(process.env.KJS_IDEA_CAPABILITIES)))
+}
 // Only the installed host negotiates the JVM language ABI. Check the same
 // bytes on both sides to catch npm replacing a package during an import.
 if (process.env.KJS_IDEA_LANGUAGE) {
