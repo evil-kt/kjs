@@ -14,7 +14,8 @@ export function npmBindingFixture(put) {
     generate(symbol) {
       if (!symbol.metadata?.formatter) return
       return {overloads:[
-        {operation:"show",parameters:[{name:"text",type:["string",""]},{name:"total",optional:true,type:["number",""]}]},
+        {operation:"show",parameters:[{name:"text",type:["string",""]},{name:"total",optional:true,type:["number",""]},
+          {name:"mode",optional:true,type:["union","",["text","compact"],["text","full"]]}]},
         {operation:"show",generics:[{name:"T"}],parameters:[{name:"item",type:["param","T"]},
           {name:"items",type:["readonlyArray","",["param","T"]],optional:true},
           {name:"format",type:["function","",["param","T"],["string",""]]}]},
