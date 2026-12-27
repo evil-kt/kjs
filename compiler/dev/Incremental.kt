@@ -40,6 +40,43 @@ private fun rebuildReason(error: Exception): String {
         else lines.first().take(180)
 }
 
+// Only used on a cache miss. Runtime modules are supplied by the shared
+// npm package and are never published from the development linker.
+private class Relink(private val root: File, private val index: File, private val entry: String) {
+    private fun snapshot() = File(root,"out").let { dir ->
+        dir.walkTopDown().filter { it.isFile && (it.name.endsWith(".mjs") ||
+            it.name.endsWith(".d.mts") || it.name.endsWith(".mjs.map")) }
+            .filterNot { it.relativeTo(dir).invariantSeparatorsPath.startsWith("kotlin-kotlin-stdlib/") }
+            .associate { it.relativeTo(dir).invariantSeparatorsPath to it.readBytes() }
+    }
+    private val modules = index.readLines().toSet()
+    private val old = snapshot()
+
+    // A new driver needs the unlowered dependency IR for its inline class
+    // recipes. Reusing cached application JS can mix boxed and erased calls.
+    fun prepare() {
+        for (version in File(root,"js-cache").listFiles().orEmpty()) {
+            for (dir in version.listFiles().orEmpty()) {
+                if (!dir.name.startsWith("kotlin-stdlib-js.klib.") && !dir.deleteRecursively())
+                    throw Rebuild("Cannot invalidate stale link artifacts")
+            }
+        }
+    }
+
+    fun outputs(source: String): List<String> {
+        val current = snapshot()
+        if (current.keys != old.keys || index.readLines().toSet()!=modules)
+            throw Rebuild("Module layout changed on standard library relink")
+        val target = modules.singleOrNull { it.substringBefore('\t')==source }?.substringAfter('\t')
+            ?: throw Rebuild("Missing source module on standard library relink")
+        val diff = current.filter { (path,data) -> !data.contentEquals(old.getValue(path)) }
+        val changed = diff.keys.map { it.removeSuffix(".map") }.distinct()
+        if (target !in changed || changed.any { it!=target && it!=entry })
+            throw Rebuild("Declaration or another module changed on standard library relink")
+        return changed
+    }
+}
+
 // One process and private caches per Vite server. Stdin EOF shuts it down.
 fun main(args: Array<String>) {
     val (base, name, libraries, plugins) = args
@@ -170,6 +207,7 @@ fun main(args: Array<String>) {
                 var backendMode = "standard"
                 var stages = emptyList<Long>()
                 var reason = ""
+                var relink: Relink? = null
                 var emitted = emptyList<String>()
                 if (active != null && incremental && (changed.isNotEmpty() || tree) && (perFile || component) && rounds < 128) {
                     try {
@@ -181,10 +219,17 @@ fun main(args: Array<String>) {
                         // An absent signature or incompatible lowering must never
                         // publish a partial result or poison the next compilation.
                         reason = rebuildReason(e)
+                        if (e is MissingDependency && e.signature.isPubliclyVisible &&
+                            e.signature.packageFqName().asString().substringBefore('.')=="kotlin" &&
+                            linkLibraries != libraries && filesIndex != null && firRound?.fragments != null &&
+                            plan != null && !tree && structural.isEmpty() && !plan.imports && plan.names.isEmpty() &&
+                            dirty.size==1 && changed.size==1) {
+                            relink = Relink(root,filesIndex,"$name.mjs")
+                        }
                     }
                 }
                 if (backendMode != "resident") {
-                    if (perFile && previous.isNotEmpty()) {
+                    if (perFile && previous.isNotEmpty() && relink == null) {
                         // A new dependency edge or a different component
                         // contract may require other files to export symbols.
                         // Re-prime from all current inputs, including text edits.
@@ -198,7 +243,14 @@ fun main(args: Array<String>) {
                     }
                     if (useResident) {
                         val seed = Resident(filesIndex)
-                        seed.prime(js, backend(), messages)
+                        relink?.prepare()
+                        try {
+                            seed.prime(js, backend(), messages)
+                        } catch (e: Exception) {
+                            if (relink == null) throw e
+                            throw Rebuild("Standard library relink failed: " + rebuildReason(e))
+                        }
+                        if (relink != null) emitted = relink.outputs(checkNotNull(edited))
                         resident = seed
                         backendMode = if (active == null) "prime" else "rebase"
                         rounds = 0

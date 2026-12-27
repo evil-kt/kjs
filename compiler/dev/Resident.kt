@@ -41,6 +41,8 @@ import org.jetbrains.kotlin.protobuf.ExtensionRegistryLite
 
 private typealias Context = PlatformDependentICContext<JsModuleArtifact, JsSrcFileArtifact, JsIrProgramFragments, JsIrBackendContext>
 
+internal class MissingDependency(val signature: IdSignature) : IllegalStateException("Missing external symbol $signature")
+
 // Kotlin 2.5.0 JS IC normally discards the linker graph after producing the
 // fragments. Intercept the real IC pipeline at the last pre-lowering boundary.
 // A Resident belongs to a single compiler process and a single set of KLIBs.
@@ -193,7 +195,7 @@ internal class Resident(
                     val owner = owners[signature.topLevelSignature()]
                     if (signature !in inherited && owner != null)
                         owner.deserializeSymbolWithOwnerInCurrentFile(signature, kind)
-                    else (symbols[signature] ?: error("Missing external symbol $signature")).also {
+                    else (symbols[signature] ?: throw MissingDependency(signature)).also {
                         (it.owner as? IrFunction)?.let(::reference)
                     }
                 }

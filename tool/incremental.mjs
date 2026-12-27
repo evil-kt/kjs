@@ -198,7 +198,7 @@ function commitFiles(s, key, revision, stats, timestamp) {
   const split = join(work, "out")
   const runtime = s.tools.sharedStdlib
   const previous = s.fileRevision
-  if (previous && revision && (stats.mode === "text" || stats.backend === "resident")) {
+  if (previous && revision && (stats.mode === "text" || stats.backend === "resident" || stats.backend === "rebase" && stats.emitted)) {
     const changed = Object.keys(revision.components).filter(name =>
       previous.components[name]?.hash !== revision.components[name].hash)
     const paths = new Set(changed.map(name=>s.modules.get(resolve(p.root,revision.components[name].file))))
