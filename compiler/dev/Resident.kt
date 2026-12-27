@@ -17,6 +17,7 @@ import org.jetbrains.kotlin.config.Services
 import dev.kjs.backend.Backend
 import org.jetbrains.kotlin.ir.IrBuiltIns
 import org.jetbrains.kotlin.ir.IrElement
+import org.jetbrains.kotlin.ir.functionWithContinuations
 import org.jetbrains.kotlin.ir.backend.js.*
 import org.jetbrains.kotlin.ir.backend.js.ic.*
 import org.jetbrains.kotlin.ir.backend.js.transformers.irToJs.*
@@ -24,6 +25,7 @@ import org.jetbrains.kotlin.ir.backend.js.utils.serialization.deserializeJsIrPro
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.declarations.impl.IrModuleFragmentImpl
 import org.jetbrains.kotlin.ir.expressions.IrExpressionBody
+import org.jetbrains.kotlin.ir.expressions.IrAnnotation
 import org.jetbrains.kotlin.ir.expressions.IrDeclarationReference
 import org.jetbrains.kotlin.ir.symbols.IrSymbol
 import org.jetbrains.kotlin.ir.util.IdSignature
@@ -58,7 +60,15 @@ internal class Resident(
     private val fileSymbols = mutableMapOf<String,MutableSet<IdSignature>>()
     private lateinit var backend: JsIrBackendContext
     private val symbols = mutableMapOf<IdSignature, IrSymbol>()
-    private val defaults = mutableMapOf<IrFunction, Map<Int, IrExpressionBody>>()
+    private class CallInfo(val defaults: Map<Int, IrExpressionBody>, val suspendAnnotations: List<IrAnnotation>?)
+    private val calls = mutableMapOf<IrFunction, CallInfo>()
+
+    private fun IrFunction.callInfo(): CallInfo? {
+        val defaults = parameters.mapIndexedNotNull { i, p -> p.defaultValue?.let { i to it } }.toMap()
+        val original = if (this is IrSimpleFunction && isSuspend) annotations else null
+        return if (defaults.isEmpty() && original == null) null else CallInfo(defaults, original)
+    }
+
     private val inherited = mutableSetOf<IdSignature>()
     private val artifacts = mutableListOf<JsModuleArtifact>()
     private val archived = mutableMapOf<JsSrcFileArtifact, JsSrcFileArtifact>()
@@ -92,10 +102,7 @@ internal class Resident(
                     } }
                     if (declaration is IrOverridableDeclaration<*> && declaration.isFakeOverride)
                         symbol.signature?.let { inherited.add(it) }
-                    if (declaration is IrFunction) {
-                        val values = declaration.parameters.mapIndexedNotNull { i, p -> p.defaultValue?.let { i to it } }.toMap()
-                        if (values.isNotEmpty()) defaults[declaration] = values
-                    }
+                    if (declaration is IrFunction) declaration.callInfo()?.let { calls[declaration] = it }
                     declaration.acceptChildrenVoid(this)
                 }
             }
@@ -132,7 +139,7 @@ internal class Resident(
 
     private fun forget(paths: Set<String>) {
         for (path in paths) for (id in fileSymbols.remove(path).orEmpty()) {
-            (symbols.remove(id)?.owner as? IrFunction)?.let(defaults::remove)
+            (symbols.remove(id)?.owner as? IrFunction)?.let(calls::remove)
             inherited.remove(id)
         }
     }
@@ -167,7 +174,7 @@ internal class Resident(
         val entries = FileEntryDeserializer(interner)
         val owners = mutableMapOf<IdSignature,IrSymbolDeserializer>()
         val freshSymbols = mutableMapOf<String,MutableMap<IdSignature,IrSymbol>>()
-        val freshDefaults = mutableMapOf<IrFunction, Map<Int,IrExpressionBody>>()
+        val freshCalls = mutableMapOf<IrFunction, CallInfo>()
         val freshInherited = mutableSetOf<IdSignature>()
         val files = (factory.stageController as WholeWorldStageController).withInitialIr {
             // Register the entire dirty group before reading any bodies.
@@ -224,7 +231,7 @@ internal class Resident(
                 val symbol = symbols.getValue(id)
                 freshSymbols.getOrPut(paths.getValue(owner)) { mutableMapOf() }[id] = symbol
                 freshInherited.add(id)
-                (symbol.owner as? IrFunction)?.let { fn -> defaults[fn]?.let { freshDefaults[fn] = it } }
+                (symbol.owner as? IrFunction)?.let { fn -> calls[fn]?.let { freshCalls[fn] = it } }
             }
             if (fileEmitter != null) for (source in sources) {
                 val next = freshSymbols.getOrPut(source.file.fileEntry.name) { mutableMapOf() }
@@ -235,10 +242,7 @@ internal class Resident(
                         if (id != null && id.isPubliclyVisible) {
                             next[id] = declaration.symbol
                             if (declaration is IrOverridableDeclaration<*> && declaration.isFakeOverride) freshInherited.add(id)
-                            if (declaration is IrFunction) {
-                                val values = declaration.parameters.mapIndexedNotNull { i,p -> p.defaultValue?.let { i to it } }.toMap()
-                                if (values.isNotEmpty()) freshDefaults[declaration] = values
-                            }
+                            if (declaration is IrFunction) declaration.callInfo()?.let { freshCalls[declaration] = it }
                         }
                         declaration.acceptChildrenVoid(this)
                     }
@@ -250,17 +254,32 @@ internal class Resident(
         // JS default-argument lowering removes default values. Expose their
         // presence to the injector for this round and always undo it afterwards.
         val restored = mutableListOf<IrValueParameter>()
+        val hidden = mutableMapOf<IrFunction, List<IrAnnotation>>()
         val generated = try {
-            for (fn in referenced) for ((i, value) in defaults[fn].orEmpty()) {
-                val param = fn.parameters[i]
-                if (param.defaultValue == null) {
-                    param.defaultValue = value
-                    restored.add(param)
+            for (fn in referenced) {
+                val saved = calls[fn] ?: continue
+                // JS hides an exported suspend function after building its
+                // bridge. A new caller must still dispatch via that bridge.
+                if (saved.suspendAnnotations != null && fn.annotations !== saved.suspendAnnotations) {
+                    hidden[fn] = fn.annotations
+                    fn.annotations = saved.suspendAnnotations
+                }
+                if (saved.defaults.isEmpty()) continue
+                // Suspend calls are retargeted before default injection. The
+                // cached stub keeps the original slots and appends Continuation.
+                val stub = (fn as? IrSimpleFunction)?.functionWithContinuations
+                for (target in listOfNotNull(fn, stub)) for ((i, value) in saved.defaults) {
+                    val param = target.parameters[i]
+                    if (param.defaultValue == null) {
+                        param.defaultValue = value
+                        restored.add(param)
+                    }
                 }
             }
             val compiler = driver.compiler(module,backend,granularity,"update")
             compiler.compile(listOf(module),files).map { it() }
         } finally {
+            for ((fn, annotations) in hidden) fn.annotations = annotations
             restored.forEach { it.defaultValue = null }
         }
         val lowered = System.nanoTime()
@@ -274,7 +293,7 @@ internal class Resident(
                 symbols.putAll(functions)
                 fileSymbols[path] = functions.keys.toMutableSet()
             }
-            defaults.putAll(freshDefaults)
+            calls.putAll(freshCalls)
             return listOf(loaded - before, lowered - loaded, System.nanoTime() - lowered).map { it / 1_000_000 }
         }
         val main = artifacts.last()
