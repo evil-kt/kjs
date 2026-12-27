@@ -10,6 +10,20 @@
 
 [制包脚本](../scripts/runtime-release.mjs)按 `kjs 版本-上游版本` 生成实际的 npm 版本。库版本在 SemVer 中属于预发布版本，发布时显式指定 `--tag latest`。CLI 使用精确版本，不依赖标签和范围解析。每个库的 tarball SHA-512 和文件 SHA-256 都写入 CLI 的 `lib/runtime.lock.json`。发布后如需更换任一库的内容，需要重新确定版本并生成对应的 CLI。
 
+## 0.0.6 双栈候选验收
+
+[验证工作流](https://github.com/evil-kt/kjs/actions/runs/52104216069)在 `b27791b` 上以 `publish=false` 运行。三个构件任务均成功，npm 上传、GitHub Release、Central 提交与轮询均跳过。这个记录只证明候选构件通过检查。公开安装仍须等正式发版后另行验证。
+
+| 入口 | 本轮结果 |
+| --- | --- |
+| `npm run test:interop` | 44 项通过。包含普通 KMP KLIB、kjs 再导出、原生引用读写、类型声明及 Vue 组件绑定 |
+| `npm run test:vue` | 136 个代表调用无新增 TS 回退，125 个离线通过，73 个反例均被拒绝 |
+| `npm run test:coroutines` | 24 项通过。覆盖组件事件、watch、Promise、拒绝处理及 JS 实参数量 |
+| `npm run test:idea:jso` 与 `npm run test:idea:live` | 隔离 IDEA 工程通过 Kotlin 诊断、真实 TS 补全、未保存导航、深浅代理、只读和撤销验证。需要 0.0.6 或更高版本的插件 |
+| [KVUE 独立消费者](../TODO.md#当前双栈验证) | 同批 Maven 与 npm 构件，比较 KSP 输出和运行结果。KMP 保留包装，kjs 保留 Vue 原生引用。用 Vite 验证组件热更新与失败恢复 |
+
+正式发版时，按下方的工作流顺序先检查运行时和 CLI，再核对同一提交的插件 ZIP 与 Maven 注解。在新目录重新验证 `@evil-kt/kjs@0.0.6`、`com.evil-kt.kjs:kjs-annotations:0.0.6` 和 JS 变体，移除本地仓库覆盖。KVUE 侧的最终交付见 [KVUE #11](https://github.com/IceCream-QAQ/KVUE/issues/11)。
+
 ## 本地准备
 
 在仓库根目录执行以下命令。首次制包需要准备 JRE、编译器、Kotlin 源码和协程上游 KLIB。源码仓库用锁定输入引导构建。发布的 CLI 从 npm 取得预编译的运行时库。
