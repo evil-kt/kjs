@@ -9,6 +9,7 @@ import kotlinx.coroutines.withTimeout
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.components.service
 import com.intellij.ide.impl.OpenProjectTask
 import com.intellij.ide.impl.ProjectUtil
 import com.intellij.ide.trustedProjects.TrustedProjects
@@ -34,7 +35,15 @@ internal fun checkInstalledRuntime(project:Project,root:File,model:IdeaModel) {
     val version=manifest(cli)["version"].asString
     check(model.runtime.version==version)
     if (model.runtime.protocol!=null) check(!model.runtime.nodeVersion.isNullOrEmpty())
-    check(model.options["version"]=="2.5.0")
+    if (manifest(cli).getAsJsonObject("kjsIdea")?.has("language")==true) {
+        val runtime=checkNotNull(model.runtime.language).runtime
+        check(runtime.javaClass.classLoader!==ProjectSync::class.java.classLoader)
+        project.service<ProjectSync>().client?.let { client ->
+            check(client.projection.javaClass.classLoader===runtime.javaClass.classLoader)
+            check(client.projection.operations().javaClass.classLoader===runtime.javaClass.classLoader)
+        }
+    }
+    check(model.options["version"]==if (root.name.startsWith("shelf-language-")) "2.4.21" else "2.5.0")
     val factory=EnvironmentWidgetFactory()
     check(factory.isAvailable(project))
     val widget=factory.createWidget(project).getPresentation() as StatusBarWidget.TextPresentation
@@ -91,7 +100,9 @@ internal suspend fun checkRuntimeReplacement(sync:ProjectSync,root:File) {
         while (sync.imported==null || sync.declarations==null) delay(100)
     }
     check(sync.failure==null && sync.notice==null)
-    check(sync.imported?.runtime==current.runtime && sync.client!=null)
+    val restored = checkNotNull(sync.imported).runtime
+    check(restored.copy(language=null)==current.runtime.copy(language=null) && sync.client!=null)
+    check(restored.language?.sha256==current.runtime.language?.sha256)
     println("[installed] incompatible CLI rejected and original version automatically restored")
 }
 
@@ -103,7 +114,9 @@ internal suspend fun openTestProject(root:File,fromDisk:Boolean):Project {
         check(ProjectSync::class.java.classLoader!==ShelfStarter::class.java.classLoader)
     } else if (root.name != "shelf-overlay") check(!File(root, "tsconfig.json").exists() && !File(root, ".kjs").exists())
     val target=if (fromDisk) root else root.resolve("kotlin.json")
-    val project = checkNotNull(ProjectUtil.openOrImportAsync(target.toPath(), OpenProjectTask {}))
+    val project = checkNotNull(ProjectUtil.openOrImportAsync(target.toPath(), OpenProjectTask {
+        forceOpenInNewFrame = true
+    }))
     check(project.basePath?.let(::File)?.canonicalFile == root)
     println("[shelf] opened, trusted=${TrustedProjects.isProjectTrusted(project)}")
     if (fromDisk) withTimeout(60_000) {

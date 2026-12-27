@@ -50,7 +50,8 @@ private class EnvironmentWidget(private val project:Project) : StatusBarWidget, 
         val sync=project.service<ProjectSync>()
         if (sync.syncing) return "Synchronizing kjs project…"
         val model=sync.imported ?: return "Kotlin/JS"
-        return "Kotlin ${model.options["version"]} · ${model.libraries.size} KLIBs · ${model.processors.size} KSP · ${model.compilerPlugins.size} compiler plugin entries"
+        val engine=model.runtime.language?.let { "project JVM ${it.sha256.take(10)}" } ?: "legacy IDE fallback"
+        return "Kotlin ${model.options["version"]} · ${model.libraries.size} KLIBs · ${model.processors.size} KSP · ${model.compilerPlugins.size} compiler plugin entries · $engine"
     }
     override fun getAlignment() = 0.5f
     override fun getClickConsumer() = Consumer<MouseEvent> {
