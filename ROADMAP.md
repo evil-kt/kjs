@@ -4,7 +4,7 @@
 
 ## 当前决策
 
-kjs 0.0.6 与 KVUE 0.0.3 的本地开发版已验证一条路径。**Gradle 生产同一份 KLIB，KMP 保留 Kotlin 包装，kjs 链接时直接使用原生引用。** kjs 已修正下文两个静态类型错误，后续由 KVUE 逐项接入真实 API 并验证双栈行为。
+**同一份 Gradle 生产的 JS KLIB 已在两套独立工程通过验收。** KMP 保留 Kotlin 包装。kjs 0.0.6 在链接时消除 KVUE 0.0.3 标记的单引用包装，对有额外行为的 `EffectScope` 和 `ComponentRef` 保留 Kotlin 实现。
 
 | 阶段 | 要回答的问题 | 验收依据 |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ kjs 0.0.6 与 KVUE 0.0.3 的本地开发版已验证一条路径。**Gradle 生�
 | ② KVUE 响应式 API | 哪些类可以消除包装，哪些仍需要 Kotlin 实现？ | [按 API 验证](TODO.md#kvue-响应式-api)读写权限、身份、回调、清理和 KMP 对照 |
 | ③ 真实组件 | 行类型能否贯穿表格、作用域插槽与事件，写回能否更新正确的 DOM？ | [真实调用](TODO.md#javascript-实际互操作)和[双栈交付](TODO.md#kvue-双栈)使用同一份组件与一组原生 JS 对照 |
 
-0.0.5 与注解 0.0.1 是已发布组合。0.0.6 起 [CLI 与注解同版](docs/maven-release.md)。[kjs 候选构件验证](https://github.com/evil-kt/kjs/actions/runs/52104216069)已通过。KVUE 仍用候选构件联验，正式发布单独安排。任务状态见 [TODO](TODO.md#从哪里开始)。
+0.0.5 与注解 0.0.1 是已发布组合。0.0.6 起 [CLI 与注解同版](docs/maven-release.md)。[kjs 候选构件验证](https://github.com/evil-kt/kjs/actions/runs/52104216069)与 [KVUE 双栈验证](https://github.com/IceCream-QAQ/KVUE/actions/runs/52108075296)均已通过。正式发布及公开仓库安装另行验收。任务状态见 [TODO](TODO.md#从哪里开始)。
 
 ## 原生类型表示
 
@@ -80,13 +80,13 @@ fun verifyRefValues() {
 
 [任务与退出条件](TODO.md#kvue-响应式-api) · [注解边界](packages/annotations/README.md#用-kjsinline-消除单引用包装)
 
-| 顺序 | 复用什么 | 必须保留的语义 |
+| API | kjs 的实现 | 双栈验收边界 |
 | --- | --- | --- |
-| `RefValue` → `ReadonlyRef`、`computed` | `RefValue` 已验证。先试只读包装与可写计算属性共享基类的路径 | 只读结果不能写。可写计算属性的 setter 收到正确值，依赖更新与原生 Vue 一致 |
+| `RefValue`、`ReadonlyRef`、`computed` | 直接传递原生引用，保留 Kotlin 委托和只读视图 | 两端均拒绝只读写入。检查缓存、可写 setter 调用次数和 `ReadRef` 混合分派 |
 | `reactive`、`readonly` 及浅层版本 | 按返回位置投影 Vue 的类型，区分普通对象字段、数组元素、集合和浅代理 | 解包、只读、写回及代理身份按实际访问路径验证。用原值绕过代理时，取同路径 JS 作为基准 |
-| `toRef`、`toRefs` | 使用键、索引访问和映射类型，把每个属性关联到原字段 | 目前高层 `toRefs` 会构造 `Map<String, RefValue<Any?>>`。原生对象和 Map 的操作不同，先验证显式原生入口及双向写回，保留已有 Map 调用 |
-| `watch`、`WatchHandle` | 尝试把单一原生句柄直接交给 JS。保留 Kotlin 的重载、`WatchContext` 和清理约定 | 核对可调用句柄、暂停、恢复、停止、首次回调、旧值和清理次数 |
-| `EffectScope` | 只评估可证明等价的转发 | `run` 有 `undefined` 到 `null` 的转换。无法保留时继续使用原实现 |
+| `toRef`、`toRefs` | `nativeRef`、`nativeRefs` 和 `nativeReadonlyRefs` 让对象保留字段名和各自的读写类型 | 写回原字段并拒绝错键。已有 `toRefs` 继续返回 `Map<String, RefValue<Any?>>` |
+| `watch`、`WatchHandle` | JS 直接收到 Vue 可调用的监听句柄。Kotlin 保留重载和 `WatchContext` | 两端对照暂停、恢复、停止、旧值、首次回调和清理次数 |
+| `EffectScope` | 保留 Kotlin 包装，`run` 把原生 `undefined` 转为 `null` | 嵌套作用域、异常身份、暂停恢复和清理顺序均已对照 |
 
 `ComponentRef` 需要记录上一实例并适配挂载与卸载。`PropertyValue` 和 `EventValue` 依赖组件上下文、默认值或事件绑定。保留这些 Kotlin 实现。不能由 `ReadRef<T>` 的静态类型推断所有子类都对应原生 Vue Ref。
 
@@ -96,8 +96,8 @@ fun verifyRefValues() {
 
 ### 从真实调用出发
 
-1. **对象构造。** 已标注的 `jso` 通过 KLIB 中的 `@JsSignature` 恢复嵌套读写检查，KMP 沿用 `dynamic`。未标注的旧包仍可使用 [Jso.kt](examples/kvue-jso/src/Jso.kt) 转发。下一步把原生引用作为字段放入对象，分别检查原值、深代理和浅代理。
-2. **表格与插槽。** KVUE 的 `RecordTable.vue` 已将 `ArrayList` 中的 `jso` 行交给真实 ElTable，并用 `keyof T` 约束字段。继续对照原始 KVUE 表格签名与适配器。让编辑器和事件看到表格实际读出的行类型，包括被代理解包的字段。容器不兼容时提供显式入口或诊断。
+1. **对象构造。** 已标注的 `jso` 通过 KLIB 中的 `@JsSignature` 恢复嵌套读写检查，KMP 沿用 `dynamic`。[原生引用示例](https://github.com/IceCream-QAQ/KVUE/blob/e43bed8cb02e78e683ab3cf0c5e16ea3b703eb0c/kjs/demo/app/src/NativeRows.kt)对照原值、深浅代理、数组与 Map。旧包仍可使用 [Jso.kt](examples/kvue-jso/src/Jso.kt) 转发。
+2. **表格与插槽。** [三种 ElTable 行](https://github.com/IceCream-QAQ/KVUE/pull/19)通过同一个 `RecordTable.vue` 适配器验证。`rowKey`、列名、单元格和选择事件关联到各自的行类型。比较 DOM 和通知时使用相同的 Vue 操作。原始宽签名仍需显式适配才能提供这些约束。
 3. **双向调用。** 用 TS 库读写 Kotlin 对象，再从 Kotlin 调用 JS 回调。分别验证属性缺失、显式 `undefined`、`null`、默认参数、同步返回、抛错和 Promise 拒绝。核对实参数量、接收者、错误、IDEA、CLI 和 `.d.mts`。
 
 ### 互操作的验收边界
@@ -124,7 +124,9 @@ Kotlin 程序在两条构建路径中应保留业务语义。kjs 已有的原生
 | 应用依赖 | Gradle 解析 JS 变体和传递依赖，按消费端选择 KSP、编译器插件 | kjs 发现 KLIB、处理器和插件，链接匹配的 `@evil-kt/stdlib`。Vue 由应用提供。继续核验版本冲突与单例 |
 | 语言语义 | 使用普通 Kotlin 声明、KSP 与原有 IDE 支持，`ReadRef` 的初始化保持原样 | kjs 从 KLIB 读取契约，npm 适配器提供组件投影和编辑支持。KSP 和编译器插件负责构建，链接器处理标记的包装类 |
 
-当前双栈入口在 **KVUE 仓库** 的 `kjs/dual.mjs` 和 `kjs/README.md`。本仓的[旧制包模板](packages/kvue/pack.mjs)和[独立编辑器适配器](examples/kvue-editor)保留作旧版对照。后续先支持 kjs 直接替换本地 KMP 产物，再验证两个 IDEA 插件共存，保证每个组件只有一个有效声明提供者。双渠道正式发布由 KVUE 项目管理。
+[KVUE 双栈入口](https://github.com/IceCream-QAQ/KVUE/tree/e43bed8cb02e78e683ab3cf0c5e16ea3b703eb0c/kjs)包含两套消费工程、制包和联验脚本。kjs 已支持[直接引用本地 KMP 产物](https://github.com/evil-kt/kjs/pull/124)。[两个 IDEA 插件共存时](https://github.com/IceCream-QAQ/KVUE/pull/20)按模块选择声明提供者。本仓的[旧制包模板](packages/kvue/pack.mjs)和[独立编辑器适配器](examples/kvue-editor)保留作旧版对照。
+
+[KVUE 的正式发布流程](https://github.com/IceCream-QAQ/KVUE/blob/e43bed8cb02e78e683ab3cf0c5e16ea3b703eb0c/kjs/RELEASE.md)从同一次构建取出 Maven 文件和 npm 归档。正式标签的 Central 作业通过后，npm 工作流才能复用已验证的归档。重试时若版本已存在，只有摘要相同才跳过上传。
 
 ### 已做的双端对照
 

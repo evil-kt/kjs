@@ -4,9 +4,9 @@
 
 ## 从哪里开始
 
-**kjs 0.0.6 的 14 项开发任务已合并。** [Actions 只验证模式](https://github.com/evil-kt/kjs/actions/runs/52104216069)通过 npm、IDEA 和 Maven 检查。当前继续用两套消费者验收 KVUE 0.0.3。发版与公开仓库可用性由 [kjs #112](https://github.com/evil-kt/kjs/issues/112) 和 [KVUE #11](https://github.com/IceCream-QAQ/KVUE/issues/11) 单独跟踪。
+**kjs 0.0.6 与 KVUE 0.0.3 的双栈开发和候选验收已完成。** [kjs 验证](https://github.com/evil-kt/kjs/actions/runs/52104216069)通过 npm、IDEA 和 Maven 检查。[KVUE PR 验证](https://github.com/IceCream-QAQ/KVUE/actions/runs/52108075296)覆盖双端消费、Kotlin 版本矩阵和插件构建。两套独立应用已用候选构件复验。[KVUE #11](https://github.com/IceCream-QAQ/KVUE/issues/11) 继续跟踪 npm 发布权限和去掉本地覆盖后的公开依赖验证。
 
-| 顺序 | 先交付什么 | 并行或后续 |
+| 阶段 | 已验收的能力 | 配套验证 |
 | --- | --- | --- |
 | 已修复 | [REF-01、REF-02](#发布前先修复两个类型错误) 已固化嵌套 Ref、深层代理的正反例与原生 JS 对照 | 对照浅代理、原始对象和数组，避免误改正确调用 |
 | ① [原生类型表示](#原生类型表示) | TYPE-09 → TYPE-10 → TYPE-11，把 Kotlin 声明、TS 类型和实际调用连起来 | JS-02 补齐链接验收，KL-08、KL-09、IDE-11 同步跨包声明与编辑器，INC-11 验证替换上游实现 |
@@ -20,13 +20,13 @@
 | 等级 | 含义 | 未完成 | 当前范围 |
 | --- | --- | ---: | --- |
 | P0 | 立刻修正 | 0 | 两项原生引用错误保留为回归测试 |
-| P1 | 优先完善 | 8 | KVUE 响应式 API、双栈交付、真实组件和插件共存 |
+| P1 | 优先完善 | 0 | 双栈候选验收已通过，公开渠道验证单独跟踪 |
 | P2 | 随演示版本逐步修正 | 12 | 跨语言语义与导航、通用 KMP 验证、增量更新和推断服务 |
 | P3 | 演示阶段稳定后开始逐步考虑 | 20 | 通用代码生成、运行时成本、编译服务、深层重构与多工程 |
 | P10 | 正式版之前准备 | 3 | 工具链、双渠道发布约定、配套工具范围 |
 | P100 | 未来路线 | 8 | 公共核心、其他语言服务、反射与远期后端研究 |
 
-共 **231** 项，已验收 **180** 项，待办 **51** 项。表中只统计未勾选项。已验收任务沿用原编号和验收时的优先级，包含 11 项未单独标优先级的 BIND 和 VERIFY 用例。
+共 **231** 项，已验收 **188** 项，待办 **43** 项。表中只统计未勾选项。已验收任务沿用原编号和验收时的优先级，包含 11 项未单独标优先级的 BIND 和 VERIFY 用例。
 
 ### 怎样判断完成
 
@@ -59,20 +59,20 @@
 
 ## KVUE 响应式 API
 
-[各 API 的保留条件](ROADMAP.md#kvue-响应式-api)。以 REF-01、REF-02 的对照为起点，按下列顺序逐项复用通用能力。每项都保留 KMP 对照、Vue 原生调用和错误用例。验证不等价时保留原实现并说明原因。
+[各 API 的保留条件](ROADMAP.md#kvue-响应式-api)。两套工具链消费同一份 KLIB，按实际访问路径和 Vue 对照。下列结果区分了原生引用与仍有语义的 Kotlin 适配。
 
-- [ ] **KVUE-04 · P1** [KVUE #3](https://github.com/IceCream-QAQ/KVUE/issues/3) 在 TYPE-11 的基础上尝试 `ReadonlyRef`。对照只读和可写 `computed` 的泛型、委托、setter、副作用次数和监听。拒绝写入只读结果。保留 `ComponentRef` 的适配、挂载与清理，混合使用 `ReadRef` 时仍正确分派。
-- [ ] **KVUE-05 · P1** [KVUE #5](https://github.com/IceCream-QAQ/KVUE/issues/5) 将 REF-02 推广到 `reactive`、`readonly` 及其浅层版本。覆盖 `jso`、Kotlin 行对象、嵌套 Ref、数组与 Map。核对访问路径、替换引用、写回、只读约束和通知次数。区分 TS 的读取与写入类型，不能让深代理改变原始对象的静态类型。
-- [ ] **KVUE-06 · P1** [KVUE #8](https://github.com/IceCream-QAQ/KVUE/issues/8) 对照 `toRef` 的已有引用、getter、键和默认值重载。为 `toRefs` 试验保留属性名与各自值类型的原生入口，拒绝错键和错误写入。证明两端更新仍指向原字段，保留原有 Map API 与 KMP 行为。
-- [ ] **KVUE-07 · P1** [KVUE #6](https://github.com/IceCream-QAQ/KVUE/issues/6) 让 `watch` 的单个来源、getter、委托和多来源回调保留类型。对照 `WatchHandle` 的可调用性、`stop`、`pause` 和 `resume`。验证立即执行、真实旧值为 `null`、浅引用强制通知、清理顺序和停止后的静默，保留 `WatchContext`。
-- [ ] **KVUE-08 · P1** [KVUE #7](https://github.com/IceCream-QAQ/KVUE/issues/7) 评估 `EffectScope` 的等价转发。检查活动状态、嵌套、停止和清理，特别区分 `run` 的原生 `undefined` 与 Kotlin `null`。不能保证返回语义时继续保留包装。`PropertyValue`、`EventValue` 等依赖组件上下文的委托不在消除范围内。
+- [x] **KVUE-04 · P1** [KVUE PR #14](https://github.com/IceCream-QAQ/KVUE/pull/14) 两端均拒绝写入只读 `computed`。对照缓存、可写 setter 次数和混合 `ReadRef` 调用，kjs 保留 `Readonly<Ref<number>>` 声明。`ComponentRef` 仍处理组件挂载和清理。
+- [x] **KVUE-05 · P1** [KVUE PR #13](https://github.com/IceCream-QAQ/KVUE/pull/13) kjs 的 `ref(existingRef)` 保持原生身份。深代理读取 Kotlin 和 `jso` 对象上的 Ref 字段时解包，浅代理、数组和 Map 保留引用。回归覆盖只读、写回、替换引用和通知次数。KMP 保留包装。
+- [x] **KVUE-06 · P1** [KVUE PR #18](https://github.com/IceCream-QAQ/KVUE/pull/18) 保留已有委托与 `toRefs` 的 Map 返回值。`nativeRef`、`nativeRefs` 和 `nativeReadonlyRefs` 在 kjs 中保留字段名和值类型，验证双向写回，拒绝错键、错误赋值与只读写入。
+- [x] **KVUE-07 · P1** [KVUE PR #16](https://github.com/IceCream-QAQ/KVUE/pull/16) kjs 直接传递 Vue 的 `WatchHandle`，KMP 保留类。两端对照 getter、委托和多来源，核对首次回调、旧值为 `null`、暂停、恢复、重复停止和清理顺序。保留 `WatchContext`。
+- [x] **KVUE-08 · P1** [KVUE PR #17](https://github.com/IceCream-QAQ/KVUE/pull/17) `EffectScope.run` 将原生 `undefined` 转为 Kotlin `null`，因此保留包装。两端对照嵌套作用域、异常身份、暂停、恢复、重复停止和清理次数。
 
 ## JavaScript 实际互操作
 
 [使用场景与判断依据](ROADMAP.md#javascript-实际互操作) · [KVUE jso 示例](examples/kvue-jso/README.md) · [表格实测](benchmarks/native-interop/README.md)
 
 - [x] **JSI-01 · P1** [#86 独立注解包](packages/annotations/README.md)已通过 [`jso` 回归](integration/annotations.test.mjs)。KLIB 中的 `@JsSignature` 在 CLI 和 IDEA 保留嵌套读写、错键检查、别名、泛型和 `.d.mts`。普通 KMP、未标注的旧包和同名重载沿用原语义。动态键和不透明展开保留动态结果。对有具体 Kotlin 返回类型的函数，后续工作见 TYPE-10。
-- [ ] **JSI-02 · P1** [KVUE #9](https://github.com/IceCream-QAQ/KVUE/issues/9) KVUE 0.0.3 的 `RecordTable.vue` 已验证 `ArrayList` 中的 `jso` 行、泛型列名、作用域插槽、追加和事件回传。结合 KVUE-04 至 KVUE-06，对照原始绑定、适配器及 Kotlin、`jso`、纯 JS 三种行。让 `data` 的实际行类型贯穿 `rowKey`、列名、单元格、事件和回写，拒绝错键、跨表误用和只读写入。比较原值、深浅代理和 Ref 字段下编辑、追加、替换、清空与重新赋值的 DOM 和通知结果。区分原始容器和显式快照，禁止隐藏复制或强制刷新。
+- [x] **JSI-02 · P1** [KVUE PR #19](https://github.com/IceCream-QAQ/KVUE/pull/19) Chrome 中用 `RecordTable.vue` 对照 Kotlin 类、`jso` 和 JS 三种 ElTable 行。编辑、追加、替换、清空、重新赋值、绕过代理写入和事件次数与 Vue 一致。泛型约束由适配器提供，反例覆盖错键、只读键及跨表插槽和事件。
 - [x] **JS-06 · P1** [PR #118](https://github.com/evil-kt/kjs/pull/118) 在 TS-10 的类型区分之外，检查运行时缺键、显式 `undefined`、`null` 与省略实参的往返。对照默认值、`Object.hasOwn`、赋值、JSON 和泛型传递，记录无法无损区分的情形。以选填 Prop、默认回调与 JS 对象写入为首批场景，核对两端的实参数量、属性存在性和读回值。
 - [x] **JSI-03 · P1** [PR #119](https://github.com/evil-kt/kjs/pull/119) 用 TS 调用 Kotlin 公开方法，再由 Kotlin 调用 JS / Vue 回调。覆盖同步返回、同步抛错、Promise 成功与拒绝、`suspend`、`Unit?` 和接收者身份。对照纯 JS 行为、[回调矩阵](#cor-05-回调验收矩阵)和 TS 声明，确认参数只求值一次，JS 回调不收到额外的 Continuation，忽略 Promise 的宿主有明确拒绝处理策略。
 
@@ -81,10 +81,10 @@
 [构件分工](ROADMAP.md#推荐的-kvue-双栈方案) · [双端对照结果](ROADMAP.md#已做的双端对照) · [旧版制包对照](packages/kvue/pack.mjs)
 
 - [x] **KVUE-01 · P1** [KVUE PR #12](https://github.com/IceCream-QAQ/KVUE/pull/12) 已合入双端浏览器验收。两个独立应用共用组件和反例，比对六个构件与 KSP 输出，验证挂载、作用域插槽、必填参数、事件、模型写回与卸载。另在 kjs 侧通过 Vite 与 Chrome 验证热更新。
-- [ ] **KVUE-02 · P1** [KVUE #4](https://github.com/IceCream-QAQ/KVUE/issues/4) 已有 `distribution.json`、`kjs.integrity` 及六个共享构件的渠道间摘要检查。沿用 KVUE-01 的产物，补齐库生产版本、消费端 Kotlin / KSP 组合、插件变体、传递依赖和表示契约的兼容性检查。确认 DOM KLIB、Vue 和共享运行时在单一应用内去重。模拟构件缺失、冲突和版本不支持，构建前定位到具体文件。
+- [x] **KVUE-02 · P1** [KVUE PR #15](https://github.com/IceCream-QAQ/KVUE/pull/15) 核对六个共享构件的摘要，区分上游 Kotlin、KSP API 和下游编译器、处理器及插件版本。两端分别检查依赖来源和运行时去重。分发测试拒绝文件缺失、冲突、摘要错误和不支持的版本。
 - [x] **WS-03 · P1** [PR #124](https://github.com/evil-kt/kjs/pull/124) 以 KVUE 为首例，从 kjs 工程直接引用本地 KMP 生成的 JS KLIB。对照现有 npm 归档，验证无需重新发包即可通知对应环境、IDEA 和 Vite。结合 KL-04、INC-05 和 INC-11，覆盖成功替换、失败、恢复及仅修改转发方法。检查类型、生成代码和运行时保持同版。
 - [x] **PLUG-01 · P1** [PR #126](https://github.com/evil-kt/kjs/pull/126) 用 [BookCard.vue](examples/vue-bindings/src/components/BookCard.vue) 和 KVUE 包内适配器对照 npm 入口、平台、KLIB、KSP、编译器插件、TS 规则、Kotlin 绑定、IDEA 投影和 Vite HMR。列出提供者、版本、信任要求与失效范围。核对原生类型映射、默认 Prop、事件别名、`v-model` 和插槽的编辑与构建结果，验证禁用、缺失、不兼容与恢复。保留[独立适配器](examples/kvue-editor)作旧版对照。
-- [ ] **KVUE-03 · P1** [KVUE #10](https://github.com/IceCream-QAQ/KVUE/issues/10) 依赖 PLUG-01 与 IDE-11。在隔离 IDEA 配置分别打开 Gradle / KMP 和 kjs 目录，再验证两个插件共存的声明归属。覆盖首次导入、重开、未保存修改、导航和撤销。每个组件只有一个有效提供者。冲突时给出明确提示，保留隔离配置路径，不修改用户全局设置。
+- [x] **KVUE-03 · P1** [KVUE PR #20](https://github.com/IceCream-QAQ/KVUE/pull/20) 按模块库与源码根选择声明提供者。在隔离 IDEA 中同时启用 KVUE 和 kjs，验证书架的组件补全、未保存的 Prop 与插槽修改、诊断恢复、导航和 TS 反向导入。
 
 ### 当前双栈验证
 
@@ -106,7 +106,9 @@ node incremental.mjs
 node browser.mjs
 ```
 
-本地 Gradle 与 IDEA 同步可把注解仓库复制到 KVUE 的 `kjs/.kjs/maven/`。浏览器脚本需要 Chrome 和可解析的 `playwright-core`，详见 KVUE 仓库中的 `kjs/README.md`。这些命令覆盖已实现的路径，kjs 的 P0 反例可单独运行 `node --test integration/native-signatures.test.mjs`。
+在 KVUE 根目录运行 `node --test kjs/distribution.test.mjs kjs/release.test.mjs` 检查分发清单和重复发布保护。两端浏览器联验可在 `dual.mjs` 命令上加 `--browser`，需要 Chrome 和可解析的 `playwright-core`。在 `app` 下运行 `npm run dev` 后可访问 `/?matrix` 查看三种 ElTable 行。
+
+本地 Gradle 与 IDEA 同步可把注解仓库复制到 KVUE 的 `kjs/.kjs/maven/`。kjs 的 P0 反例可在本仓单独运行 `node --test integration/native-signatures.test.mjs`。
 
 ## KSymbol 与跨语言语义
 
