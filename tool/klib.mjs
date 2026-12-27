@@ -80,6 +80,16 @@ export function verifyInvocation(call) {
 function visit(t, action, depth = 0) {
   if (depth > 96 || !Array.isArray(t) || typeof t[0] !== "string" || !/^[A-Za-z][A-Za-z0-9?]*$/.test(t[0]) ||
       typeof t[1] !== "string" || t.length > 65536) throw Error("invalid projection IR")
+  if (t[0]==="externalType") {
+    const [,name,module,origin,...args]=t
+    const contract=origin?.[2]
+    if(!/^[A-Za-z_$][\w$]*$/.test(name) || module?.[0]!=="module" ||
+        !/^(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*(?:\/[\w~-][\w.~-]*)*$/.test(module[1]) ||
+        origin?.[0]!=="origin" || !/^[\p{L}_][\p{L}\p{N}_]*(?:\.[\p{L}_][\p{L}\p{N}_]*)*$/u.test(origin[1]) ||
+        contract?.[0]!=="v1" || !["val","var"].includes(contract[2]?.[0]) ||
+        (contract[1] && (!/^[A-Za-z_$][\w$]*$/.test(contract[1]) || args.length!==1)))
+      throw Error("Invalid @JsType contract for "+name+" from "+(origin?.[1]||"missing origin"))
+  }
   action(t)
   for (let i = 2; i < t.length; i++) visit(t[i], action, depth + 1)
 }

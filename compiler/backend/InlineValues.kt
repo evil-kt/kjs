@@ -15,11 +15,15 @@ import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.starProjectedType
 import org.jetbrains.kotlin.ir.types.isNullable
+import org.jetbrains.kotlin.ir.types.IrSimpleType
+import org.jetbrains.kotlin.ir.types.typeOrNull
 import org.jetbrains.kotlin.ir.util.*
 import org.jetbrains.kotlin.name.FqName
 
 private val marker = FqName("dev.kjs.KjsInline")
 private val jsExport = FqName("kotlin.js.JsExport")
+private val nativeType = FqName("dev.kjs.JsType")
+private val jsSignature = FqName("dev.kjs.JsSignature")
 private fun IrClass.marked() = hasAnnotation(marker)
 private fun IrFile.location(offset: Int): String {
     val line = if (offset >= 0) fileEntry.getLineNumber(offset) + 1 else 0
@@ -199,7 +203,26 @@ internal class InlineValues {
             }
         }
 
+        // Stock KMP may have already compiled a second payload access.
+        // In a binary body we cannot re-run FIR on the original expression.
+        // Only guard the ambiguous case: the declared result wraps its own
+        // input type a second time across an explicit external call contract.
+        private fun checkNestedResult(call: IrCall) {
+            val result = call.type as? IrSimpleType ?: return
+            val carrier = result.classOrNull ?: return
+            if (carrier !in erased || result.arguments.singleOrNull()?.typeOrNull?.classOrNull != carrier ||
+                call.arguments.singleOrNull()?.type?.classOrNull != carrier) return
+            val declaration = call.symbol.owner
+            val signature = declaration.getAnnotation(jsSignature)?.arguments?.firstOrNull() as? IrConst
+            if ((signature?.value as? String)?.trimStart()?.startsWith("typeof ") != true ||
+                !carrier.owner.hasAnnotation(nativeType)) return
+            error("${currentFile.location(call.startOffset)}: cannot verify nested @JsType " +
+                "${carrier.owner.fqNameWhenAvailable} returned by ${declaration.fqNameWhenAvailable}. " +
+                "Recompile the caller with kjs or pass the original reference.")
+        }
+
         override fun visitCall(expression: IrCall): IrExpression {
+            checkNestedResult(expression)
             super.visitCall(expression)
             val step = methods[expression.symbol] ?: return expression
             val fn = expression.symbol.owner
