@@ -108,11 +108,16 @@ private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: Query
     // Resolve the annotation on the declaration, never the spelling at the use
     // site. In particular, local import aliases must keep the same contract.
     val result = (fir.returnTypeRef as? FirResolvedTypeRef)?.coneType
-    if (fir.annotations.isNotEmpty() && (result is ConeDynamicType || result?.classId == inferId)) {
+    if (fir.annotations.isNotEmpty()) {
         val annotation = resolvedAnnotationsWithArguments.getAnnotationByClassId(signatureId, session)
-        if (annotation != null) return Binding(name.asString(), with(session) {
-            annotation.getStringArgument(Name.identifier("value")).orEmpty()
-        }, callableId.asSingleFqName().asString(), dynamicResult = result is ConeDynamicType)
+        if (annotation != null) {
+            val contract = with(session) { annotation.getStringArgument(Name.identifier("value")).orEmpty() }
+            // Only an explicit external reference opts a concrete Kotlin result in.
+            // Older inline call signatures still refine dynamic / jsinfer only.
+            if (result is ConeDynamicType || result?.classId == inferId || contract.trimStart().startsWith("typeof "))
+                return Binding(name.asString(), contract, callableId.asSingleFqName().asString(),
+                    dynamicResult = result is ConeDynamicType)
+        }
     }
     val target = when {
         memberOf != null -> memberOf + "." + name.asString()
@@ -335,7 +340,9 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
                 when (response) {
                     is Outcome.Invalid -> {
                         val where = diagnosticArgument(args, response.path) ?: expression
-                        reporter.reportOn(where.source, FirErrors.UNSUPPORTED, response.message.atJsSource(where.source))
+                        val message = if (binding.signature == null) response.message else
+                            response.message.replace("__signature",symbol.name.asString())
+                        reporter.reportOn(where.source, FirErrors.UNSUPPORTED, message.atJsSource(where.source))
                     }
                     is Outcome.Failure -> reporter.reportOn(expression.source, FirErrors.UNSUPPORTED, response.message)
                     is Outcome.Resolved -> for ((i, arg) in args.withIndex()) {
