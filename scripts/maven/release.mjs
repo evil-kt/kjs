@@ -1,0 +1,34 @@
+import { writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
+import { bundleName, coordinate, digest, output, readPublication, repository, version } from "./publication.mjs"
+import { signPublication } from "./sign.mjs"
+
+export function checkVersion(expected, env) {
+  if (expected !== version) throw Error("Specify the exact annotations version: " + version)
+  if (env.GITHUB_ACTIONS === "true" && (env.GITHUB_REPOSITORY !== "evil-kt/kjs" ||
+      env.GITHUB_REF !== "refs/heads/master" || env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+      !/^[0-9a-f]{64}$/.test(env.MAVEN_VERIFIED_SHA256 ?? ""))) {
+    throw Error("Use the verified manual workflow on evil-kt/kjs master")
+  }
+}
+
+export async function release(args, env) {
+  const [mode, value] = args
+  if (args.length !== 2 || mode !== "sign") throw Error("Expected sign <version>")
+  checkVersion(value, env)
+  const published = readPublication(repository, env.MAVEN_VERIFIED_SHA256)
+  const bytes = signPublication(published, env)
+  writeFileSync(join(output, bundleName), bytes)
+  writeFileSync(join(output, bundleName + ".sha256"), digest(bytes) + "  " + bundleName + "\n")
+  console.log("[maven] Signed and verified", coordinate, bundleName, digest(bytes))
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    await release(process.argv.slice(2), process.env)
+  } catch (error) {
+    console.error("[maven]", error.message)
+    process.exitCode = 1
+  }
+}

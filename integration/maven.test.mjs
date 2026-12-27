@@ -6,6 +6,7 @@ import test from "node:test"
 import { unzipSync } from "fflate"
 import { inspectLibrary } from "../lib/packages.js"
 import { compile } from "../scripts/maven/pack.mjs"
+import { signPublication, withKeyring } from "../scripts/maven/sign.mjs"
 import { readPublication, repository, source, coordinate, version, klibPath } from "../scripts/maven/publication.mjs"
 
 const root = "com/evil-kt/kjs/kjs-annotations/" + version + "/kjs-annotations-" + version
@@ -69,5 +70,23 @@ test("reject changed files, extra artifacts and mismatched verification digest",
     writeFileSync(file, "changed")
     assert.throws(() => readPublication(dir), /Invalid Maven file/)
     writeFileSync(file, original)
+  }
+})
+
+test("sign only Maven payloads with a disposable key and verify the final ZIP", () => {
+  const release = readPublication()
+  assert.throws(() => signPublication(release, {}), /SIGNING_KEY/)
+  const pass = "local-test-only"
+  const key = withKeyring(gpg => {
+    const args = ["--passphrase-fd", "0"]
+    gpg([...args, "--quick-generate-key", "kjs test <test@example.invalid>", "rsa3072", "sign", "1d"], pass + "\n")
+    return gpg([...args, "--armor", "--export-secret-keys"], pass + "\n").toString()
+  })
+  const zip = signPublication(release, {SIGNING_KEY:key, SIGNING_PASSWORD:pass})
+  const entries = unzipSync(zip)
+  assert.equal(Object.keys(entries).length, 60)
+  for (const file of release.artifacts) {
+    assert.match(Buffer.from(entries[file + ".asc"]).toString(), /^-----BEGIN PGP SIGNATURE-----/)
+    assert.ok(release.files[file].equals(entries[file]))
   }
 })

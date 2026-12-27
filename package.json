@@ -37,6 +37,7 @@
     "node": ">=22.14"
   },
   "scripts": {
+    "sign:maven": "node scripts/maven/release.mjs sign",
     "pack:maven": "npm run build:cli && node scripts/maven/pack.mjs",
     "test:maven": "npm run pack:maven && node --test integration/maven.test.mjs",
     "pack:npm": "npm run build:cli && node scripts/npm-release.mjs pack",
