@@ -1,6 +1,6 @@
 import ts from "typescript"
 import { signatureDeclaration } from "./infer.mjs"
-import { containerNames, collectionNames } from "./type-ir.mjs"
+import { binaryNames, containerNames, collectionNames } from "./type-ir.mjs"
 
 // KLIB slots and rows are the serialized form of TsType. Only the reachable
 // graph of the current public signature contributes to the declaration file.
@@ -151,6 +151,9 @@ function renderer(indices, reserved) {
       case "param":
         if (!identifier.test(text)) throw Error("Invalid type parameter in "+hint)
         return text
+      case "binary":
+        if (!binaryNames.has(text)) throw Error("Invalid binary platform type")
+        return text === "ArrayBuffer" ? text : text+"<ArrayBuffer>"
       case "externalType": {
         const [module,origin,...args]=parts
         if(module?.[0]!=="module" || origin?.[0]!=="origin" || origin[2]?.[0]!=="v1" ||

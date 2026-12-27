@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
 import { unzipSync, zipSync } from "fflate"
 import { inspectLibrary, libraryProjection, projectionEntry, projectionLimit } from "../lib/packages.js"
-import { collectionNames, node, version } from "./type-ir.mjs"
+import { binaryNames, collectionNames, node, version } from "./type-ir.mjs"
 
 // v3 adds named declarations and portable operations. Retain the v2 row
 // format for structural libraries and read v1 class-backed dependencies.
@@ -80,6 +80,7 @@ export function verifyInvocation(call) {
 function visit(t, action, depth = 0) {
   if (depth > 96 || !Array.isArray(t) || typeof t[0] !== "string" || !/^[A-Za-z][A-Za-z0-9?]*$/.test(t[0]) ||
       typeof t[1] !== "string" || t.length > 65536) throw Error("invalid projection IR")
+  if (t[0]==="binary" && (t.length!==2 || !binaryNames.has(t[1]))) throw Error("Invalid binary platform type")
   if (t[0]==="externalType") {
     const [,name,module,origin,...args]=t
     const contract=origin?.[2]

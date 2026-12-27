@@ -6,6 +6,7 @@ const primitives = new Map([["String", "string"], ["Int", "int"], ["Double", "nu
   ["Boolean", "boolean"], ["Unit", "void"], ["Nothing", "never"], ["Any", "unknown"]])
 
 export function projected([kind, value, fields], rows, owner) {
+  if (kind === "binary") return node("binary",value)
   if (kind === "carrier") return [...value, projected(fields, rows, owner)]
   if (kind === "self") return node("shape", owner)
   if (kind === "param") return node("param", value)
@@ -63,6 +64,7 @@ function argument([kind, text, ...parts], records) {
     case "bool": return text === "true"
     case "null": return null
     case "lambda": return { type: kind, arity: Number(text) }
+    case "binary": return {type:kind,name:text}
     case "externalType": return {type:kind, module:parts[0][1], name:text, arguments:parts.slice(2).map(convert)}
     case "pair": return { type: "pair", left: convert(parts[0]), right: convert(parts[1]) }
     case "list": return parts.map(convert)

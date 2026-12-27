@@ -15,6 +15,16 @@ export const collectionNames = new Map([["jsMap","Map"],["readonlyMap","Readonly
   ["jsSet","Set"],["readonlySet","ReadonlySet"]])
 const collectionKinds = new Map(Array.from(collectionNames,([k,v])=>[v,k]))
 const libDir = dirname(ts.getDefaultLibFilePath({}))
+export const binaryNames = new Set(["ArrayBuffer","DataView","Int8Array","Uint8Array","Uint8ClampedArray",
+  "Int16Array","Uint16Array","Int32Array","Uint32Array","Float32Array","Float64Array"])
+export function nativeBinary(symbol,program) {
+  if (!binaryNames.has(symbol?.name)) return
+  if (symbol.declarations?.some(d=>{
+    const source=d.getSourceFile()
+    return ts.isInterfaceDeclaration(d) && (program ? program.isSourceFileDefaultLibrary(source) :
+      dirname(source.fileName)===libDir && /lib\.es5\.d\.ts$/.test(source.fileName))
+  })) return symbol.name
+}
 export const containerNames = new Map([["promise","Promise"],["promiseLike","PromiseLike"],["awaited","Awaited"],["asyncIterable","AsyncIterable"],
   ["iterable","Iterable"],["iterator","Iterator"],["iterableIterator","IterableIterator"]])
 const containerKinds = new Map(Array.from(containerNames,([k,v])=>[v,k]))
@@ -140,6 +150,8 @@ export function declarationPlan(program, file, { npm, contract, fixed, apiSymbol
     if (type.flags & ts.TypeFlags.TypeParameter) return node("param",type.symbol.name)
     if (type.isUnion() && type.types.length<=64) return node("union","",...type.types.map(child))
     if (checker.isArrayType(type)) return node(type.symbol?.name==="ReadonlyArray"?"readonlyArray":"array", "",child(checker.getTypeArguments(type)[0]))
+    const binary=nativeBinary(type.symbol,program)
+    if (binary) return node("binary",binary)
     const containerKind=nativeContainer(type.symbol,program)
     if (containerKind) {
       const args=checker.getTypeArguments(type)
@@ -320,6 +332,12 @@ export function declarationPlan(program, file, { npm, contract, fixed, apiSymbol
     const args = (n.typeArguments ?? []).map(lower)
     const declarations = sym.declarations ?? []
     const builtin = declarations.some(d => program.isSourceFileDefaultLibrary(d.getSourceFile()))
+    const binary=builtin && nativeBinary(sym,program)
+    if (binary) {
+      if (args.length && (args.length!==1 || args[0][0]!=="binary" || args[0][1]!=="ArrayBuffer"))
+        return unsupported("typed array buffer constraint")
+      return node("binary",binary)
+    }
     const containerKind=builtin && nativeContainer(sym,program)
     if (containerKind && args.length===1) return node(containerKind,"",args[0])
     const collection = builtin && nativeCollection(sym,program)
