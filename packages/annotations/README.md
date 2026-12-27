@@ -107,6 +107,21 @@ class CellHandle<T>(val raw: NativeCell<T>) {
 
 kjs 从解析后的类声明读取模块、导出名和类型实参，记录版本和属性的可写性。`CellHandle<Int>` 的直接 JS 边界使用 `import("sample-lib").Cell<number>`。第三个参数可省略，用于指定一元泛型的载荷属性。映射不继承到普通子类，不给同形对象添加身份，也不提供 JS 构造器。库作者负责提供真实的 npm 类型依赖和匹配的实现。用注解可以跟随 KLIB 传递身份，无需每个消费者另装提供声明映射的插件。
 
+## 可逆的代理视图
+
+对确实能从代理取回原对象的库，可以用同一组名标记一元投影和逆操作。
+
+```kotlin
+@dev.kjs.JsProjection("vue.proxy")
+@dev.kjs.JsSignature("typeof import('vue').reactive")
+fun <T : Any> proxy(input: T): T = api.reactive(input)
+
+@dev.kjs.JsProjection("vue.proxy", restore = true)
+fun <T> original(input: T): T = api.toRaw(input)
+```
+
+FIR 在推导代理表达式时保留输入类型。若代理读出的字段已经解包，`original(proxy(row))` 仍按原始 `row` 检查。来源跟随推导出的类型，不会改变同形对象、其他组或普通 Kotlin 调用。逆操作缺少匹配来源时沿用声明的返回类型。显式擦除类型或跨二进制边界时不能依赖本地来源仍存在。两个函数的实际实现和对象身份由库保证。
+
 ## 构建与发布
 
 `npm run test:maven` 在 Node 下制包并执行本地验收。见[制包、签名和 Central 发布流程](../../docs/maven-release.md)。
