@@ -324,16 +324,7 @@ class ShelfStarter : ModernApplicationStarter() {
                 exitProcess(0)
             }
             if (root.name == "shelf-bindings") {
-                val gridFile = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/GridUse.kt")))
-                val grid = readAction { PsiManager.getInstance(project).findFile(gridFile) as KtFile }
-                val gridIssues = errors(grid)
-                check(gridIssues.isEmpty()) { gridIssues }
-                verifyEditor(project,grid,"cell.item.isbn",listOf(
-                    "cell.<caret>" to listOf("item","previous","select"),
-                    "cell.item.<caret>" to listOf("id","isbn"),
-                    "cell.previous?.<caret> ?: \"none\"" to listOf("id","isbn")
-                ),"price",subset=true,nativeCompletion=true,absent=setOf("price","title"))
-                check(errors(grid).isEmpty())
+                verifyBindingExports(project,root,sync)
                 val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/App.kt")))
                 val file = readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
                 val initial = errors(file)
@@ -759,6 +750,31 @@ class ShelfStarter : ModernApplicationStarter() {
             t.printStackTrace()
             exitProcess(1)
         }
+    }
+
+    private suspend fun verifyBindingExports(project: Project, root: File, sync: ProjectSync) {
+        val npmFile = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Npm.kt")))
+        val npm = readAction { PsiManager.getInstance(project).findFile(npmFile) as KtFile }
+        val npmIssues = errors(npm)
+        check(npmIssues.isEmpty()) { npmIssues }
+        verifyEditor(project,npm,"alias.prefix",listOf("alias.<caret>" to listOf("prefix","invoke")),subset=true)
+        verifyEditor(project,npm,"it.name",listOf("it.<caret>" to listOf("name")),"price",subset=true,nativeCompletion=true,absent=setOf("price"))
+        readAction {
+            val file=File(root,".kjs-idea/kotlin/bindings").listFiles()!!.single { it.readText().contains("package npm.widgets\n") }
+            val psi=PsiManager.getInstance(project).findFile(checkNotNull(LocalFileSystem.getInstance().findFileByIoFile(file))) as KtFile
+            val label=psi.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedDeclaration>().single { it.name=="label" }
+            check(sync.references.generated(label)?.singleOrNull()?.containingFile?.name=="index.d.ts")
+        }
+        val gridFile = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/GridUse.kt")))
+        val grid = readAction { PsiManager.getInstance(project).findFile(gridFile) as KtFile }
+        val gridIssues = errors(grid)
+        check(gridIssues.isEmpty()) { gridIssues }
+        verifyEditor(project,grid,"cell.item.isbn",listOf(
+            "cell.<caret>" to listOf("item","previous","select"),
+            "cell.item.<caret>" to listOf("id","isbn"),
+            "cell.previous?.<caret> ?: \"none\"" to listOf("id","isbn")
+        ),"price",subset=true,nativeCompletion=true,absent=setOf("price","title"))
+        check(errors(grid).isEmpty())
     }
 
     private suspend fun verifyStore(project:Project,root:File,sync:ProjectSync) {

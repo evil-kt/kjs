@@ -11,6 +11,7 @@ import { kotlinJs } from "../tool/vite.mjs"
 import { compileProject } from "../tool/compile.mjs"
 import { developmentSession, projectAt } from "../tool/index.mjs"
 import { projectApi } from "../tool/api.mjs"
+import { npmBindingFixture } from "../scripts/npm-binding-fixture.mjs"
 import { projectionLibraries } from "../tool/klib.mjs"
 
 const repo = resolve(import.meta.dirname,"..")
@@ -356,4 +357,58 @@ test("an IDEA and CLI source can be backed by a Vite plugin virtual module",asyn
   await build({root,configFile:false,plugins:[kotlinJs(),labels],logLevel:"error",build:{
     lib:{entry:path("main.js"),formats:["es"],fileName:()=>"virtual.mjs"}}})
   assert.equal((await import(pathToFileURL(path("dist/virtual.mjs")))).label(),"ok")
+})
+
+test("claimed npm exports keep their TS origin, ordinary siblings and runtime identity",async t=>{
+  const {root,path,put}=fixture(t)
+  const settings={name:"plain",platform:"browser"}
+  put("package.json",{name:"plain",type:"module",dependencies:{widgets:"1",format:"1",legacy:"1"}})
+  put("kotlin.json",settings)
+  const {source,plugins,manifest,declaration}=npmBindingFixture(put)
+  put("src/Demo.kt",source)
+  const api=idea=>projectApi(projectAt(root),undefined,{idea})
+  const data=api(true)
+  const lookup=(pkg,name)=>data.symbols.find(s=>s.module===pkg && s.export===name)
+  const label=lookup("npm.widgets","label")
+  const other=lookup("npm.widgets.alias","Other")
+  const legacy=lookup("npm.legacy","label")
+  assert.equal(data.bindings.length,4)
+  assert.equal(lookup("npm.widgets","up").value.kind,"function")
+  assert.equal(label.id,other.id)
+  assert.equal(label.view,lookup("npm.widgets.alias","default").view)
+  assert.equal(label.view,other.view)
+  assert.notEqual(label.declarationId,legacy.declarationId)
+  assert.notEqual(label.view,legacy.view)
+  assert.equal(other.runtime,"widgets/alias")
+  assert.equal(other.source.file,path("node_modules/widgets/index.d.ts"))
+  assert.equal(label.bindings.length,2)
+  assert.ok(data.navigation.get(other.alias).some(n=>n.name==="Other"))
+  put("node_modules/widgets/index.d.ts",declaration.replace("prefix: string","prefix: number"))
+  assert.notEqual(api(false).bindings.find(s=>s.export==="Other").view,label.view)
+  put("node_modules/widgets/index.d.ts",declaration)
+  put("kotlin.json",{...settings,plugins:[]})
+  assert.equal(api(false).symbols.find(s=>s.export==="Other").value.kind,"object")
+  put("kotlin.json",settings)
+  put("entry.js",'export { original, run } from "./src/Demo.kt"\nexport { label } from "widgets"')
+  await build({root,configFile:false,plugins:[kotlinJs()],logLevel:"error",build:{
+    lib:{entry:path("entry.js"),formats:["es"],fileName:()=>"test.mjs"},minify:false
+  }})
+  const app=await import(pathToFileURL(path("dist/test.mjs")))
+  assert.equal(app.original(),app.label)
+  assert.equal(app.run(),"@@ADA@!@old")
+  const session=developmentSession(root)
+  try {
+    await session.build()
+    put("src/Demo.kt",source.replace('"Ada"','"Pat"'))
+    const edit=await session.build()
+    assert.equal(edit.stats.backend,"resident")
+    put("node_modules/widgets/index.d.ts",declaration.replace("prefix: string","prefix: boolean"))
+    await assert.rejects(session.build({recheck:true}),/plus|Boolean|unresolved reference/i)
+    put("node_modules/widgets/index.d.ts",declaration)
+    await session.build({recheck:true})
+  } finally { await session.close() }
+  put("node_modules/format/duplicate.mjs",'export default {name:"duplicate",loadExport(){return {}}}')
+  plugins.push("./duplicate.mjs")
+  manifest()
+  assert.throws(()=>api(false),/Multiple kjs export providers.*format, duplicate/)
 })

@@ -29,6 +29,23 @@ Vue 的 Props 要求 `book: Book`，可选 `disabled: boolean`。事件 `select:
 
 同一个 npm 插件还可以通过 `editor.project` 为 IDEA 的 Kotlin 源码贡献声明、诊断和导航，详见[原版 IDEA 书架实验](stock-idea.md)。
 
+## 为已有的 npm 导出提供调用
+
+当 Kotlin 代码写下 `import npm.widgets.label as Label` 时，宿主先解析 `widgets` 的包入口和 TypeScript 声明。插件可以实现同步的 `loadExport`，只认领自己理解的值。普通具名导入只请求指定成员，星号导入会请求全部可见成员。
+
+```js
+loadExport(record, { checker, type, project }) {
+  if (record.runtime !== "widgets" || !type.getProperty("prefix")) return
+  return { valueType: project(checker, type), metadata: { formatter: true } }
+}
+```
+
+`record.runtime` 是运行时模块说明符，包含子路径。`record.export` 保留该入口的导出名，包括 `default`。`record.declarationId` 与 `record.source` 指向解析别名后的声明。上下文中的 `exported` 和 `symbol` 分别是入口符号与实际声明符号。插件可用当前 Program 的 checker 查询类型，返回可序列化的数据，不能把编译器对象放进元数据。
+
+没有插件认领时继续使用原有 TS 投影。若两个插件同时认领，宿主会在导入处报告冲突。一个提供者可以借助既有 `transform` 和 `generate` 提供多个重载，省略 `valueType` 时宿主尝试投影原值的字段。对包含构造签名等无法直接投影的对象，应显式提供保留给 Kotlin 的字段记录。框架约定由插件解释，kjs 保留原模块的 JS 引用。
+
+见[泛型工厂与重导出夹具](../scripts/npm-binding-fixture.mjs)。CLI 与 IDEA 共用它检查不同版本的同名导出、属性、调用和泛型回调。声明文件参与构建指纹，额外输入通过 `watchFile` 登记。
+
 ## 插件注册
 
 [示例适配包](../examples/vue-bindings/adapter/package.json) 通过 `package.json` 中的 `kjs` 元数据注册两个入口。

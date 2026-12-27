@@ -138,16 +138,21 @@ export async function openIdeaProject(root, send, additions, messages) {
       // only the IDE copy through a private getter. Keep real KSP, IR and
       // reverse declaration inputs untouched in scratch.
       if (api.bindings?.length) {
-        for (const route of p.imports.entries.filter(e=>e.loader)) {
+        for (const route of p.imports.entries) {
           const symbols=api.bindings.filter(s=>s.alias===route.alias)
           if (!symbols.length) continue
-          const lines=["package "+route.kotlin,""]
+          const file="Npm_"+route.alias+".kt"
+          const body=api.editorBindings?.get(file) ?? api.npm.get(route.alias)
+          // Mixed npm modules also contain ordinary functions and types.
+          // Replace just the claimed values, retaining the navigation file.
+          const claimed=new Set(symbols.map(s=>"external val "+packageName(s.export)+': @dev.kjs.JsView("'+s.view+'") dev.kjs.jsinfer'))
+          const lines=body.split("\n").filter(line=>!line.startsWith("@file:JsModule(") && !claimed.has(line))
           for (const [index,symbol] of symbols.entries()) {
             const ref="__kjsView_"+route.alias+"_"+index
             lines.push('private external fun '+ref+'(): @dev.kjs.JsView("'+symbol.view+'") dev.kjs.jsinfer',
               "val "+packageName(symbol.export)+" get() = "+ref+"()")
           }
-          writeFileSync(join(generated,"bindings/Npm_"+route.alias+".kt"),lines.join("\n")+"\n")
+          writeFileSync(join(generated,"bindings",file),lines.join("\n")+"\n")
         }
       }
       if (components.length) cpSync(join(scratch, "generated"), join(generated, "components"), { recursive: true })
