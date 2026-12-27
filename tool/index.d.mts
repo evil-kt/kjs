@@ -152,6 +152,8 @@ export interface KotlinEnvironment {
   /** Enable the pinned kotlinx.coroutines libraries and kjs adapters for this environment. */
   coroutines?: boolean
   dependencies?: string[]
+  /** Local Kotlin/JS KLIB files or directories, relative to this config. */
+  localKlibs?: string[]
   ksp?: string[]
   kspOptions?: Record<string, string>
   compilerPlugins?: string[]

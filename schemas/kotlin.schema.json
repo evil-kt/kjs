@@ -147,6 +147,10 @@
         "dependencies": {
           "$ref": "#/definitions/strings"
         },
+        "localKlibs": {
+          "$ref": "#/definitions/strings",
+          "description": "Paths to local Kotlin/JS KLIBs or directories of .klib files. Does not load plugins or run Gradle."
+        },
         "ksp": {
           "$ref": "#/definitions/strings"
         },

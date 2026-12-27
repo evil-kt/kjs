@@ -74,6 +74,7 @@ export function explainEnvironment(p,query) {
       p.dependencies.filter(dep=>dep.tools.coroutines).map(dep=>dep.name)})
   const details={
     settings, platforms:selectedPlatforms,
+    localKlibs:p.localKlibs.filter(lib=>!query||artifactMatches(lib,query)),
     types:declarations.filter(d=>matches(d.name)||d.path===query||basename(d.path)===query),
     tsconfig:inputs,lib:options.lib,
     packages:decisions, runtimes:runtimes.filter(item=>matches(item.name)),
@@ -85,7 +86,7 @@ export function explainEnvironment(p,query) {
   const exportName=query.slice(key.length+1)
   const symbol=exportName && !selectedPlatforms.some(d=>d.ref===query) ? exportOrigin(p,key,exportName) : undefined
   const matched = symbol ? symbol.status==="resolved" || symbol.status==="excluded" :
-    !!(decisions.length || selectedPlatforms.length || details.types.length || details.modules.length ||
+    !!(decisions.length || selectedPlatforms.length || details.types.length || details.modules.length || details.localKlibs.length ||
       details.runtimes.length || settings[query] || query==="kjs")
   return {name:p.name,query,matched,...details,artifacts,symbol}
 }

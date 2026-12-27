@@ -7,7 +7,7 @@ import { discoverImports } from "./imports.mjs"
 import { validateVersions, versions } from "../lib/toolchain.js"
 import { resolveKotlinPackages, uniqueLibraries } from "../lib/packages.js"
 import { resolveStdlib,verifyRuntimeGraph } from "./stdlib.mjs"
-import { enumValue, projectRoot, readEnvironment, readJSON, record, resolvePlatforms, strings, validate } from "./config.mjs"
+import { enumValue, localKlibs, projectRoot, readEnvironment, readJSON, record, resolvePlatforms, strings, validate } from "./config.mjs"
 
 const ignored = ["**/node_modules/**", "**/.git/**", "**/.kjs/**", "**/.kjs-idea/**", "**/dist/**", "**/.idea/**"]
 const identifier = /^[A-Za-z_][\w-]*$/
@@ -78,6 +78,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, tra
   const module = validateName(config.output?.name ?? name)
   const kind = enumValue("output.type", config.output?.type ?? "library", ["library", "application", "klib", "check"])
   const platform = resolvePlatforms(root, pkg, legacy ? ["browser"] : config.platform ?? [], trace)
+  const local = localKlibs(config.localKlibs)
   const compiler = compilerSettings(platform, config)
   const args = compiler.freeCompilerArgs ?? []
   const esm = compiler.moduleKind === "es" && compiler.target !== "es5"
@@ -104,7 +105,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, tra
   }
   const tools = { projectRoot:root, perFile, sharedStdlib, coroutines:config.coroutines, runtime: config.runtime ?? "managed", kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
     ksp: legacy ? config.ksp : undefined, packages, platforms: platform.names,
-    libraries: config.libraries, platformLibraries: platform.libraries, compilerOptions: compiler,
+    libraries: config.libraries, platformLibraries: uniqueLibraries([...platform.libraries,...local.libraries]), compilerOptions: compiler,
     kspOptions: stringMap(config.kspOptions, "kspOptions"), compilerPluginOptions, projection: config.compilerPlugins === undefined ||
       config.compilerPlugins.includes("kjs") }
   const providers = packages.filter(pkg=>pkg.plugins?.length)
@@ -136,7 +137,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, tra
   const globals = [...new Set([...platform.globals, ...strings(config.bindings?.globals, "bindings.globals")])]
   const tsconfig = config.typescript?.config ?? (!multi && existsSync(join(root,"tsconfig.json")) ? join(root,"tsconfig.json") : undefined)
   if (tsconfig && !existsSync(tsconfig)) throw new Error("Missing tsconfig " + tsconfig)
-  const watches = [...new Set([...inputs, ...platform.sources, ...packages.map(pkg => pkg.manifest),
+  const watches = [...new Set([...inputs, ...local.paths, ...platform.sources, ...packages.map(pkg => pkg.manifest),
     ...platform.libraries.map(lib=>lib.path), ...packages.flatMap(pkg=>pkg.libraries.map(lib=>lib.path)),
     ...packages.flatMap(pkg=>[...pkg.processors,...pkg.compilerPlugins].map(item=>item.path)),
     ...packages.flatMap(pkg=>pkg.plugins ?? []),
@@ -151,7 +152,7 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, tra
   const standalone = kind === "application" || !!outputDir || !platform.names.includes("browser")
   const sidecar = api && standalone ? module + (es ? ".api.mjs" : ".api.cjs") : undefined
   return { root, name, module, src, roots, include, exclude, cache, output, outputDir, kind, api, npm, tools, hmr, perFile, multi, fallback,
-    legacy, manifest: join(root,"package.json"), manifestData:pkg, watches, configInputs:inputs, config, platform, tsconfig, globals, standalone, sidecar,
+    localKlibs:local.libraries, legacy, manifest: join(root,"package.json"), manifestData:pkg, watches, configInputs:inputs, config, platform, tsconfig, globals, standalone, sidecar,
     dependsOn: lists.dependsOn ?? [], friends: lists.friends ?? [], dependencies: [],
     js: join(output, file), types: join(output, dts), klib: join(cache, "current", module + ".klib") }
 }
@@ -267,7 +268,7 @@ export function affectedEnvironments(previous, next, file) {
 export function environmentSettings(p) {
   return {
     name:p.name, module:p.module, include:p.include, exclude:p.exclude, platforms:p.platform.names,
-    platformNotes:p.platform.notes,
+    platformNotes:p.platform.notes, localKlibs:p.localKlibs,
     kind:p.kind, output:p.outputDir ?? p.output, perFile:p.perFile, runtime:p.tools.runtime,
     kotlinVersion:p.tools.kotlin, coroutines:!!p.tools.coroutines, projection:p.tools.projection,
     selection:Object.fromEntries(["dependencies","ksp","compilerPlugins","plugins","trustedPlugins"].map(key=>
