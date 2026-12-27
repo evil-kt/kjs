@@ -497,7 +497,8 @@ internal class Inference(private val endpoint: String?,
         }
         // Generated external declarations can contain K2-only callback result
         // variables. Only explicit arguments on a user signature name TS slots.
-        val types = if (binding.signature == null && projection.operation(binding.name)==null) emptyList() else typeArguments.mapNotNull {
+        val opaqueCarrier = binding.declaredCarrier != null && values.singleOrNull()?.kind == "input"
+        val types = if (opaqueCarrier || binding.signature == null && projection.operation(binding.name)==null) emptyList() else typeArguments.mapNotNull {
             if (it.source?.kind != KtRealSourceElementKind) return@mapNotNull null
             val ref = (it as? FirTypeProjectionWithVariance)?.typeRef as? FirResolvedTypeRef ?: return@mapNotNull null
             try { typed(ref.coneType,session) }
@@ -580,6 +581,9 @@ internal class Inference(private val endpoint: String?,
             if (tree.kind == "invalid") return Outcome.Invalid("-1", tree.text)
             TypePlan.read(tree).copy(exactOptional=exactOptional)
         }
+        val declared = query.call.binding.declaredCarrier
+        if (declared != null && query.call.arguments.singleOrNull()?.kind == "input" && plan.acceptsOpaqueInput(declared))
+            return Outcome.Resolved(declared)
         // Identity of a referenced npm type depends on its declaration symbol,
         // not a matching Kotlin record. Let the checker establish the witness.
         if (contract?.trimStart()?.startsWith("typeof ") == true && query.call.arguments.any {
