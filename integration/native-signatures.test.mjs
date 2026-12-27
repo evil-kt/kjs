@@ -41,6 +41,18 @@ fun firstCell(items: Array<Handle<Int>>) = items[0]
 fun applyToCell(input: (Handle<Int>)->Int) = input(create())
 class OtherState(val count: Handle<Int>)
 fun restoreView() = unwrap(deep(State(create())))
+fun inlineRow() = dev.kjs.jsObject("count" to wrapCell(5))
+fun projectedKeys(): Int {
+    val row = shallow(dev.kjs.jsObject("count" to wrapCell(5)))
+    val column = bridge.select(row, "count")
+    val all = bridge.columns(row)
+    val n: Int = column.value
+    check(n == 5 && all.count.value == n)
+    all.count.value = 7
+    check(row.count.value == 7)
+    column.value = 9
+    return row.count.value
+}
 fun restoreGeneric(): Handle<Int> {
     val row = State(create())
     val view = deep(row)
@@ -82,6 +94,8 @@ fun restoreGeneric(): Handle<Int> {
   assert.equal(mod.rawRow().count.value,1)
   assert.ok(isRef(mod.restoreView().count))
   assert.ok(isRef(mod.restoreGeneric()))
+  assert.ok(isRef(mod.inlineRow().count))
+  assert.equal(mod.projectedKeys(),9)
   assert.equal(mod.firstCell([first]),first)
   assert.equal(mod.applyToCell(input=>input.value),1)
   const consumer=put("app/use.mts",`import {nested, write, relay, cells, firstCell, readonlyCell, applyToCell, proxyRow, rawRow, shallowRow} from "./dist/${built.js.split(/[\\/]/).pop()}"
@@ -128,6 +142,14 @@ fun wrongRecord(): Int {
     val row = dev.kjs.jsObject("count" to create())
     return bridge.original(bridge.deep(row)).count
 }
+fun wrongKeys(): Int {
+    val row = bridge.shallow(dev.kjs.jsObject("count" to bridge.wrap(5)))
+    bridge.select(row, "count").value.value
+    bridge.columns(row).count.value.value
+    bridge.select(row, "count").value = "wrong"
+    bridge.select(row, "unknown")
+    return row.count.value
+}
 `)
   await assert.rejects(compileProject(app),err=>{
     assert.match(err.message,/Invalid.kt:2:.*(?:mismatch|expected).*Int/)
@@ -136,6 +158,9 @@ fun wrongRecord(): Int {
     assert.match(err.message,/Invalid.kt:5:.*(?:reassigned|readonly|immutable)/i)
     assert.match(err.message,/Invalid.kt:6:.*(?:mismatch|expected).*Int/i)
     assert.match(err.message,/Invalid.kt:9:.*(?:mismatch|expected).*Int/i)
+    for (const line of [13,14]) assert.match(err.message,new RegExp("Invalid.kt:"+line+":.*unresolved reference 'value'","i"))
+    assert.match(err.message,/Invalid.kt:15:.*(?:mismatch|expected|assign)/i)
+    assert.match(err.message,/Invalid.kt:16:.*(?:TS2|unknown)/i)
     return true
   })
 })
