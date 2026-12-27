@@ -1344,7 +1344,12 @@ class ShelfStarter : ModernApplicationStarter() {
             manager.commitDocument(document)
         }
         check(errors(file).isEmpty()) { errors(file) }
+        verifyEditor(project,file,"first.value.name",listOf("first.value.<caret>" to listOf("name","ordinal")),
+            "missing",subset=true,nativeCompletion=true)
         try {
+            edit(source.replace("section = Section.List","section = 1"))
+            val write = errors(file)
+            check(write.any { "TYPE_MISMATCH" in it }) { write }
             edit(source + "\nfun twice(): Int = nested().value.value\nfun wrong(): Handle<Int> = nested().value\nfun badProxy(): Int = deep(State(create())).count.value\n")
             val diagnostics = errors(file)
             check(diagnostics.count { "UNRESOLVED_REFERENCE on value" in it } == 2) { diagnostics }
