@@ -62,6 +62,7 @@ function argument([kind, text, ...parts], records) {
     case "bool": return text === "true"
     case "null": return null
     case "lambda": return { type: kind, arity: Number(text) }
+    case "externalType": return {type:kind, module:parts[0][1], name:text, arguments:parts.slice(2).map(convert)}
     case "pair": return { type: "pair", left: convert(parts[0]), right: convert(parts[1]) }
     case "list": return parts.map(convert)
     case "function": return { type: kind, params: parts.slice(0, -1).map(convert), result: convert(parts.at(-1)),
@@ -114,5 +115,6 @@ export function checkerCall(compiler, request) {
   const target = request.target && argument(request.target,records)
   const result = compiler.infer(request.name, args, request.signature, request.types?.map(t => argument(t, records)), true,target,request.action)
   if (result.error) return node("error", result.error, node("path", result.path ?? result.index))
+  if (result.sameInput !== undefined) return node("input",String(result.sameInput))
   return projected(result.type, compiler.rows)
 }

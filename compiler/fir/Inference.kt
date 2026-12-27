@@ -427,7 +427,19 @@ internal class Inference(private val endpoint: String?,
             pendingReferences[i]?.let { return@mapIndexed TsType("lambda",it.toString()) }
             try {
                 val inner = (arg as? FirSpreadArgumentExpression)?.expression ?: arg
-                val value = projection.argumentType(projection.argument(inner, contextual, binding.signature != null, session))
+                val type = inner.coneTypeOrNull
+                val native = if (session != null && binding.signature?.trimStart()?.startsWith("typeof ") == true)
+                    type?.nativeType(session) else null
+                val value = if (native != null && type != null && !type.isMarkedNullable)
+                    native.application(type.typeArguments.map {
+                        // During nested call collection the carrier is already known
+                        // but K2 may still own a fresh variable for its payload.
+                        // Keep the original Cone type when the checker returns this
+                        // application. Never substitute the placeholder into FIR.
+                        if (it.type is ConeTypeVariableType || it.type is ConeTypeParameterType) TsType("unknown")
+                        else typed(it.type,session)
+                    })
+                else projection.argumentType(projection.argument(inner, contextual, binding.signature != null, session))
                 if (arg is FirSpreadArgumentExpression && arg.isSpread && value.isArray &&
                     (binding.dynamicResult || projection.operation(binding.name)!=null)) unary("spread",value[0]) else value
             }
@@ -525,6 +537,10 @@ internal class Inference(private val endpoint: String?,
             if (tree.kind == "invalid") return Outcome.Invalid("-1", tree.text)
             TypePlan.read(tree).copy(exactOptional=exactOptional)
         }
+        // Identity of a referenced npm type depends on its declaration symbol,
+        // not a matching Kotlin record. Let the checker establish the witness.
+        if (query.call.arguments.any { it.kind == "externalType" })
+            return Outcome.Unsupported("native type declaration identity")
         val partial = snapshot.fallback == "dynamic"
         return projection.evaluate(query.call,plan,partial,exactOptional)
     }
@@ -550,6 +566,7 @@ internal class Inference(private val endpoint: String?,
         val response = request(query, "call", extra)
         return when (response.kind) {
             "error" -> Outcome.Invalid(response.only.text, response.text)
+            "input" -> Outcome.Resolved(response)
             else -> try { Outcome.Resolved(projection.projectResult(response)) }
                 catch (e: NoRule) { Outcome.Invalid(e.path, "Cannot project TS result: " + e.reason) }
         }
