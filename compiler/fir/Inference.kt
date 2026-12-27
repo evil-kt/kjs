@@ -309,6 +309,7 @@ internal class Inference(private val endpoint: String?,
                          private val compare: Boolean = System.getenv("KJS_INFERENCE_MODE") == "checker",
                          val packages:Set<String> = emptySet(),
                          private val editorNames:Map<String,String> = emptyMap(),
+                         private val language: LanguageRuntime = ProjectLanguage(),
                          checkCancelled: () -> Unit = {}) {
     private val transport = TypeTransport(endpoint, checkCancelled)
     companion object {
@@ -322,8 +323,11 @@ internal class Inference(private val endpoint: String?,
     }
 
     val projection by lazy {
-        if (endpoint == null) TypeProjection(::expand)
-        else TypeProjection(::expand,snapshot.module,snapshot.projections,snapshot.views,snapshot.lowerings,snapshot.plan,editorNames, System.getenv("KJS_FIR_BINDINGS")!=null)
+        val input = if (endpoint == null) LanguageInput("",emptyList(),emptyList(),emptyMap(),
+            TypePlan(emptyMap(),emptyMap()),editorNames,false)
+        else LanguageInput(snapshot.module,snapshot.projections,snapshot.views,snapshot.lowerings,
+            snapshot.plan,editorNames,System.getenv("KJS_FIR_BINDINGS")!=null)
+        language.create(input,::expand)
     }
 
     // Export the parsed rule, never a particular call's instantiation. The
@@ -392,7 +396,7 @@ internal class Inference(private val endpoint: String?,
         if ((expression.coneTypeOrNull is ConeDynamicType && !expression.isUndefined()) || expression.coneTypeOrNull?.hasError() == true) return null
         val actual = try { projection.argument(expression, false, false, session) }
             catch (e: IllegalArgumentException) { return e.message }
-        val accepted = try { TypeOperations(snapshot.plan, projection.rows).assignable(actual, expected) }
+        val accepted = try { projection.operations().assignable(actual, expected) }
             catch (e: NoRule) { return "Cannot verify setter: " + e.reason }
         return if (accepted) null else "TS2322 " + (actual.resizeRisk(expected)
             ?: ("Cannot assign " + actual.describe() + " to " + expected.describe()))
@@ -405,34 +409,10 @@ internal class Inference(private val endpoint: String?,
             if (tree.kind != "plan") return emptyList()
             TypePlan.read(tree).copy(exactOptional=exactOptional)
         }
-        val ops = TypeOperations(plan, projection.rows, partial = true)
-        val symbol = plan.bindings[if (binding.signature == null) binding.name else "__signature"] ?: return emptyList()
-        val views = symbol.parts.mapNotNull { signature ->
-            if (signature.kind != "signature") return@mapNotNull null
-            val input = signature[1].parts.getOrNull(argument) ?: return@mapNotNull null
-            try {
-                val formal = input.only
-                val constraint = signature[0].parts.find { formal.kind == "param" && it.text == formal.text }
-                var value = ops.eval(constraint?.get(0) ?: formal)
-                for (key in path) value = ops.record(value).parts.find { it.text == key }?.get(0) ?: return@mapNotNull null
-                ops.record(value).parts.filterNot { it.kind=="operator" }
-            } catch (_: NoRule) { null }
-        }
-        return views.distinct().singleOrNull().orEmpty()
+        return projection.expectedKeys(plan,binding,argument,path)
     }
 
-    fun ignoresCallbackResult(binding: Binding, index: Int): Boolean {
-        if (binding.signature != null) return false
-        val signatures = projection.operation(binding.name)?.parts?.drop(1) ?:
-            snapshot.plan.bindings[binding.name]?.parts ?: return false
-        return signatures.isNotEmpty() && signatures.all { signature ->
-            val param = signature.parts.getOrNull(1)?.parts?.getOrNull(index) ?: return@all false
-            try {
-                val fn = snapshot.plan.head(param.only)
-                fn.kind=="fn" && snapshot.plan.head(fn[1]).kind=="void"
-            } catch (_: NoRule) { false }
-        }
-    }
+    fun ignoresCallbackResult(binding: Binding, index: Int) = projection.ignoresCallbackResult(binding,index)
 
     fun resolve(binding: Binding, args: List<FirExpression>, contextual: Boolean = false,
                 site: CallSite = CallSite(), typeArguments: List<FirTypeProjection> = emptyList(), session: FirSession? = null,
@@ -546,16 +526,7 @@ internal class Inference(private val endpoint: String?,
             TypePlan.read(tree).copy(exactOptional=exactOptional)
         }
         val partial = snapshot.fallback == "dynamic"
-        return when (val result = LocalCalls(plan, projection.rows, partial, exactOptional).evaluate(query.call)) {
-            is Outcome.Resolved -> try {
-                if (result.type.kind == "input") result else Outcome.Resolved(
-                    projection.projectResult(result.type,partial,query.call.binding.dynamicResult),result.precomputed)
-            }
-                catch (e: NoRule) {
-                    result.projectionError?.let { Outcome.Invalid("-1",it,projection=true) } ?: Outcome.Unsupported(e.reason, e.path)
-                }
-            else -> result
-        }
+        return projection.evaluate(query.call,plan,partial,exactOptional)
     }
 
     private fun checker(query: Query): Outcome {

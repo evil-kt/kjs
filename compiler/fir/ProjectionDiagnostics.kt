@@ -86,7 +86,7 @@ internal fun TsView.summary() = TsSummary(registry).record(id)?.let {
 internal fun fieldMismatch(expected:TsView, actual:TsView):String? {
     if (expected.registry!==actual.registry || expected.id==actual.id) return null
     val registry = expected.registry
-    val ops = TypeOperations(registry.plan,registry.rows)
+    val ops = registry.operations()
     val visited = mutableSetOf<Pair<String,String>>()
     var budget = 1024
     fun compare(left:String,right:String,prefix:String,depth:Int):String? {

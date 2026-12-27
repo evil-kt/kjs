@@ -27,27 +27,13 @@ internal fun ConeKotlinType.hasNativeStorage(): Boolean =
         (it.annotationTypeRef as? FirResolvedTypeRef)?.coneType?.classId == storageId
     }
 
-private val concrete = setOf("kotlin.collections.HashMap","kotlin.collections.LinkedHashMap",
-    "kotlin.collections.HashSet","kotlin.collections.LinkedHashSet")
-private val interfaces = setOf("kotlin.collections.Map","kotlin.collections.MutableMap",
-    "kotlin.collections.Set","kotlin.collections.MutableSet")
-internal fun ConeKotlinType.isStorageInterface() = classId?.asSingleFqName()?.asString() in interfaces
-
-private val jsClasses = mapOf(
-    "jsMap" to "kotlin.js.collections.JsMap", "readonlyMap" to "kotlin.js.collections.JsReadonlyMap",
-    "jsSet" to "kotlin.js.collections.JsSet", "readonlySet" to "kotlin.js.collections.JsReadonlySet"
-)
-
-internal fun collectionKind(name: String, projected: Boolean = false): String {
-    val writable = !name.contains(".JsReadonly") && (name !in interfaces || name.contains(".Mutable"))
-    return (if (writable && !projected) "js" else "readonly") + if (name.endsWith("Map")) "Map" else "Set"
-}
+internal fun ConeKotlinType.isStorageInterface() = classId?.asSingleFqName()?.asString() in collectionInterfaces
 
 internal fun ConeKotlinType.nativeCollectionName(session: FirSession?): String? {
     val name = classId?.asSingleFqName()?.asString() ?: return null
     if (name in jsClasses.values) return name
-    if (name in interfaces) return name.takeIf { hasNativeStorage() }
-    if (name !in concrete) return null
+    if (name in collectionInterfaces) return name.takeIf { hasNativeStorage() }
+    if (name !in concreteCollections) return null
     if (session != null && session.symbolProvider.getClassLikeSymbolByClassId(storageId) == null) return null
     return name
 }
@@ -65,30 +51,9 @@ internal inline fun ConeKotlinType.collectionArgument(name: String, element: (Co
     return TsType(kind,origin,args)
 }
 
-internal val TsType.isHashCollection get() = kind in jsClasses
-internal val TsType.mutableHash get() = kind=="jsMap" || kind=="jsSet"
-
-// For writes into an outer Map (or a var on a Kotlin object) a plain JS
-// collection lacks the Kotlin members required by an inner collection.
-internal fun TsType.acceptsCollectionOrigin(actual: TsType): Boolean = when {
-    text.isEmpty() || text==actual.text -> true
-    actual.text.isEmpty() -> false
-    text in interfaces -> true
-    else -> text.endsWith(".HashMap") && actual.text.endsWith(".LinkedHashMap") ||
-        text.endsWith(".HashSet") && actual.text.endsWith(".LinkedHashSet")
-}
-internal fun TsType.collectionName(): String = jsClasses.getValue(kind).substringAfterLast('.').removePrefix("Js")
-
-internal fun TsType.collectionClass(): String {
-    if (text.isEmpty()) return jsClasses.getValue(kind)
-    require((text in concrete || text in interfaces) && text.endsWith(if (kind.endsWith("Map")) "Map" else "Set"))
-    return text
-}
-
 internal fun TsType.collectionType(convert: (TsType) -> ConeKotlinType): ConeKotlinType {
     val name = collectionClass()
     val args = parts.map(convert).toTypedArray()
     val type = ClassId.topLevel(FqName(name)).constructClassLikeType(args,false)
-    return if (name in interfaces) type.withAttributes(type.attributes.add(NativeStorage)) else type
+    return if (name in collectionInterfaces) type.withAttributes(type.attributes.add(NativeStorage)) else type
 }
-

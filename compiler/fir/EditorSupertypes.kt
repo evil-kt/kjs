@@ -64,7 +64,7 @@ internal class EditorSupertypes(session:FirSession,private val registrar:QueryRe
         val data=TsType("kotlin",cls.symbol.classId.asSingleFqName().asString(),listOf(TsType("record",parts=fields)))
         return names.mapNotNull { key->
             try {
-                if (TypeOperations(r.plan,r.rows).assignable(data,r.argumentType(TsType("shape",key))))
+                if (r.operations().assignable(data,r.argumentType(TsType("shape",key))))
                     r.namedClass(key,false).constructClassLikeType(emptyArray(),false)
                 else null
             } catch (_:NoRule) { null }

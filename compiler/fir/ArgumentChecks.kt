@@ -1,13 +1,5 @@
 package dev.kjs.query
 
-// Signature layout: generic parameters, value parameters, symbolic result,
-// optional prepared result/diagnostic, optional sparse argument checks.
-internal val TsType.prepared get() = parts.getOrNull(3)?.takeIf { it.kind == "fixed" }
-internal val TsType.projectionError get() = parts.getOrNull(3)?.takeIf { it.kind == "projectionError" }?.text
-internal val TsType.checks get() = parts.getOrNull(4)?.takeIf { it.kind == "checks" }
-internal fun TsType.facts(i: Int): List<TsType> =
-    checks?.parts?.firstOrNull { it.text.toIntOrNull() == i }?.parts.orEmpty()
-
 private val checked = TsType("checked")
 private val emptyCallback = TsType("fn", parts = listOf(TsType("params"), TsType("void")))
 private val TsType.noInputs get() = kind == "lambda" && text == "0" || kind == "function" && parts.size == 1

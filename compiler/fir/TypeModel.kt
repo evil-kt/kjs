@@ -1,6 +1,7 @@
 package dev.kjs.query
 
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -67,6 +68,14 @@ internal fun unary(kind: String, value: TsType) = TsType(kind, parts = listOf(va
 internal fun field(name: String, value: TsType, mutable: Boolean, optional: Boolean = false) =
     TsType((if (mutable) "var" else "val") + (if (optional) "?" else ""), name, listOf(value))
 
+// Signature layout: generic parameters, value parameters, symbolic result,
+// optional prepared result/diagnostic, optional sparse argument checks.
+internal val TsType.prepared get() = parts.getOrNull(3)?.takeIf { it.kind == "fixed" }
+internal val TsType.projectionError get() = parts.getOrNull(3)?.takeIf { it.kind == "projectionError" }?.text
+internal val TsType.checks get() = parts.getOrNull(4)?.takeIf { it.kind == "checks" }
+internal fun TsType.facts(i: Int): List<TsType> =
+    checks?.parts?.firstOrNull { it.text.toIntOrNull() == i }?.parts.orEmpty()
+
 internal data class TypePlan(val declarations: Map<String, TsType>, val bindings: Map<String, TsType>,
                              val uncheckedIndex: Boolean = false, val named: Map<String,TsType> = emptyMap(),
                              val exactOptional: Boolean = false) {
@@ -91,6 +100,8 @@ internal data class TypePlan(val declarations: Map<String, TsType>, val bindings
         }
     }
 }
+
+internal class InferenceProblem(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 internal class TypeSnapshot(endpoint: String) {
     private val data = try {

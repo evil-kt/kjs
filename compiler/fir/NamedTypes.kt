@@ -5,7 +5,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 // Only immutable declarations and TsType arguments live here. The class
 // scope and the CLI/IDE symbol objects never cross a session boundary.
-internal class NamedTypes(private val plan: TypePlan, private val registry: TypeProjection) {
+internal class NamedTypes(private val plan: TypePlan, private val registry: LocalProjection) : NamedRules {
     private val applications = ConcurrentHashMap<String, TsType>()
     private val definitions = plan.declarations.values.mapNotNull { d ->
         d.parts.getOrNull(4)?.takeIf { it.kind == "identity" }?.let { it.text to d }
@@ -17,13 +17,13 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
     private val values by lazy {
         plan.named.entries.filter { it.value[0].kind=="value" }.associate { it.value[0][1] to it.key }
     }
-    fun valueFor(id:String):String? {
+    override fun valueFor(id:String):String? {
         val meta=plan.named[id]?.get(0) ?: return null
         return if (meta.kind=="type") values[meta[1]] else null
     }
     // Only complete, non-generic records are eligible for implicit
     // structural conversion. Computing this never asks the TS worker.
-    val structural by lazy {
+    override val structural by lazy {
         registry.editorNames.keys.filterTo(linkedSetOf()) { id->
             plan.named[id]?.get(0)?.kind=="type" && !generic(id) && valueFor(id)==null &&
                 registry.row(id).parts.let { fields->fields.isNotEmpty() && fields.all { it.kind in dataFields } }
@@ -51,7 +51,7 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
 
     // Retain only definitions reachable through exported types and symbolic
     // method signatures. Ordinary records have no extra declaration table.
-    fun catalog(rows: Collection<TsType>): TsType? {
+    override fun catalog(rows: Collection<TsType>): TsType? {
         val retained = linkedMapOf<String,TsType>()
         fun visit(t: TsType) {
             val declaration = when (t.kind) {
@@ -69,7 +69,7 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
         return TsType("catalog",parts=retained.values.toList())
     }
 
-    fun arguments(id: String, supplied: List<TsType>): List<TsType>? {
+    override fun arguments(id: String, supplied: List<TsType>): List<TsType>? {
         val params = plan.named[id]?.get(1)?.parts ?: return null
         if (supplied.size >= params.size || params.drop(supplied.size).any { it[1] == TsType.missing }) return null
         val ops = TypeOperations(plan,registry.rows)
@@ -81,7 +81,7 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
         return vars.values.drop(supplied.size)
     }
 
-    fun violation(id: String, arguments: List<TsType?>): String? {
+    override fun violation(id: String, arguments: List<TsType?>): String? {
         val declaration = plan.named[id] ?: return null
         val params = declaration[1].parts
         val ops = TypeOperations(plan,registry.rows)
@@ -97,14 +97,14 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
         return null
     }
 
-    fun constructor(id: String, alias: String?): String? {
+    override fun constructor(id: String, alias: String?): String? {
         val meta = plan.named[base(id)]?.get(0) ?: return null
         return meta.parts.firstOrNull { it.kind == "constructor" && (alias==null || it.text==alias) }?.text
     }
 
     // Array, function and nullable aliases have a native Kotlin surface.
     // The record registry is only needed for object-shaped results.
-    fun nativeAlias(key: String, args: List<TsType>): TsType? {
+    override fun nativeAlias(key: String, args: List<TsType>): TsType? {
         val valueTerm = plan.named[key]?.takeIf { it[0].kind=="value" }?.get(2)
         if (valueTerm?.isHashCollection == true || valueTerm?.isContainer == true) {
             return registry.project(TypeOperations(plan,registry.rows).eval(valueTerm))
@@ -128,11 +128,11 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
             else TsType("application",path,key.parts)
     }
 
-    fun knows(id: String) = id in plan.named || id in definitions || applications.containsKey(id)
-    fun generic(id: String) = plan.named[id]?.get(1)?.parts?.isNotEmpty() == true
-    fun base(id: String) = applications[id]?.text ?: id
-    fun applied(id:String):List<TsType> = applications[id]?.parts.orEmpty()
-    fun label(id: String): String? {
+    override fun knows(id: String) = id in plan.named || id in definitions || applications.containsKey(id)
+    override fun generic(id: String) = plan.named[id]?.get(1)?.parts?.isNotEmpty() == true
+    override fun base(id: String) = applications[id]?.text ?: id
+    override fun applied(id:String):List<TsType> = applications[id]?.parts.orEmpty()
+    override fun label(id: String): String? {
         val key = applications[id]
         val name = (plan.named[key?.text ?: id]?.get(0) ?: publicNames[id])?.text ?: return null
         val args = key?.parts.orEmpty()
@@ -165,12 +165,12 @@ internal class NamedTypes(private val plan: TypePlan, private val registry: Type
         return id
     }
 
-    fun specialize(key: String, args: List<TsType>): String =
+    override fun specialize(key: String, args: List<TsType>): String =
         application(TsType("namedRef",key,args))
 
     // A reference back to an active declaration is kept as a row ID. Reading
     // a child later may specialize it, without walking an infinite object.
-    fun materialize(id: String) {
+    override fun materialize(id: String) {
         if (!active.add(id)) return
         try {
             val key = applications[id] ?: TsType("namedRef",id)
