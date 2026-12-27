@@ -1388,6 +1388,8 @@ class ShelfStarter : ModernApplicationStarter() {
     }
 
     private suspend fun verifyWrites(project: Project, file: KtFile) {
+        verifyEditor(project,file,"headers.Accept",listOf("headers.<caret>" to listOf("Accept")),
+            "Acceppt",subset=true,absent=setOf("Content-Type","name"))
         val manager = PsiDocumentManager.getInstance(project)
         val doc = readAction { checkNotNull(manager.getDocument(file)) }
         val original = doc.text
@@ -1398,7 +1400,8 @@ class ShelfStarter : ModernApplicationStarter() {
             manager.commitDocument(doc)
         }
         try {
-            for (line in listOf("user.address.city = 42", "user.address.postal.verified = \"yes\"", "user.count = false")) {
+            for (line in listOf("user.address.city = 42", "user.address.postal.verified = \"yes\"", "user.count = false",
+                """dev.kjs.jsDictionary("Accept" to "yes")["later"] = 42""")) {
                 edit(line)
                 val issues = errors(file)
                 println("[jso] $line -> $issues")
