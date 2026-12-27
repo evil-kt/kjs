@@ -59,12 +59,13 @@ export function editorPlugins(project,tools,classpath) {
   const plugins=project.imports.plugins.filter(p=>p.editor)
   if (!plugins.length) return
   const annotations=new Set(), calls=new Set()
+  const providerOrigin=name=>project.bindingOrigins?.has(name)?name+" in "+project.bindingOrigins.get(name):name
   for (const {name,editor} of plugins) {
     if (editor.version!==1 || typeof editor.project!=="function" || !Array.isArray(editor.annotations) ||
-        !Array.isArray(editor.callAnnotations ?? [])) throw Error("Invalid editor provider "+name)
+        !Array.isArray(editor.callAnnotations ?? [])) throw Error("Invalid editor provider "+providerOrigin(name)+" (expected API 1, received "+editor.version+")")
     for (const [names,target] of [[editor.annotations,annotations],[editor.callAnnotations ?? [],calls]])
       for (const key of names) {
-        if (typeof key!=="string" || !/^[\w.]+$/.test(key)) throw Error("Invalid editor annotation in "+name)
+        if (typeof key!=="string" || !/^[\w.]+$/.test(key)) throw Error("Invalid editor annotation in "+providerOrigin(name))
         target.add(key)
       }
   }
@@ -72,7 +73,7 @@ export function editorPlugins(project,tools,classpath) {
   return {
     config:{annotations:[...annotations],callAnnotations:[...calls],plugins:plugins.map(p=>p.name)},
     async project(snapshot,signal) {
-      const files=[],diagnostics=[],links=[],owners=new Set(),anchors=new Set()
+      const files=[],diagnostics=[],links=[],owners=new Map(),anchors=new Set()
       for (const owner of snapshot.classes) for (const cls of [owner,...(owner.nested ?? [])]) {
         anchors.add(cls.anchor)
         for(const p of cls.properties ?? []) {
@@ -91,27 +92,32 @@ export function editorPlugins(project,tools,classpath) {
       const valid=n=>Number.isSafeInteger(n) && n>=0 && anchors.has(n)
       for (const plugin of plugins) {
         signal.throwIfAborted()
-        const result=await plugin.editor.project(snapshot,{invoke:worker.invoke,signal})
+        let result
+        try { result=await plugin.editor.project(snapshot,{invoke:worker.invoke,signal}) }
+        catch(error) {
+          if(signal.aborted || !project.bindingOrigins?.has(plugin.name))throw error
+          throw Error("Editor provider "+providerOrigin(plugin.name)+" failed: "+error.message,{cause:error})
+        }
         for (const file of result?.files ?? []) {
           const owner=snapshot.classes.find(c=>c.anchor===file.owner)
           const names=xs=>Array.isArray(xs) && xs.every(n=>typeof n==="string" && n && !/[.\\/<>\0]/.test(n))
           if (!owner || owner.package!==file.package || /[\\/\0]/.test(file.package) ||
               typeof file.file!=="string" || !/^[\w.-]+\.kt$/.test(file.file) || typeof file.source!=="string" ||
               !names(file.callables) || !names(file.classifiers) || !Object.values(file.origins ?? {}).every(valid))
-            throw Error("Invalid editor declaration from "+plugin.name)
+            throw Error("Invalid editor declaration from "+providerOrigin(plugin.name))
           const key=file.package+"/"+file.file
-          if (owners.has(key)) throw Error("Conflicting virtual declaration "+key)
-          owners.add(key)
+          if (owners.has(key)) throw Error("Conflicting virtual declaration "+key+" from "+owners.get(key)+" and "+providerOrigin(plugin.name))
+          owners.set(key,providerOrigin(plugin.name))
           files.push(file)
         }
         for (const link of result?.links ?? []) {
-          if (!valid(link.from) || !valid(link.to)) throw Error("Invalid navigation anchor from "+plugin.name)
+          if (!valid(link.from) || !valid(link.to)) throw Error("Invalid navigation anchor from "+providerOrigin(plugin.name))
           links.push(link)
         }
         for (const item of result?.diagnostics ?? []) {
           if (!valid(item.anchor) || typeof item.message!=="string" || typeof item.code!=="string" ||
               ![undefined,"ERROR","WARNING"].includes(item.severity))
-            throw Error("Invalid editor diagnostic from "+plugin.name)
+            throw Error("Invalid editor diagnostic from "+providerOrigin(plugin.name))
           diagnostics.push({...item,plugin:plugin.name})
         }
       }
