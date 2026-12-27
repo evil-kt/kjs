@@ -350,6 +350,13 @@ export function signatureDeclaration(signature, name="__signature") {
     throw new Error("@JsSignature expects a nonempty TS call signature (max 16 KiB)")
   }
   if (!/^__signature(?:_[a-f0-9]+)?$/.test(name)) throw Error("Invalid @JsSignature name")
+  // Reference a single named npm export without turning annotation text into
+  // executable code. The checker sees the installed declaration and overloads.
+  if (signature.trimStart().startsWith("typeof")) {
+    const ref=/^typeof\s+import\(\s*(["'])((?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*(?:\/[\w~-][\w.~-]*)*)\1\s*\)\.([a-zA-Z_$][\w$]*)$/.exec(signature.trim())
+    if (!ref) throw Error("Invalid @JsSignature, expected typeof import('package').exportName")
+    return "declare const "+name+": typeof import("+JSON.stringify(ref[2])+")."+ref[3]+";\n"
+  }
   // One Kotlin implementation may dispatch by shape. Require a TS type
   // literal containing only call signatures, then validate each separately.
   if (signature.trimStart().startsWith("{")) {

@@ -644,8 +644,12 @@ export function declarationPlan(program, file, { npm, contract, fixed, apiSymbol
   }
 
   if (contract) {
-    const decl = file.statements.find(d => ts.isFunctionDeclaration(d) && d.name?.text === "__signature")
-    bind("__signature", checker.getSymbolAtLocation(decl.name))
+    const decl = file.statements.flatMap(d=>ts.isVariableStatement(d)?[...d.declarationList.declarations]:[d])
+      .find(d => (ts.isFunctionDeclaration(d)||ts.isVariableDeclaration(d)) && d.name?.text === "__signature")
+    const target=decl && checker.getSymbolAtLocation(decl.name)
+    if (!target || !checker.getTypeOfSymbolAtLocation(target,decl).getCallSignatures().length)
+      return node("invalid","@JsSignature needs a callable export")
+    bind("__signature", target)
   } else {
     for (const symbol of checker.getExportsOfModule(checker.getSymbolAtLocation(file))) {
       if (namespace(symbol)) {

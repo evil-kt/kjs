@@ -57,6 +57,9 @@ fun make(vararg pairs: Pair<dynamic,dynamic>): dynamic {
     return o
 }
 
+@JsSignature("typeof import('sample-lib').show")
+fun <T> display(value: T): Any = if (value is Int) value > 0 else value.toString()
+
 @JsSignature("(): string")
 fun concrete(): Int = 4
 
@@ -72,12 +75,18 @@ fun invalid(ids: Array<Int>) {
     val wrong: String = book.info.page
     val missing = book.info.email
     records.strict(*ids)
+    records.display(false)
 }
 `
   await klib("traditional", put("Traditional.kt", invalid), [annotations, model])
 
   const app = join(temp, "app")
   put("app/package.json", {name:"books", type:"module", dependencies:{records:"1.0.0"}})
+  put("app/node_modules/sample-lib/package.json", {name:"sample-lib",types:"index.d.ts"})
+  put("app/node_modules/sample-lib/index.d.ts", `export interface Cell<T> { entry: T }
+export function show(input: string): string
+export function show(input: number): boolean
+`)
   put("app/kotlin.json", {name:"books", platform:["kotlin","es"],
     compilerOptions:{freeCompilerArgs:["-Xir-per-module"]}, output:{type:"library",dir:"dist"}})
   put("app/node_modules/records/package.json", {name:"records", version:"1.0.0", kjs:{format:1, libraries:["./klib"]}})
@@ -89,6 +98,7 @@ fun invalid(ids: Array<Int>) {
     assert.match(error.message, /expected 'String', actual 'Int'/)
     assert.match(error.message, /unresolved reference 'email'/i)
     assert.match(error.message, /TS2345.*number.*not assignable to string/)
+    assert.match(error.message, /Invalid\.kt:7:21: error: TS2769.*display/)
     return true
   })
 
@@ -99,9 +109,12 @@ fun invalid(ids: Array<Int>) {
 import records.concrete
 import records.Handle as Foreign
 import records.makeHandle
+import records.display as show
 import dev.kjs.JsSignature
 import dev.kjs.JsIgnore
 
+@JsSignature("typeof import('sample-lib').show")
+fun showFromJs(value: dynamic): dynamic = if (jsTypeOf(value) == "number") value > 0 else value
 fun openCell() = keep(makeHandle(5))
 fun changeCell(cell: Foreign<Int>) { cell.entry++ }
 class Handle(val entry: Int)
@@ -119,6 +132,9 @@ fun spread() = record(*arrayOf("day" to 3, "night" to false))
 private fun pass(vararg pairs: Pair<dynamic, dynamic>) = record(*pairs)
 private fun stored(pair: Pair<String,Int>) = record(pair)
 fun verify(): Int {
+    val positive: Boolean = show(1)
+    val title: String = show("books")
+    check(positive && title == "books")
     check(hidden() == 3)
     check(pass("y" to 8).y == 8 && stored("x" to 27).x == 27)
     val result = keep(book())
@@ -142,6 +158,8 @@ fun verify(): Int {
   assert.match(dts, /byKey\(key: string\): any/)
   assert.match(dts, /spread\(\): \{ day: number; night: boolean \}/)
   assert.doesNotMatch(dts, /hidden/)
+  assert.equal(api.showFromJs(2),true)
+  assert.match(dts,/showFromJs: typeof import\("sample-lib"\)\.show/)
   const cell=api.openCell()
   assert.equal(cell.entry,5)
   api.changeCell(cell)
@@ -149,8 +167,6 @@ fun verify(): Int {
   assert.match(dts,/openCell\(\): import\("sample-lib"\)\.Cell<number>/)
   assert.match(dts,/changeCell\(cell: import\("sample-lib"\)\.Cell<number>/)
   assert.match(dts,/localCell\(\): Handle/)
-  put("app/node_modules/sample-lib/package.json", {name:"sample-lib",types:"index.d.ts"})
-  put("app/node_modules/sample-lib/index.d.ts", "export interface Cell<T> { entry: T }")
   const consumer=put("app/use.mts",`import {openCell,changeCell} from "./dist/${build.js.split(/[\\/]/).pop()}"
 const cell = openCell()
 changeCell(cell)

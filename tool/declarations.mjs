@@ -214,6 +214,14 @@ function parse(text, file = "module.d.mts") {
 // mapped key expressions, default arguments or the spelling of aliases.
 function contract(symbol, namespace = false) {
   const signatures = parse(signatureDeclaration(symbol.signature)).statements
+  if(signatures.length===1 && ts.isVariableStatement(signatures[0])){
+    const {owner,name,vararg}=symbol.jsExport
+    if(symbol.plan?.[0]!=="plan" || vararg!==undefined)
+      throw Error("Cannot resolve imported call contract or bridge rest parameters for "+symbol.name)
+    const type=signatures[0].declarationList.declarations[0].type.getText()
+    const prefix=owner?"readonly ":namespace?"const ":"export declare const "
+    return {text:prefix+name+": "+type+";",rest:-1}
+  }
   const items = signatures.map(d=>renderSignature(symbol,namespace,d))
   if (!items.every(s=>s.rest===items[0].rest))
     throw Error("Inconsistent JS rest ABI in "+symbol.name)

@@ -18,7 +18,7 @@ annotation class KjsInline(val boxedInit: Boolean = false)
 @Retention(AnnotationRetention.BINARY)
 annotation class JsType(val module: String, val name: String, val valueProperty: String = "")
 
-/** kjs refines dynamic or jsinfer results at the call site using this TypeScript signature. */
+/** Inline signatures refine dynamic/jsinfer. A named typeof import contract also opts in typed functions. */
 @Target(AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.BINARY)
 annotation class JsSignature(val value: String)
