@@ -1,6 +1,6 @@
 # kjs 的 npm 发布
 
-每次发布包含三个 npm 包和 GitHub Release 上配套的同版 IDEA 插件 ZIP。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
+一次发版包含三个 npm 包、GitHub Release 上的 IDEA 插件 ZIP 和 [Maven Central 注解库](maven-release.md)。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
 
 | npm 包 | 0.0.5 版本 | 内容 |
 | --- | --- | --- |
@@ -62,18 +62,23 @@ KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno npm run test:registry
 
 ## GitHub Actions
 
-在默认分支合入[工作流](../.github/workflows/npm-release.yml)后，从 **Actions → npm release → Run workflow** 手动启动。普通 push 和 Git 标签不会触发发布。
+在默认分支合入[工作流](../.github/workflows/npm-release.yml)后，从 **Actions → kjs release → Run workflow** 手动启动。普通 push 和 Git 标签不会触发发布。
 
-工作流并行构建 npm 包和 IDEA 插件。npm 任务从固定的 JetBrains/kotlin 提交检出 Maven 源码归档缺少的源集。按 `compiler/stdlib/sources.json` 逐个校验并缓存，避免在 CI 逐文件请求原始源码。升级 Kotlin 时需同时更新锁文件和工作流的源码提交。插件任务下载固定的 Linux x64 IntelliJ IDEA 2026.3（263.7307.200），按固定的 SHA-256 和构建号校验，使用自带的 JBR 与 Kotlin 编译器运行 `npm run build:idea`。随后 `node scripts/idea-release.mjs` 核对插件 ID、版本、JavaScript 支持、入口类与 ZIP 结构，排除测试入口及 Kotlin 覆盖类。
+工作流并行构建 npm 包、IDEA 插件和注解库。npm 任务从固定的 JetBrains/kotlin 提交检出 Maven 源码归档缺少的源集。按 `compiler/stdlib/sources.json` 逐个校验并缓存，避免在 CI 逐文件请求原始源码。升级 Kotlin 时需同时更新锁文件和工作流的源码提交。插件任务下载固定的 Linux x64 IntelliJ IDEA 2026.3（263.7307.200），按固定的 SHA-256 和构建号校验，使用自带的 JBR 与 Kotlin 编译器运行 `npm run build:idea`。随后 `node scripts/idea-release.mjs` 核对插件 ID、版本、JavaScript 支持、入口类与 ZIP 结构，排除测试入口及 Kotlin 覆盖类。
 
-1. 关闭 `publish` 运行只验证模式。从本次运行的 `npm-release-0.0.5` 和 `idea-plugin-0.0.5` 取回三个 npm 包、插件 ZIP 和相应的校验文件。此模式不会创建标签或 Release。
-2. 在三个 npm 包上分别配置 [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。组织 `evil-kt`、仓库 `kjs`、文件 `npm-release.yml`、环境 `npm-release`。允许工作流的 Release 任务写入仓库内容。
-3. 正式发布时选择 `master`，勾选 `publish`，输入根 `package.json` 的完整版本号。两个构建任务均成功后，工作流会确认版本一致、`master` 仍指向本次提交且版本标签未被占用。随后核对 npm 归档、校验清单与运行时锁，依次发布标准库、协程和 CLI。
-4. npm 成功后，独立的 `release` 任务重新校验同次运行的 ZIP，使用 `gh release create` 将 `v0.0.5` 指向同一个提交，并上传 `kjs-idea-0.0.5.zip` 和 `kjs-idea-0.0.5.zip.sha256`。发布说明从清单读取协议与最低插件版本，并附安装方法和构建链接。发布时检查 ZIP 与 CLI 同版，导入时依据兼容性声明独立判断。不会上传到 JetBrains Marketplace。
+1. 默认关闭 `publish`，运行三个验证任务。可从同一次运行下载 `npm-release-<版本>`、`idea-plugin-<版本>` 和 `kjs-annotations-<版本>`。不会上传到 npm、Central 或 GitHub Release。
+2. 三个 npm 包均使用 [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)，组织 `evil-kt`、仓库 `kjs`、文件 `npm-release.yml`、环境 `npm-release`。另需配置 [Maven 签名与 Portal 授权](maven-release.md#首次配置)。
+3. 正式发布时选择 `master`，勾选 `publish`，输入根 `package.json` 的完整新版本。三个验证任务成功后，`publish` 校验版本一致、`master` 提交、标签和构件摘要，按标准库、协程、CLI 的顺序上传到 npm。
+4. `release` 在相同提交上创建 GitHub Release，上传同版 IDEA ZIP 和 SHA-256。发布说明包含桥接协议、最低插件版本和 Maven 坐标。
+5. `central` 等待 npm 和 GitHub Release 均成功，校验标签指向与本次运行相同的提交，核对同次构建的 Maven 目录摘要，签名并自动提交。`central-status` 根据部署编号等待 `PUBLISHED`。仅前四步完成时，注解包可能仍在同步。
 
-`publish` 任务独占 GitHub OIDC 权限，要求 npm 来源证明，无需 npm 令牌。`release` 任务独占 `contents: write`，不检出仓库，也不重新构建。验证运行和正式运行各自产出构件，部署时只使用正式运行验证过的文件。
+只有 `publish` 持有 GitHub OIDC 发布权限，只有 `release` 持有 `contents: write`。Central 两项任务使用 `maven-central` 环境，只有提交步骤使用签名私钥。
 
-如果只有 GitHub Release 步骤失败，先检查同名标签、草稿和现有附件。确认没有冲突时重跑原运行的失败任务，复用同一批产物，无需再次发布 npm。已有草稿时先核对目标提交与摘要，使用同次运行的 ZIP 补齐缺失附件。若 npm 仅部分发布，先逐包核对 `dist.integrity`，不可覆盖已占用版本。
+### 中断后继续
+
+- Maven 失败时先看[部署状态和恢复步骤](maven-release.md#中断后继续)。在原运行选择 **Re-run failed jobs** 可保留已成功的 npm 和 Release 任务。
+- 若 GitHub Release 失败，先核对同名标签、草稿和已有附件。确认无冲突后重跑原运行的失败任务。已有草稿时用同次运行的 ZIP 补齐缺失附件。
+- 若 npm 仅部分发布，先逐包核对 `dist.integrity`，不可覆盖已占用版本。避免重跑整个发布流程。
 
 发布后检查 GitHub 标签提交与 Actions 的提交一致，从 Release 下载两个附件，执行以下命令。
 
@@ -83,4 +88,4 @@ shasum -a 256 -c kjs-idea-0.0.5.zip.sha256
 
 发布后，在三个包的 npm 版本页核对来源仓库、工作流、提交和运行记录。可在临时项目安装三个精确版本后执行 `npm audit signatures`，并将从 npm 取回的归档与该次运行的 SHA-256 清单逐一比较。
 
-根版本更新时同步修改 `package.json`、`package-lock.json` 和 IDEA 插件描述符。制包时会检查三者一致。`packages/` 下的私有模板和旧版测试归档只用于开发，正式发布使用 `release/npm/` 的三份已校验文件。
+从 0.0.6 起注解直接读取根版本。根版本更新时同步修改 `package.json`、`package-lock.json` 和 IDEA 插件描述符。制包时会检查三者一致。`packages/` 下的私有模板和旧版测试归档只用于开发，正式发布使用 `release/npm/` 的三份已校验文件。

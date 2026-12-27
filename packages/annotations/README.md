@@ -2,11 +2,11 @@
 
 库作者可以在原函数上标注 TypeScript 调用签名。Gradle / KMP 看到的 Kotlin 声明保持原样。启用 kjs 投影后，CLI 和 IDEA 从 KLIB 的函数符号读取注解，在调用点推断返回值。
 
-Maven 根坐标为 `com.evil-kt.kjs:kjs-annotations:0.0.1`，仅提供 Kotlin/JS 变体。版本独立于 npm CLI。kjs 使用者无需安装额外的 npm 包。
+Maven 根坐标为 `com.evil-kt.kjs:kjs-annotations:0.0.1`，仅提供 Kotlin/JS 变体。这是 kjs 0.0.5 的配套版本。从下一版 0.0.6 起，注解与 kjs 同版发布。kjs 使用者无需安装额外的 npm 包。
 
 ## 在库中接入
 
-开发版可在 kjs 仓库根目录运行 `npm ci --ignore-scripts` 和 `npm run pack:maven`。将环境变量 `KJS_ANNOTATIONS_REPO` 指向生成的 `release/maven/repository` 绝对路径。发布到 Central 后可省略本地仓库。
+开发版可在 kjs 仓库根目录运行 `npm ci --ignore-scripts` 和 `npm run pack:maven`。将环境变量 `KJS_ANNOTATIONS_REPO` 指向生成的 `release/maven/repository` 绝对路径。使用已发布版本时只需 `mavenCentral()`。
 
 ```kotlin
 repositories {
