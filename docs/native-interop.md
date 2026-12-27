@@ -2,6 +2,25 @@
 
 [同步迭代和 KMP 集合](interop-round.md#同步迭代与-kmp-集合)说明 JS 游标、提前退出、集合实例共享和显式适配。
 
+## 封闭记录与开放字典
+
+用 `jsObject` 表示字段由构造表达式确定的记录。需要追加 HTTP 头这类运行时键时，用 `jsDictionary` 显式声明值类型。
+
+```kotlin
+val headers = dev.kjs.jsDictionary("Accept" to "application/json")
+val accept: String = headers.Accept
+headers["Content-Type"] = accept
+headers[requestKey] = "1"
+val optional: String? = headers[otherKey]
+val counts = dev.kjs.jsDictionary<Int>()
+```
+
+构造器创建无原型的 JS 对象。所有键都可通过字符串下标读写。初始化中能确定的标识符键还提供点访问和补全，`get`、`set` 留给下标操作。指定相同键多次时，以最后一次写入为准。空字典需要显式指定值类型。
+
+动态键读取可能得到 `undefined`，可通过 JS 的 `Object.hasOwn` 判断键是否存在。赋值为 `undefined` 会留下键。生成的 TS 声明包含可写的字符串索引和已知字段。
+
+初始化完成后，写入只改变运行时对象。即使直接写入字面量键，也不把它提升为所有别名都能保证存在的成员。条件分支、传给外部函数和回调时保持同一套规则。需要保证存在的字段应在初始化时给出。
+
 ## 平台二进制类型
 
 浏览器工程中可以把 `org.khronos.webgl.Uint8Array` 直接传给 TS 函数或 `jsObject`。视图、偏移量和底层缓冲区都沿用原始 JS 值。

@@ -2,6 +2,13 @@
 
 package demo
 
+fun requestHeaders(name: String) = run {
+    val headers = dev.kjs.jsDictionary("Accept" to "application/json")
+    headers["Content-Type"] = headers.Accept
+    headers[name] = "1"
+    headers
+}
+
 @JsExport
 fun profile(name: String, count: Int): dynamic {
     val user = jso(

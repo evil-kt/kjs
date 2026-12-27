@@ -5,6 +5,32 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
+// Keep literal initializer keys alongside a string index. Later mutations
+// never change the known key set of a view shared by aliases and branches.
+internal fun TypeProjection.dictionary(call: TypeCall): Outcome {
+    val keys = linkedSetOf<String>()
+    val values = mutableListOf<TsType>()
+    for ((i,entry) in call.arguments.withIndex()) {
+        if (entry.kind!="pair" || entry[0].kind !in setOf("text","string"))
+            return Outcome.Invalid(i.toString(),"jsDictionary needs string-keyed pairs")
+        val key = entry[0]
+        if (key.kind=="text" && key.text !in setOf("get","set") && identifier.matches(key.text)) keys.add(key.text)
+        values.add(entry[1].widen())
+    }
+    val item = call.typeArguments.singleOrNull() ?: values.distinct().singleOrNull()
+        ?: return Outcome.Invalid("-1","Specify a single value type for jsDictionary<V>")
+    if (item.kind in setOf("input","dynamic","any","unknown","null","undefined","never"))
+        return Outcome.Invalid("-1","jsDictionary needs a concrete value type")
+    val missing = if (item.kind=="nullable") item.copy(text="both") else TsType("nullable","undefined",listOf(item))
+    fun operator(name: String, vararg args: TsType) =
+        TsType("operator", name, listOf(TsType("function",parts=args.toList())))
+    val fields = keys.map { TsType("var",it,listOf(item)) } + listOf(
+        operator("get",TsType("string"),missing),
+        operator("set",TsType("string"),item,TsType("void")))
+    return try { Outcome.Resolved(project(TsType("record",parts=fields))) }
+    catch (e: NoRule) { Outcome.Invalid("-1","Cannot project jsDictionary value: "+e.reason) }
+}
 internal val rowKey = Regex("(?:row|lazy|Shape|Deferred)_[a-f0-9]{24}")
 
 internal class ProjectLanguage : LanguageRuntime {
