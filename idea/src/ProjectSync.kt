@@ -174,11 +174,12 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         if (map.size <= 1) return client
         return map[module?.removeSurrounding("<", ">")]
     }
-    @Volatile var notice: Notification? = null
-        private set
+    val compatibility=CompatibilityNotices(project)
+    @Volatile private var dependencyNotice: Notification? = null
+    val notice:Notification? get() = dependencyNotice ?: compatibility.notification
     private fun showNotice(root:File, message:String?, command:String?=null) {
-        notice?.expire()
-        notice=null
+        dependencyNotice?.expire()
+        dependencyNotice=null
         if (message==null || project.isDisposed) return
         val item=NotificationGroupManager.getInstance().getNotificationGroup("kjs").createNotification(
             if (command!=null) "kjs dependency setup" else "kjs sync failed",
@@ -189,7 +190,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         item.addAction(NotificationAction.createSimple("Sync kjs Project") {
             if (!project.isDisposed && TrustedProjects.isProjectTrusted(project)) schedule(root,0)
         })
-        notice=item
+        dependencyNotice=item
         item.notify(project)
     }
     private class ImportFailure(message:String,val command:String?):IllegalStateException(message)
@@ -332,7 +333,14 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     requestedEnvironment=null
                     failure = e.message ?: e.toString()
                     log.warn("kjs import failed", e)
-                    showNotice(root,failure,(e as? ImportFailure)?.command)
+                    if (e is IncompatibleProject) {
+                        showNotice(root,null)
+                        compatibility.update(e.report) { schedule(root,0) }
+                        withContext(Dispatchers.EDT) { updateEnvironmentWidget(project) }
+                    } else {
+                        if (imported==null) compatibility.update(null)
+                        showNotice(root,failure,(e as? ImportFailure)?.command)
+                    }
                 }
             }
         }
@@ -380,19 +388,23 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             cliInputs=candidates.flatMapTo(linkedSetOf()) { dir ->
                 listOf(dir.resolve("package.json"),dir.resolve(LANGUAGE_FILE))
             }
-            resolveRuntime(candidates,project::kjsNode,imported?.runtime)
+            resolveRuntime(candidates,IdeaHost.installed(project),project::kjsNode,imported?.runtime)
         } catch (e:Exception) {
             if (e !is CancellationException && imported!=null) disconnect()
             throw e
         }
         cliInputs=cliInputs + File(runtime.home,"package.json") + runtime.bridge + runtime.home.resolve(LANGUAGE_FILE)
-        if (imported?.runtime?.let { it.version!=runtime.version || it.home!=runtime.home || it.language!==runtime.language }==true) disconnect()
+        if (imported?.runtime?.let { it.version!=runtime.version || it.home!=runtime.home || it.language!==runtime.language ||
+            it.compatibility!=runtime.compatibility }==true) disconnect()
         check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
         val builder = ProcessBuilder(runtime.node, runtime.bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
             // Opening a project never authorizes downloading an absent runtime.
             environment()["KJS_OFFLINE"] = "1"
             if (runtime.language!=null) environment()["KJS_IDEA_LANGUAGE"] = LANGUAGE_ABI.toString()
             else environment().remove("KJS_IDEA_LANGUAGE")
+            if (runtime.protocol==CURRENT_PROTOCOL) {
+                environment()["KJS_IDEA_CAPABILITIES"] = com.google.gson.Gson().toJson(runtime.compatibility.host.features)
+            } else environment().remove("KJS_IDEA_CAPABILITIES")
             environment()["KJS_IDEA_NAVIGATION"] = "1"
             environment()["KJS_IDEA_REFERENCES"] = "1"
             environment()["KJS_EDITOR_JAVA"] = File(System.getProperty("java.home"),"bin/java").absolutePath
@@ -525,9 +537,11 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     npmIndex = mappings.keys.zip(exports).toMap()
                     clients = mappings
                     models = nextModels
-                    references.install(child,records)
+                    val enabled=activeRuntime.compatibility.enabled
+                    references.install(child,records,RENAME_FEATURE in enabled)
                     projections.install(child,records)
-                    live.reset(child,records.filter { it["reverse"]?.asBoolean==true }.flatMapTo(linkedSetOf()) { r ->
+                    if (LIVE_FEATURE !in enabled) live.reset()
+                    else live.reset(child,records.filter { it["reverse"]?.asBoolean==true }.flatMapTo(linkedSetOf()) { r ->
                         listOf("files","consumers").flatMap { key -> r.getAsJsonArray(key).map { it.asString } }
                     })
                     process = child
@@ -541,6 +555,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     PropertiesComponent.getInstance(project).setValue(ENV_KEY,selectedEnvironment)
                     requestedEnvironment=null
                 }
+                compatibility.update(activeRuntime.compatibility)
                 DaemonCodeAnalyzer.getInstance(project).restart(this@ProjectSync)
                 updateEnvironmentWidget(project)
             }
@@ -629,9 +644,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
 
     private fun disconnect() {
         val invalidate = imported != null
+        compatibility.update(null)
         lastInputs = null
-        notice?.expire()
-        notice=null
+        dependencyNotice?.expire()
+        dependencyNotice=null
         live.reset()
         projections.clear()
         references.reset()

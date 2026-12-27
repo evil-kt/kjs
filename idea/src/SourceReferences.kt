@@ -49,6 +49,8 @@ private fun KtClass.sourceProperties():List<KtNamedDeclaration> = buildList {
 // The Node provider is driven asynchronously. Native searches perform local
 // PSI reads only, so no read action waits for TS, Vue or another process.
 internal class SourceReferences(private val project:Project,private val scope:CoroutineScope) {
+    @Volatile var renameEnabled=false
+        private set
     private val revision = AtomicLong()
     private val tracked = ConcurrentHashMap<ExportKey,SmartPsiElementPointer<KtNamedDeclaration>>()
     @Volatile private var child:Process? = null
@@ -66,6 +68,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
     val current get() = snapshot?.takeIf { it.revision == revision.get() }
     fun hasImports(file:KtFile) = bridges.isNotEmpty() && modules.values.any { file.virtualFile?.path in it }
     @Synchronized fun reset() {
+        renameEnabled=false
         revision.incrementAndGet()
         delayed?.cancel()
         ready = false
@@ -89,8 +92,9 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         owners = previous
         failure = message
     }
-    fun install(process:Process, records:List<JsonObject>) {
+    fun install(process:Process, records:List<JsonObject>, allowRename:Boolean) {
         reset()
+        renameEnabled=allowRename
         files = records.flatMap { r -> r.getAsJsonArray("consumers")?.map { it.asString }.orEmpty() }.toSet()
         modules = records.associate { r -> r["module"].asString to r.getAsJsonArray("files").map { it.asString } }
         owners = buildMap {
@@ -277,7 +281,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
     // Navigation can follow aliases and fixed JS names. Only editable
     // occurrences of a property whose name follows Kotlin can start a rename.
     fun renameTarget(data:ReferenceSnapshot, hit:SourceUse):KtNamedDeclaration? {
-        if (data !== current || hit.key.kind!="property" || hit.key.module in data.problems) return null
+        if (!renameEnabled || data !== current || hit.key.kind!="property" || hit.key.module in data.problems) return null
         if (hit.form!=UsageForm.DIRECT && hit.form!=UsageForm.DESTRUCTURE) return null
         val target = resolve(hit.key) ?: return null
         if (!isExportedProperty(target) || target.annotation("JsName")!=null || !target.isWritable) return null
@@ -308,6 +312,8 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         val module = owners[element.containingFile.virtualFile?.path]
         data.problems[module]?.firstOrNull()?.let { throw IncorrectOperationException(it) }
         val uses = usages(element)
+        if (!renameEnabled && uses.isNotEmpty())
+            throw IncorrectOperationException("当前 kjs 插件无法同步重命名 JS、TS 或 Vue 中的引用。请先更新插件。")
         if (uses.any { it.form==UsageForm.UNCERTAIN })
             throw IncorrectOperationException("Ambiguous JavaScript or Vue usage of "+element.name)
         if (!newName.matches(Regex("[\\p{L}_][\\p{L}\\p{N}_]*")) || newName=="constructor")
@@ -350,6 +356,7 @@ private class ForeignReference(
     override fun resolve():PsiElement = declaration
     override fun handleElementRename(newElementName:String):PsiElement {
         if (fixed) return element
+        if (element.project.links()?.renameEnabled!=true) throw IncorrectOperationException("Cross-language rename unavailable")
         val text = use.replacement(newElementName) ?: return element
         val doc = marker.document
         if (!marker.isValid || doc.getText(rangeInElement)!=use.key.name)
