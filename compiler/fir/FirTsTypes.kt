@@ -117,3 +117,32 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
         else -> error("Unexpected TS projection: " + t.kind)
     }
 }
+
+internal fun kotlinType(t: TsType): String = when (t.kind) {
+    "promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator" -> t.containerClass().asSingleFqName().asString()+"<"+kotlinType(t.only)+">"
+    "string" -> "String"
+    "boolean" -> "Boolean"
+    "number" -> "Double"
+    "int" -> "Int"
+    "void" -> "Unit"
+    "callable" -> "kotlin.Function<*>"
+    "dynamic" -> "dynamic"
+    "unknown" -> "Any?"
+    "never" -> "Nothing"
+    "null" -> "Nothing?"
+    "undefined" -> "@KjsUndefined Nothing?"
+    "function" -> t.parts.dropLast(1).joinToString(", ", "((", ") -> ") { kotlinType(it) } + kotlinType(t.parts.last()) + ")"
+    "array", "readonlyArray" -> "Array<" + (if (t.kind == "readonlyArray" && !t.fixedArray) "out " else "") + kotlinType(t[0]) + ">"
+    "jsMap","readonlyMap","jsSet","readonlySet" -> t.parts.joinToString(", ",t.collectionClass()+"<",">") { kotlinType(it) }
+    "nullable" -> {
+        val marker = when (t.text) {
+            "undefined" -> "@KjsUndefined "
+            "both" -> "@KjsNullish "
+            else -> ""
+        }
+        marker + kotlinType(t.only).let { if (it == "dynamic" || it.endsWith('?')) it else "$it?" }
+    }
+    "shape" -> t.text
+    "kotlin" -> t.text.split('.').joinToString(".") { "`$it`" }
+    else -> error("Not a projection: " + t.kind)
+}

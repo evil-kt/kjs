@@ -68,7 +68,7 @@ internal data class TsView(val id: String, val registry: TypeProjection) : ConeA
         // A potential subtype query must never initiate a TS query.
         if (registry.named.knows(id)) registry.row(id)
         if (registry.named.knows(other.id)) registry.row(other.id)
-        val ops = TypeOperations(registry.plan,registry.rows)
+        val ops = registry.operations()
         return try {
             if (!ops.assignable(registry.argumentType(reference),registry.argumentType(other.reference))) return false
             val source = registry.rows[id] ?: return false

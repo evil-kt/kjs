@@ -535,7 +535,7 @@ IDE-02、IDE-03b、IDE-04 与 IDE-08 见[第二组](#第二组-typescript-与-id
 - [x] **IDE-07b · P0** 在 JS、TS、Vue 脚本和模板里从静态引用发起 Kotlin 导出属性的重命名。由 IDEA 选择目标，复用 Kotlin 原生对话框和重构事务。仅处理声明归属 Kotlin 的符号，外部声明的重命名继续交给对应语言插件。
 - [x] **IDE-07c · P0** [未保存的 Kotlin 导出实时更新 TS](docs/live-typescript.md)。K2 FIR 按受影响的导出和查找依赖增量读取类型，IDEA TS 服务和跨语言引用索引共用内存声明。`Book` 的属性、方法、顶层函数、跨文件推断、两端草稿、连续编辑和错误恢复通过验证。慢刷新或服务不可用时提供状态与恢复入口。见[延迟记录](benchmarks/idea-live/README.md)。
 - [x] **IDE-09 · P0** [修复 Linux 上 TS 引用服务初始化失败](https://github.com/evil-kt/kjs/issues/45)。[引用测试](test/idea-references.test.mjs)覆盖区分与不区分文件名大小写的两种系统，均能索引 `Book.title`。
-- [x] **IDE-10 · P2** [#78](https://github.com/evil-kt/kjs/issues/78) 独立安装 IDEA 插件，自动发现项目本地 CLI，验证版本、协议、KLIB、KSP 和编译器插件。用仓外书架回归类型投影、跳转和依赖替换后的自动恢复。
+- [x] **IDE-10 · P2** [#78](https://github.com/evil-kt/kjs/issues/78) 独立安装 IDEA 插件，自动发现项目本地 CLI，验证版本、协议、KLIB、KSP 和编译器插件。用仓外书架回归类型投影、跳转和依赖替换后的自动恢复。 [#90](https://github.com/evil-kt/kjs/issues/90) 补充[按项目隔离的 JVM 语言实现](idea/README.md#版本与兼容性)，用相同源码、同一宿主验证不同项目补全、重装、回滚和错误恢复。
 
 ## 7 Vite 与热更新
 

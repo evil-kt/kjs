@@ -1,13 +1,8 @@
 package dev.kjs.query
 
-// These are control flow internal to partial evaluation. A missing rule is not a
-// type error. Never turn unexpected exceptions, cancellation, or I/O into a miss.
-internal class NoRule(val reason: String, val path: String = "-1") : RuntimeException(null, null, false, false)
-internal class Mismatch(val path: String, val diagnostic: String) : RuntimeException(null, null, false, false)
 internal fun unsupported(reason: String, path: String = "-1"): Nothing = throw NoRule(reason, path)
 internal fun invalid(path: String, diagnostic: String): Nothing = throw Mismatch(path, diagnostic)
 
-internal typealias Vars = Map<String, TsType>
 internal val TsType.isTuple get() = kind == "tuple" || kind == "readonlyTuple" || kind == "pair"
 internal val TsType.isArray get() = kind == "array" || kind == "readonlyArray"
 internal val TsType.fixedArray get() = kind=="readonlyArray" && text=="KotlinArray"
@@ -70,7 +65,7 @@ internal class TypeOperations(
     private val rows: Map<String, TsType>,
     private val partial: Boolean = false,
     private val deferNamedFields: Boolean = false
-) {
+) : TypeRules {
     private var remaining = 8192
     private var depth = 0
     private val active = mutableSetOf<TsType>()
@@ -79,7 +74,7 @@ internal class TypeOperations(
         if (--remaining < 0 || depth >= 64) unsupported("type evaluation budget")
     }
 
-    fun record(t: TsType): TsType = when (t.kind) {
+    override fun record(t: TsType): TsType = when (t.kind) {
         "instance" -> record(t[0])
         "shape" -> t.initializer ?: rows[t.text] ?: unsupported("unknown receiver")
         "record" -> t
@@ -90,7 +85,7 @@ internal class TypeOperations(
     // The overload and its arguments have already been checked. A type that
     // fails to expand can still have a usable generic surface. Only substitute
     // the fields we can prove and keep a witness for each unresolved sibling.
-    fun result(t: TsType, vars: Vars, target: String?): TsType {
+    override fun result(t: TsType, vars: Vars, target: String?): TsType {
         try {
             referenceView(t,vars)?.let { return it }
             val value = eval(t,vars)
@@ -169,7 +164,7 @@ internal class TypeOperations(
         return if (target == null) row else TsType("returnView",parts=listOf(row,returnEvidence(target,vars)))
     }
 
-    fun eval(t: TsType, vars: Vars = emptyMap()): TsType {
+    override fun eval(t: TsType, vars: Vars): TsType {
         tick()
         depth++
         try {
@@ -646,7 +641,7 @@ internal class TypeOperations(
         return union(strings.map { TsType("text", it) })
     }
 
-    fun assignable(actual: TsType, expected: TsType): Boolean {
+    override fun assignable(actual: TsType, expected: TsType): Boolean {
         tick()
         if (actual.kind == "fieldKey") return when (expected.kind) {
             "symbol","number" -> false

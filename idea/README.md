@@ -13,7 +13,28 @@
 
 ### 版本与兼容性
 
-0.0.4 开始，CLI 在包清单声明 `kjsIdea.protocol`。插件先核对协议，再核对导入程序实际报告的版本和 `ts-view-2` 模型。升级依赖时，插件会监听清单和锁文件，失配时提示更新。旧版 0.0.1–0.0.3 没有协议字段，仍需通过原有模型检查。已验证 0.0.3 的基本书架导入。KVUE 未保存的组件契约需要 0.0.4 和示例中的 npm 编辑器适配器。
+一个 IDEA 实例可以同时打开安装了不同 kjs 版本的项目。选择依据是各项目实际安装的包，`package.json` 里的版本范围只负责依赖解析。IDEA 不会为了打开工程自动下载缺失的版本。插件监听包清单、锁文件及语言 JAR 的变化。若安装器没有触发文件系统事件，可使用 **Tools → Sync kjs Project**。
+
+| 状态栏悬停信息 | 当前行为 |
+| --- | --- |
+| `project JVM <摘要>` | 使用该项目 `@evil-kt/kjs/lib/kjs-language.jar` 中的语义实现。相同版本重新打包时摘要可以不同 |
+| `legacy IDE fallback` | 公开的 0.0.1–0.0.4 未携带项目语言包，使用宿主自带的兼容实现。项目 Node 服务仍按实际安装版本启动 |
+| 同步失败通知 | 已声明但缺失、损坏或不兼容的运行时将停用。修复依赖后可重新加载，不会静默换用另一个版本 |
+
+使用项目语言包需要支持 `kjsIdea.language` 的宿主 ZIP 和 npm 包。已发布的 v0.0.4 ZIP 尚无此功能。已支持的宿主在语言 ABI、Node 桥和类型模型兼容时可以独立升级项目依赖。IDEA 平台、Kotlin K2 接口或上述协议变化时仍可能需要更新宿主。
+
+### 宿主和项目的分工
+
+- **项目 npm 包**提供 JVM 本地调用求值、泛型和结构约束、投影记录、命名类型、上下文键提示和赋值检查。它与 CLI 使用同一份核心源码。Node 仍负责工程模型、TS 服务和 npm 插件。
+- **IDEA ZIP** 提供 K2 扩展、PSI、编辑器交互、导航、重构及[稳定接口](../compiler/fir/LanguageApi.kt)。启用 JVM 求值时，补全与检查直接调用项目实现。只有需要 TypeScript 的操作才请求 Node。
+- **隔离与信任**。一个项目使用自己的[类加载器](src/LanguageBundle.kt)，每个环境独立建立快照、类型表和调用缓存。替换包或关闭项目后，宿主放弃旧引用。语言包是会在 IDE 进程中执行的项目代码。仅打开可信工程并信任其 CLI 来源。类加载隔离用于避免版本冲突，摘要用于检测文件不一致，两者都不提供沙箱。`trustedPlugins` 仅筛选外部插件。
+- **兼容检查**。宿主核对 `kjsIdea.protocol`、`ts-view-2`、`kjsIdea.language`、类型 IR 和安装版本。导入时检查 JAR 内的类清单和各类摘要，再确认 Node 读取的 JAR 摘要相同。CLI 0.0.1–0.0.3 没有桥协议字段，仍需通过原有模型检查。
+
+### 开发与回归
+
+`npm run build:language` 在本地源码目录生成 `lib/kjs-language.jar`。制包自动调用[构建脚本](../scripts/language-runtime.mjs)，API 与实现分别编译，只把实现放入 JAR。修改语义实现后重新构建，IDEA 就能刷新源码链接的项目。运行 `npm run build:idea` 构建宿主。
+
+`npm run test:idea:language` 在隔离实例中同时打开两个真实 npm 工程。测试临时编译一份过滤下划线字段的变体，验证同一 Kotlin 源码的补全、未保存诊断、同版本替换、跨版本替换、损坏及不兼容恢复和项目关闭。测试变体仅用于验证加载路径。还可用 `npm run test:idea:installed` 检查书架、生成声明和导航。
 
 仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.4.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。该示例额外携带匹配的本地标准库，方便离线验证。
 

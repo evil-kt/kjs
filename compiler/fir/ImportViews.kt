@@ -81,7 +81,7 @@ internal class ImportViews(session:FirSession,private val enabled:Boolean):FirSt
             val r=types.projection ?: return t
             val term=r.plan.named[key]?.get(2)
             val view=try {
-                if (term?.kind=="ref") r.project(TypeOperations(r.plan,r.rows).result(term,emptyMap(),null))
+                if (term?.kind=="ref") r.project(r.operations().result(term,emptyMap(),null))
                 else r.named.nativeAlias(key,emptyList())
             } catch (_:NoRule) { null }
             val type=types.type(view ?: TsType("shape",key),r)

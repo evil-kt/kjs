@@ -20,7 +20,8 @@ internal data class ProjectRuntime(
     val home: File,
     val node: String,
     val protocol: Int?,
-    val nodeVersion: String? = null
+    val nodeVersion: String? = null,
+    val language: LanguageBundle? = null
 ) {
     val bridge get() = File(home,"tool/idea.mjs")
 
@@ -32,6 +33,9 @@ internal data class ProjectRuntime(
         if (protocol == null && cli == null) return this
         check(cli != null && cli["protocol"]?.asInt == PROTOCOL && cli["version"]?.asString == version) {
             "$TOOL@$version changed during import or returned an incompatible IDEA bridge. Use Tools → Sync kjs Project."
+        }
+        check(cli["language"]?.asString==language?.sha256) {
+            "The language runtime for $TOOL@$version changed during import. Use Tools → Sync kjs Project."
         }
         return copy(nodeVersion = cli["node"]?.asString)
     }
@@ -46,7 +50,7 @@ internal fun cliCandidates(root:File, pkg:JsonObject): List<File> {
         .filterNot { it.name == "node_modules" }.map { File(it, "node_modules/$id") }.toList()
 }
 
-internal fun resolveRuntime(candidates:List<File>, node:()->String):ProjectRuntime {
+internal fun resolveRuntime(candidates:List<File>, node:()->String, previous: ProjectRuntime? = null):ProjectRuntime {
     val location=candidates.firstOrNull { File(it,"package.json").isFile }
         ?: error("Install $TOOL with your project package manager, then use Tools → Sync kjs Project.")
     val home=location.canonicalFile
@@ -60,12 +64,19 @@ internal fun resolveRuntime(candidates:List<File>, node:()->String):ProjectRunti
     val version=pkg["version"]?.asString?.takeIf { it.isNotBlank() } ?: error("Missing $TOOL version at $location")
     val protocol=pkg.getAsJsonObject("kjsIdea")?.get("protocol")
     // The first published CLIs advertised only the type model, after startup.
-    val legacy=protocol==null && version in setOf("0.0.1","0.0.2","0.0.3")
+    val legacy=protocol==null && version in setOf("0.0.1","0.0.2","0.0.3") && !pkg.has("kjsIdea")
     check(legacy || protocol?.toString()==PROTOCOL.toString()) {
         "Unsupported IDEA bridge for $TOOL@$version (protocol ${protocol ?: "missing"}). Update the kjs plugin or project dependency."
     }
     check(File(home,"tool/idea.mjs").isFile) { "Missing IDEA bridge in $TOOL@$version. Reinstall the project dependencies." }
-    return ProjectRuntime(version,home,node(),if (legacy) null else PROTOCOL)
+    val abi=pkg.getAsJsonObject("kjsIdea")?.get("language")
+    val language=when {
+        abi==null && (legacy || version=="0.0.4") -> null
+        abi?.toString()==LANGUAGE_ABI.toString() -> LanguageBundle.load(home,version,
+            previous?.takeIf { it.version==version && it.home==home }?.language)
+        else -> error("Unsupported kjs language ABI ${abi ?: "missing"} for $TOOL@$version. Update the kjs plugin or project dependency.")
+    }
+    return ProjectRuntime(version,home,node(),if (legacy) null else PROTOCOL,language=language)
 }
 
 // Called on the sync worker only after the project is trusted. The optional

@@ -10,6 +10,7 @@ import { extract } from "tar"
 import { cacheRoot, runtimeVersions } from "../lib/toolchain.js"
 import { fixtureRegistry } from "./runtime-registry.mjs"
 import { packRuntimes } from "./runtime-release.mjs"
+import { languageJar, verifyLanguage } from "./language-runtime.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const read = file => readFileSync(file, "utf8")
@@ -31,6 +32,7 @@ function checkVersion() {
   assert.ok(!pkg.private)
   assert.equal(pkg.bin.kjs,"./bin/kjs.mjs")
   assert.equal(pkg.kjsIdea.protocol,1,"Unsupported IDEA bridge protocol")
+  assert.equal(pkg.kjsIdea.language,1,"Unsupported IDEA language ABI")
   assert.equal(pkg.scripts.postinstall,"node bin/install.mjs")
   assert.match(pkg.version,/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
   for (const item of [lock,lock.packages[""]]) {
@@ -63,7 +65,7 @@ async function pack() {
       if (path==="package.json" || path==="README.md") continue
       assert.ok(path==="LICENSE" || pkg.files.some(p=>path===p || path.startsWith(p+"/")),path)
       assert.ok(!path.split("/").some(p=>p.startsWith(".") || p==="node_modules"),path)
-      assert.doesNotMatch(path,/\.(log|pem|key|tgz|zip|jar|iml|map|klib)$/i)
+      if (path !== languageJar) assert.doesNotMatch(path,/\.(log|pem|key|tgz|zip|jar|iml|map|klib)$/i)
       assert.ok(!path.startsWith("compiler/overlay/"),path)
       assert.ok(!path.startsWith("compiler/stdlib/dist/") && !path.startsWith("packages/coroutines/src/"),path)
       const src=join(root,path),dest=join(stage,path)
@@ -99,6 +101,7 @@ async function verify() {
     await extract({file:artifact,cwd:contents,strip:1,strict:true})
     const manifest=json(join(contents,"package.json"))
     assert.deepEqual(manifest,expected)
+    verifyLanguage(readFileSync(join(contents,languageJar)),manifest)
     const paths=[manifest.bin.kjs,manifest.types,"LICENSE","THIRD_PARTY_NOTICES.md","packages/stdlib/NOTICE",
       "packages/coroutines/NOTICE","packages/coroutines/artifacts.lock.json","lib/runtime.lock.json",
       "bin/install.mjs","compiler/fir/PublicInterop.kt","compiler/fir/ObjectLiterals.kt",

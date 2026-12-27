@@ -10,8 +10,6 @@ import java.nio.channels.Selector
 import java.nio.channels.SocketChannel
 import java.util.concurrent.CancellationException
 
-internal class InferenceProblem(message: String, cause: Throwable? = null) : IOException(message, cause)
-
 // Bound the entire exchange (including connect and write), and yield to IDEA
 // cancellation even when the JS thread is inside a slow checker operation.
 internal class TypeTransport(private val endpoint: String?, private val checkCancelled: () -> Unit,

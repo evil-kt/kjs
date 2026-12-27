@@ -7,35 +7,46 @@ import java.util.concurrent.ConcurrentHashMap
 private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
 internal val rowKey = Regex("(?:row|lazy|Shape|Deferred)_[a-f0-9]{24}")
 
+internal class ProjectLanguage : LanguageRuntime {
+    override val abi get() = LANGUAGE_ABI
+    override val typeIr get() = TYPE_IR_VERSION
+    override fun create(input: LanguageInput, expand: (String, String?) -> TsType): TypeProjection = with(input) {
+        LocalProjection(expand,module,imports,bindings,lowerings,plan,editorNames,fullArity)
+    }
+}
+
+// Convenience for standalone tests with no snapshot.
+internal fun TypeProjection(): TypeProjection = LocalProjection()
+
 // Session-owned structural interning. Checker results and locally reduced types
 // share a row key unless a TS brand or callable receiver needs identity.
-internal class TypeProjection(private val expand: (String, String?) -> TsType = { id, _ -> error(id) },
+internal class LocalProjection(private val expand: (String, String?) -> TsType = { id, _ -> error(id) },
                               private val module: String = "", imports: List<TsType> = emptyList(),
                               bindings: List<TsType> = emptyList(), lowerings: Map<String,TsType> = emptyMap(),
-                              val plan: TypePlan = TypePlan(emptyMap(),emptyMap()),
-                              val editorNames:Map<String,String> = emptyMap(),
-                              val fullArity:Boolean = false) {
-    val named = NamedTypes(plan,this)
-    val rows = ConcurrentHashMap<String, TsType>()
+                              override val plan: TypePlan = TypePlan(emptyMap(),emptyMap()),
+                              override val editorNames:Map<String,String> = emptyMap(),
+                              override val fullArity:Boolean = false) : TypeProjection {
+    override val named = NamedTypes(plan,this)
+    override val rows = ConcurrentHashMap<String, TsType>()
     // Syntax hints are not part of the type or its members.
-    val diagnosticOutlines = ConcurrentHashMap<String,TsType>()
+    override val diagnosticOutlines = ConcurrentHashMap<String,TsType>()
     private val deferred = ConcurrentHashMap.newKeySet<String>()
     private val names = ConcurrentHashMap<TsType, String>()
     private val alternatives = ConcurrentHashMap<String, TsType>()
     private val evidence = ConcurrentHashMap<String, TsType>()
     private val unavailable = ConcurrentHashMap<String, String>()
     private val details = ConcurrentHashMap<Pair<String, String>, TsType>()
-    val expandedMemberCount get() = details.size
+    override val expandedMemberCount get() = details.size
     private val imported = mutableSetOf<String>()
     private val calls = mutableMapOf<String,List<KotlinBinding>>()
-    val bindingRecords by lazy { BindingRecords(calls.values.flatten()) }
-    fun invocation(id: String) = calls[id]
-    fun operation(name: String): TsType? {
+    override val bindingRecords by lazy { BindingRecords(calls.values.flatten()) }
+    override fun invocation(id: String) = calls[id]
+    override fun operation(name: String): TsType? {
         val id = name.substringBefore('.')
         if (!rowKey.matches(id) || !contains(id)) return null
         return row(id).parts.find { it.kind == "operation" && it.text == name.substringAfter('.') }
     }
-    val hasBindings get() = calls.isNotEmpty()
+    override val hasBindings get() = calls.isNotEmpty()
     init {
         // Share equal immutable records, while retaining each module's
         // identity, evidence, callable signatures and reference ownership.
@@ -75,12 +86,55 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
         }
     }
 
-    fun isImported(id: String) = id in imported
-    fun owns(id: String) = !isImported(id) && contains(id)
+    override fun operations(): TypeRules = TypeOperations(plan,rows)
+    override fun evaluate(call: TypeCall, plan: TypePlan, partial: Boolean, exactOptional: Boolean): Outcome {
+        return when (val result = LocalCalls(plan, rows, partial, exactOptional).evaluate(call)) {
+            is Outcome.Resolved -> try {
+                if (result.type.kind == "input") result else Outcome.Resolved(
+                    projectResult(result.type,partial,call.binding.dynamicResult),result.precomputed)
+            } catch (e: NoRule) {
+                result.projectionError?.let { Outcome.Invalid("-1",it,projection=true) } ?: Outcome.Unsupported(e.reason, e.path)
+            }
+            else -> result
+        }
+    }
+
+    override fun expectedKeys(plan: TypePlan, binding: Binding, argument: Int, path: List<String>): List<TsType> {
+        val ops = TypeOperations(plan, rows, partial = true)
+        val symbol = plan.bindings[if (binding.signature == null) binding.name else "__signature"] ?: return emptyList()
+        val views = symbol.parts.mapNotNull { signature ->
+            if (signature.kind != "signature") return@mapNotNull null
+            val input = signature[1].parts.getOrNull(argument) ?: return@mapNotNull null
+            try {
+                val formal = input.only
+                val constraint = signature[0].parts.find { formal.kind == "param" && it.text == formal.text }
+                var value = ops.eval(constraint?.get(0) ?: formal)
+                for (key in path) value = ops.record(value).parts.find { it.text == key }?.get(0) ?: return@mapNotNull null
+                ops.record(value).parts.filterNot { it.kind=="operator" }
+            } catch (_: NoRule) { null }
+        }
+        return views.distinct().singleOrNull().orEmpty()
+    }
+
+    override fun ignoresCallbackResult(binding: Binding, index: Int): Boolean {
+        if (binding.signature != null) return false
+        val signatures = operation(binding.name)?.parts?.drop(1) ?:
+            plan.bindings[binding.name]?.parts ?: return false
+        return signatures.isNotEmpty() && signatures.all { signature ->
+            val param = signature.parts.getOrNull(1)?.parts?.getOrNull(index) ?: return@all false
+            try {
+                val fn = plan.head(param.only)
+                fn.kind=="fn" && plan.head(fn[1]).kind=="void"
+            } catch (_: NoRule) { false }
+        }
+    }
+
+    override fun isImported(id: String) = id in imported
+    override fun owns(id: String) = !isImported(id) && contains(id)
 
     // Only data needed by a public declaration crosses the module boundary.
     // A checker token/receiver refers to a different Program in the next build.
-    fun exported(id: String, defer: Boolean = false): TsType {
+    override fun exported(id: String, defer: Boolean): TsType {
         require(owns(id)) { "No declaration for KLIB projection $id" }
         // A delayed child may have no solved members. Record that boundary
         // without claiming an empty object has been fully checked.
@@ -114,7 +168,7 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
 
     // Keep the initial literal values on the expression, outside the interned
     // interface. Two calls with different initializers share one mutable row.
-    fun projectResult(t: TsType, partial: Boolean = false, dynamicResult: Boolean = false): TsType {
+    override fun projectResult(t: TsType, partial: Boolean, dynamicResult: Boolean): TsType {
         // A successful call may produce JS keys with no Kotlin member name.
         if (dynamicResult && t.kind == "record" && t.parts.any { !identifier.matches(it.text) }) return TsType("dynamic")
         val view = project(t,partial)
@@ -131,7 +185,7 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
 
     // FIR sees the common surface of a union. Passing the value to a later
     // generic must recover its actual alternatives, including literal tags.
-    fun argumentType(view: TsType): TsType = when (view.kind) {
+    override fun argumentType(view: TsType): TsType = when (view.kind) {
         "shape" -> {
             if (!rows.containsKey(view.text) && named.knows(view.text)) row(view.text)
             if (isImported(view.text)) require(rows.containsKey(view.text)) { unavailable.getValue(view.text) }
@@ -143,15 +197,15 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
         else -> view
     }
 
-    fun contains(id: String) = rows.containsKey(id) || id in deferred || named.knows(id)
-    fun hasDeclaration(id: String) = !evidence[id]?.text.isNullOrEmpty() || named.checkerTarget(id) != null
-    fun hasDynamic(type: TsType, seen: MutableSet<String> = mutableSetOf()): Boolean = when (type.kind) {
+    override fun contains(id: String) = rows.containsKey(id) || id in deferred || named.knows(id)
+    override fun hasDeclaration(id: String) = !evidence[id]?.text.isNullOrEmpty() || named.checkerTarget(id) != null
+    override fun hasDynamic(type: TsType, seen: MutableSet<String>): Boolean = when (type.kind) {
         "dynamic" -> true
         "shape" -> seen.add(type.text) && rows[type.text]?.let { hasDynamic(it, seen) } == true
         else -> type.parts.any { hasDynamic(it, seen) }
     }
-    fun failure(id: String, name: String?) = unavailable[id] ?: unavailable["$id.$name"]
-    fun member(id: String, name: String): TsType? {
+    override fun failure(id: String, name: String?) = unavailable[id] ?: unavailable["$id.$name"]
+    override fun member(id: String, name: String): TsType? {
         val entry = row(id).parts.find { it.text == name } ?: return null
         if (entry.kind != "pending") return entry
         val expression = entry.parts.getOrNull(1)?.takeIf { it.kind=="localField" }?.only
@@ -168,7 +222,7 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
         }
     }
 
-    fun indexedField(id: String, key: String?): TsType? {
+    override fun indexedField(id: String, key: String?): TsType? {
         if (key == null) return null
         return member(id,key)?.takeUnless { it.kind == "operator" || it.kind == "remoteMethod" }
     }
@@ -196,7 +250,7 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
         return null
     }
 
-    fun row(id: String): TsType = rows[id] ?: synchronized(this) {
+    override fun row(id: String): TsType = rows[id] ?: synchronized(this) {
         if (!rows.containsKey(id) && named.knows(id) && !unavailable.containsKey(id)) {
             try { named.materialize(id) }
             catch (e: NoRule) { unavailable[id] = e.reason }
@@ -283,7 +337,7 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
         return intern(row.copy(parts=fields),metadata=identity)
     }
 
-    fun project(t: TsType, partial: Boolean = false): TsType = when (t.kind) {
+    override fun project(t: TsType, partial: Boolean): TsType = when (t.kind) {
         "namedRef" -> TsType("shape",named.application(t))
         "instance", "returnView" -> {
             val key = t[1].parts.firstOrNull()?.takeIf { it.kind=="namedRef" }
@@ -411,7 +465,7 @@ internal class TypeProjection(private val expand: (String, String?) -> TsType = 
 
     // For fallback only, send the reachable local rows once per request. Native
     // checker rows retain their origin in the worker and travel by ID.
-    fun reachable(arguments: List<TsType>): String {
+    override fun reachable(arguments: List<TsType>): String {
         val found = linkedMapOf<String, TsType>()
         fun visit(value: TsType) {
             if (value.kind == "shape") {
@@ -450,32 +504,3 @@ internal fun TsType.readType(): TsType = when {
 }
 internal fun TsType.writeType(exactOptional: Boolean = false): TsType = parts.getOrNull(1) ?:
     if (optional && exactOptional) this[0] else readType()
-
-internal fun kotlinType(t: TsType): String = when (t.kind) {
-    "promise","promiseLike","asyncIterable","iterable","iterator","iterableIterator" -> t.containerClass().asSingleFqName().asString()+"<"+kotlinType(t.only)+">"
-    "string" -> "String"
-    "boolean" -> "Boolean"
-    "number" -> "Double"
-    "int" -> "Int"
-    "void" -> "Unit"
-    "callable" -> "kotlin.Function<*>"
-    "dynamic" -> "dynamic"
-    "unknown" -> "Any?"
-    "never" -> "Nothing"
-    "null" -> "Nothing?"
-    "undefined" -> "@KjsUndefined Nothing?"
-    "function" -> t.parts.dropLast(1).joinToString(", ", "((", ") -> ") { kotlinType(it) } + kotlinType(t.parts.last()) + ")"
-    "array", "readonlyArray" -> "Array<" + (if (t.kind == "readonlyArray" && !t.fixedArray) "out " else "") + kotlinType(t[0]) + ">"
-    "jsMap","readonlyMap","jsSet","readonlySet" -> t.parts.joinToString(", ",t.collectionClass()+"<",">") { kotlinType(it) }
-    "nullable" -> {
-        val marker = when (t.text) {
-            "undefined" -> "@KjsUndefined "
-            "both" -> "@KjsNullish "
-            else -> ""
-        }
-        marker + kotlinType(t.only).let { if (it == "dynamic" || it.endsWith('?')) it else "$it?" }
-    }
-    "shape" -> t.text
-    "kotlin" -> t.text.split('.').joinToString(".") { "`$it`" }
-    else -> error("Not a projection: " + t.kind)
-}

@@ -377,18 +377,22 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         if (!isProject(root)) return
         val runtime = try {
             val candidates=cliCandidates(root,pkg)
-            cliInputs=candidates.mapTo(linkedSetOf()) { File(it,"package.json") }
-            resolveRuntime(candidates,project::kjsNode)
+            cliInputs=candidates.flatMapTo(linkedSetOf()) { dir ->
+                listOf(dir.resolve("package.json"),dir.resolve(LANGUAGE_FILE))
+            }
+            resolveRuntime(candidates,project::kjsNode,imported?.runtime)
         } catch (e:Exception) {
             if (e !is CancellationException && imported!=null) disconnect()
             throw e
         }
-        cliInputs=cliInputs + File(runtime.home,"package.json") + runtime.bridge
-        if (imported?.runtime?.let { it.version!=runtime.version || it.home!=runtime.home }==true) disconnect()
+        cliInputs=cliInputs + File(runtime.home,"package.json") + runtime.bridge + runtime.home.resolve(LANGUAGE_FILE)
+        if (imported?.runtime?.let { it.version!=runtime.version || it.home!=runtime.home || it.language!==runtime.language }==true) disconnect()
         check(TrustedProjects.isProjectTrusted(project)) { "Trust this project before synchronizing" }
         val builder = ProcessBuilder(runtime.node, runtime.bridge.absolutePath).directory(root).redirectErrorStream(true).apply {
             // Opening a project never authorizes downloading an absent runtime.
             environment()["KJS_OFFLINE"] = "1"
+            if (runtime.language!=null) environment()["KJS_IDEA_LANGUAGE"] = LANGUAGE_ABI.toString()
+            else environment().remove("KJS_IDEA_LANGUAGE")
             environment()["KJS_IDEA_NAVIGATION"] = "1"
             environment()["KJS_IDEA_REFERENCES"] = "1"
             environment()["KJS_EDITOR_JAVA"] = File(System.getProperty("java.home"),"bin/java").absolutePath
@@ -422,7 +426,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
             val data = next() ?: error("Node exited without a project model. " + tail.joinToString("\n"))
             if (data["event"].asString != "model")
                 throw ImportFailure(data["message"].asString,data.getAsJsonObject("advice")?.get("command")?.asString)
-            val activeRuntime = runtime.verify(data)
+            val activeRuntime = try { runtime.verify(data) } catch (e:IllegalStateException) {
+                disconnect()
+                throw e
+            }
             val fs = LocalFileSystem.getInstance()
             val base = checkNotNull(fs.refreshAndFindFileByIoFile(root))
             // The Node bridge replaces the entire model tree. Refresh removed
@@ -473,6 +480,22 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     NpmModule(value["path"].asString,value["id"].asString,value.getAsJsonArray("names").map { it.asString })
                 }.orEmpty()
             }
+            // Initialize language state from the actual project snapshot on
+            // the import worker, before publishing anything to K2 or the EDT.
+            val prepared = try {
+                records.mapIndexed { index,record ->
+                    record["socket"]?.let {
+                        Inference(it.asString, packages=packages[index],
+                            language=activeRuntime.language?.runtime ?: ProjectLanguage(),
+                            editorNames=record.getAsJsonObject("typeNames")?.entrySet()?.associate { e->e.key to e.value.asString }.orEmpty(),
+                            checkCancelled = { com.intellij.openapi.progress.ProgressManager.checkCanceled() }
+                        ).also { client -> client.projection.operations() }
+                    }
+                }
+            } catch (e: LinkageError) {
+                disconnect()
+                throw IllegalStateException("Cannot link kjs ${activeRuntime.version} language engine: ${e.message}",e)
+            }
             val model = nextModels.first()
             val old = process
             withContext(Dispatchers.EDT) {
@@ -491,11 +514,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         val previous = if (index == 0) imported else models.find { it.name == current.name }
                         val module = current.install(project, index == 0, previous)
                         installed[current.name] = module
-                        mappings[module.name] = records[index]["socket"]?.let {
-                            Inference(it.asString, packages=packages[index],
-                                editorNames=records[index].getAsJsonObject("typeNames")?.entrySet()?.associate { e->e.key to e.value.asString }.orEmpty(),
-                                checkCancelled = { com.intellij.openapi.progress.ProgressManager.checkCanceled() })
-                        }
+                        mappings[module.name] = prepared[index]
                     }
                     for ((index,current) in nextModels.withIndex()) {
                         current.link(installed.getValue(current.name), installed,
@@ -609,6 +628,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     }
 
     private fun disconnect() {
+        val invalidate = imported != null
+        lastInputs = null
         notice?.expire()
         notice=null
         live.reset()
@@ -623,13 +644,25 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         variants = emptyList()
         requestedEnvironment = null
         selectedEnvironment = null
-        if (!project.isDisposed) scope.launch(Dispatchers.EDT) { updateEnvironmentWidget(project) }
         client = null
         imported = null
         declarations = null
         val old = process
         process = null
         old?.let { stop(it) }
+        if (!project.isDisposed) scope.launch(Dispatchers.EDT) {
+            if (project.isDisposed || imported!=null) return@launch
+            // Failed replacements must retire K2 views as well as the Node
+            // process, even if a compatible replacement never arrives.
+            if (invalidate) {
+                writeAction {
+                    project.messageBus.syncPublisher(KotlinModificationEvent.TOPIC)
+                        .onModification(KotlinGlobalSourceOutOfBlockModificationEvent)
+                }
+                DaemonCodeAnalyzer.getInstance(project).restart(this@ProjectSync)
+            }
+            updateEnvironmentWidget(project)
+        }
     }
 
     override fun dispose() = disconnect()
