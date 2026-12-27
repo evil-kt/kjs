@@ -101,6 +101,20 @@ class ShelfStarter : ModernApplicationStarter() {
                 }
                 return File(checkNotNull(sync.declarations))
             }
+            if (root.name == "shelf-language-a") {
+                check(fromDisk)
+                checkProjectLanguages(project,root) { owner,file,draft ->
+                    val issues=errors(file)
+                    check(issues.isEmpty()) { issues }
+                    val fields=if (draft) listOf("_draft","title") else listOf("title")
+                    verifyEditor(owner,file,"book.title",listOf("book.<caret>" to fields),"_draft")
+                    check(errors(file).isEmpty())
+                }
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root,".kjs/verified").writeText("OK")
+                println("[language] PASS")
+                exitProcess(0)
+            }
             if (root.name == "shelf-diagnostics") {
                 verifyProjectionDiagnostics(project,root)
                 withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }

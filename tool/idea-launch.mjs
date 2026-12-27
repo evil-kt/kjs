@@ -26,6 +26,7 @@ const kotlinHome = join(home, "plugins/Kotlin/kotlinc")
 if (!["idea", "build", "run", "run-jso", "run-types", "run-klib", "test"].includes(mode)) throw new Error("Invalid IDEA mode " + mode)
 const test = mode === "test"
 const installed = test && process.argv.includes("--installed")
+const languageTest = installed && process.env.KJS_TEST_LANGUAGE==="1"
 const editorDemo = test && process.env.KJS_TEST_EDITOR==="1"
 const overlay = test && process.env.KJS_TEST_OVERLAY === "1"
 const bindings = test && process.env.KJS_TEST_BINDINGS === "1"
@@ -136,7 +137,10 @@ if (mode === "build") {
     if (diagnostics) project = join(temp,"shelf-diagnostics")
     if (coroutines) project = join(temp,"shelf-coroutines")
     if (collections) project = join(temp,"shelf-collections")
-    if (overlay) {
+    if (languageTest) {
+      const {stageLanguageProjects}=await import("../scripts/idea-language.mjs")
+      project=await stageLanguageProjects(temp,process.env.KJS_TEST_CLI_ARCHIVE ?? join(root,"release/npm/evil-kt-kjs-"+pkg.version+".tgz"))
+    } else if (overlay) {
       project = join(temp,"shelf-overlay")
       const {stageShelf} = await import("../scripts/shelf-project.mjs")
       stageShelf(project,true,true,true)
@@ -324,7 +328,7 @@ fun invalid() = choose(false)
       if (log.some(([,route]) => !["local", "cache"].includes(route))) throw Error("Unexpected KLIB route " + JSON.stringify(log))
       console.log("[idea] KLIB calls resolved locally, no TS queries")
     }
-    if (!diagnostics && !store && !collections && !coroutines && !references && !bindings && !overlay && !query && !environments && !jso && !typeSystem && !klib) {
+    if (!languageTest && !diagnostics && !store && !collections && !coroutines && !references && !bindings && !overlay && !query && !environments && !jso && !typeSystem && !klib) {
       if (!installed) cpSync(join(demo,"tsconfig.json"),join(project,"tsconfig.json"))
       invoke(process.execPath, [join(project,"node_modules/typescript/bin/tsc"), "--noEmit"], {cwd:project})
       console.log("[idea] standalone package and reverse TS imports passed")
