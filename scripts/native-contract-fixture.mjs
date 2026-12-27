@@ -29,6 +29,8 @@ external interface Cell<T> { var value: T }
 external fun <T: Any> reactive(target: T): T
 external fun <T: Any> shallowReactive(target: T): T
 @JsName("toRaw") external fun <T> original(input: T): T
+@JsName("toRef") external fun pick(row: Any, key: String): dynamic
+@JsName("toRefs") external fun all(row: Any): dynamic
 `)
   const src=put("original/Wrap.kt",`package bridge
 import dev.kjs.*
@@ -62,6 +64,10 @@ fun <T: Any> shallow(value: T): T = platform.shallowReactive(value)
 fun <T> original(value: T): T = platform.original(value)
 @JsProjection("unrelated", restore = true)
 fun <T> unrelated(value: T): T = value
+@JsSignature("typeof import('vue').toRef")
+fun select(row: Any, key: String): dynamic = platform.pick(row, key)
+@JsSignature("typeof import('vue').toRefs")
+fun columns(row: Any): dynamic = platform.all(row)
 `)
   const lib=await library("bridge",[api,src],[annotations])
   if (legacy) {

@@ -118,6 +118,24 @@ private fun TypeProjection.collectionLiteral(call: FirFunctionCall, session: Fir
     return TsType(collectionKind(name),name,values)
 }
 
+// A nested factory can still be Carrier<TypeVariable(T)> when K2 resolves
+// the enclosing record. Only a direct T -> Carrier<T> call proves the
+// payload. Leave explicit type arguments and transformed results to K2.
+private fun FirFunctionCall.carrierArgument(result: ConeKotlinType): FirExpression? {
+    if (result.typeArguments.singleOrNull()?.type !is ConeTypeVariableType ||
+        typeArguments.any { it.source?.kind == KtRealSourceElementKind }) return null
+    val symbol = when (val ref = calleeReference) {
+        is FirResolvedNamedReference -> ref.resolvedSymbol
+        is FirNamedReferenceWithCandidateBase -> ref.candidateSymbol
+        else -> null
+    } as? FirNamedFunctionSymbol ?: return null
+    val parameter = symbol.valueParameterSymbols.singleOrNull()?.resolvedReturnType as? ConeTypeParameterType ?: return null
+    val output = symbol.resolvedReturnType
+    if (parameter.isMarkedNullable || output.classId != result.classId ||
+        output.typeArguments.singleOrNull()?.type != parameter) return null
+    return argumentList.arguments.singleOrNull()
+}
+
 private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, annotated: Boolean, session: FirSession? = null): TsType {
     if (arg is FirNamedArgumentExpression) throw IllegalArgumentException("Use positional TS arguments")
     if (contextual && arg is FirAnonymousFunctionExpression) {
@@ -169,6 +187,10 @@ private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, ann
         return TsType("pair", parts = type.typeArguments.map { typed(it.type,session) })
     val ref = if (session != null && annotated && type != null && !type.isMarkedNullable)
         type.nativeType(session) else null
+    if (ref != null && arg is FirFunctionCall) arg.carrierArgument(type!!)?.let { input ->
+        val payload = argument(input, false, true, session).widen()
+        return ref.application(listOf(payload))
+    }
     if (ref != null) return ref.application(type!!.typeArguments.map { typed(it.type, session) })
     val view = typed(type,session)
     if (arg is FirFunctionCall && view.kind == "shape") {
