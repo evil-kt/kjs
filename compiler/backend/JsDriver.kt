@@ -16,6 +16,8 @@ internal val writeOutputs get() = JsWriteOutputsPipelinePhase
 // Match JsIrCompilerWithIC's preparation and fragment lifecycle. The runner
 // retains the context, while each invocation gets fresh lowering state.
 class JsDriver : Backend {
+    private val application = Application()
+
     override fun compiler(module: IrModuleFragment, context: JsIrBackendContext,
                           granularity: JsGenerationGranularity, mode: String) =
         IrCompilerICInterface<JsIrProgramFragments> { modules, dirty ->
@@ -25,7 +27,7 @@ class JsDriver : Backend {
                 moveBodilessDeclarationsToSeparatePlace(context,input)
             }
             generateJsTests(context,module)
-            JsPipeline(Application,mode).lower(context, modules, dirty)
+            JsPipeline(application,mode).lower(context, modules, dirty)
             IrModuleToJsTransformer(context).makeIrFragmentsGenerators(dirty, modules, granularity)
         }
 }

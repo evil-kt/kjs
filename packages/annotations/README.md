@@ -1,8 +1,8 @@
-# 给 Kotlin/JS 库添加可选的 kjs 类型信息
+# 给 Kotlin/JS 库添加可选的 kjs 注解
 
 库作者可以在原函数上标注 TypeScript 调用签名。Gradle / KMP 看到的 Kotlin 声明保持原样。启用 kjs 投影后，CLI 和 IDEA 从 KLIB 的函数符号读取注解，在调用点推断返回值。
 
-Maven 根坐标为 `com.evil-kt.kjs:kjs-annotations:0.0.1`，仅提供 Kotlin/JS 变体。这是 kjs 0.0.5 的配套版本。从下一版 0.0.6 起，注解与 kjs 同版发布。kjs 使用者无需安装额外的 npm 包。
+Maven 根坐标为 `com.evil-kt.kjs:kjs-annotations`，仅提供 Kotlin/JS 变体。kjs 0.0.5 对应注解 0.0.1。从 0.0.6 起，注解与 kjs 使用相同版本。kjs 应用无需安装额外的注解 npm 包。
 
 ## 在库中接入
 
@@ -20,7 +20,7 @@ repositories {
 }
 kotlin {
     sourceSets.jsMain.dependencies {
-        api("com.evil-kt.kjs:kjs-annotations:0.0.1")
+        api("com.evil-kt.kjs:kjs-annotations:0.0.6")
     }
 }
 ```
@@ -32,7 +32,7 @@ kotlin {
  fun jso(vararg pairs: Pair<dynamic, dynamic>): dynamic {
 ```
 
-Kotlin 2.3.21 的 Gradle 插件会对 JS 目标的 `compileOnly` 发出不支持警告。本例用 `api` 暴露轻量注解依赖。产物只有约 4 KiB，依赖 Kotlin/JS 标准库。实验没有更改 KVUE 的处理器、编译器插件或原仓库。
+Kotlin 2.3.21 的 Gradle 插件会对 JS 目标的 `compileOnly` 发出不支持警告。本例用 `api` 暴露轻量注解依赖。注解 KLIB 只依赖 Kotlin/JS 标准库。
 
 ## 两种消费方式
 
@@ -56,7 +56,34 @@ val page: Int = book.info.page
 
 `@JsSignature` 只细化 `dynamic` 和 `jsinfer` 返回值。kjs 按已解析声明识别它，支持别名和重载。普通 KMP 生产的 KLIB 仅携带签名字符串，首次使用时由 TypeScript 解析规则，后续调用可在 JVM 本地求值或命中缓存。kjs 自己生产的库还可以[保存规则和投影索引](../../docs/klib-projections.md)。
 
-`@JsIgnore` 控制 kjs 编译当前模块时的自动 JS 导出。它不改变 Kotlin 可见性，也不会撤回其他工具已发布的 JS 导出。两个注解均保留 `dev.kjs` 包名和 `BINARY` 保留策略。`jsinfer`、`@JsView`、内部导出标记和运行时函数留在 kjs。
+`@JsIgnore` 控制 kjs 编译当前模块时的自动 JS 导出。它不改变 Kotlin 可见性，也不会撤回其他工具已发布的 JS 导出。这些注解均保留 `dev.kjs` 包名和 `BINARY` 保留策略。`jsinfer`、`@JsView`、内部导出标记和运行时函数留在 kjs。
+
+## 用 @KjsInline 消除单引用包装
+
+从 0.0.6 起，Gradle 库可以将以下声明编译为普通 KLIB。
+
+```kotlin
+external interface NativeRef<T> { var value: T }
+
+@dev.kjs.KjsInline
+class Handle<T>(val raw: NativeRef<T>) {
+    var value: T
+        get() = raw.value
+        set(input) { raw.value = input }
+    operator fun getValue(owner: Any?, key: kotlin.reflect.KProperty<*>): T = value
+    operator fun setValue(owner: Any?, key: kotlin.reflect.KProperty<*>, input: T) { value = input }
+}
+```
+
+普通 Kotlin/JS 保留构造函数、字段和对象身份。kjs 在应用链接时读取 KLIB 的注解和函数体，`Handle(native)` 直接返回 `native`，`handle.value` 转为原生字段访问。委托读写、泛型容器及 `Any` 传递共享同一个引用。Kotlin 前端仍按 `Handle<T>` 检查。此转换不生成 TypeScript 类型声明，也不重写源 KLIB。
+
+原型只支持顶层 final 类和单参数构造函数。唯一存储是不可变、非空的 external 引用。访问器和成员必须直接转发，次构造可以通过外部工厂创建引用。带额外状态、普通初始化块、伴生对象、JS 类导出或无法转发的方法会在 kjs 链接时报错。
+
+如 KVUE 的 `ReadRef` 一样，存储字段也可放在有相同注解的 abstract 基类中。`@KjsInline(boxedInit = true)` 明确声明基类初始化块只服务于包装对象，例如对 `this` 调用 `markRaw`。消除包装的路径会跳过整个初始化块。不要把注册订阅等必要副作用放在里面。未标注的子类保留对象和虚调用。已消除子类对基类方法的重写必须等价。
+
+原生对象没有 Kotlin 包装类的运行时身份。请用原生类型谓词做判断。直接针对消除类的 `is`、显式转换和类引用不受支持。经 `Any` 对基类做 `is` 判断只能认出仍有包装的实例。使用 kjs 自动导出编译库本身时，可加 `@JsIgnore` 隐藏包装类。推荐用 Gradle 生成库，再用两种链接方式验证。
+
+在仓库根目录执行 `npm run build:cli && node --test integration/inline-values.test.mjs`。测试删除上游源码后，分别用原版 Kotlin/JS 和 kjs 链接同一份 KLIB，检查对象身份、委托读写和不支持的声明。
 
 ## 构建与发布
 

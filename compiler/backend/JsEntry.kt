@@ -18,7 +18,10 @@ import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.name.FqName
 import kotlin.system.exitProcess
 
-internal object Application : JsTransforms by CoroutineTransforms {
+internal class Application : JsTransforms by CoroutineTransforms {
+    private val inlineValues = InlineValues()
+    override fun prepare(context: JsIrBackendContext, files: Collection<IrFile>) = inlineValues.lower(context, files)
+
     private val entry = checkNotNull(System.getProperty("kjs.linkModule"))
     private val automatic = FqName("dev.kjs.JsModuleExport")
     private val jsExport = FqName("kotlin.js.JsExport")
@@ -42,7 +45,7 @@ fun main(argv: Array<String>) {
     val pipeline = object : AbstractCliPipeline<K2JSCompilerArguments>() {
         override val defaultPerformanceManager = compiler.defaultPerformanceManager
         override fun createCompoundPhase(arguments: K2JSCompilerArguments) =
-            JsConfigurationPhase then JsIrLoadingPipelinePhase then JsPipeline(Application,"cold") then
+            JsConfigurationPhase then JsIrLoadingPipelinePhase then JsPipeline(Application(),"cold") then
                 JsCodegenPipelinePhase then writeOutputs
     }
     val messages = PrintingMessageCollector(System.err,MessageRenderer.PLAIN_RELATIVE_PATHS,args.verbose)

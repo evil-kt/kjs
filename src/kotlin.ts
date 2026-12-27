@@ -65,7 +65,7 @@ export function compilerClasspath(tools: Toolchain, plugin?: string) {
 // The JS backend is independent of the optional FIR plugin. Cache it by
 // compiler version and source, and publish only a complete class directory.
 export async function jsBackend(tools: Toolchain) {
-  const files = ["backend/JsPipeline.kt","backend/JsEntry.kt","backend/CoroutineInterop.kt","backend/RuntimeCalls.kt",
+  const files = ["backend/JsPipeline.kt","backend/InlineValues.kt","backend/JsEntry.kt","backend/CoroutineInterop.kt","backend/RuntimeCalls.kt",
     ...(tools.kotlinVersion==="2.4.21" ? ["backend/JsDriver24.kt"] : ["backend/Backend.kt","backend/JsDriver.kt"])]
   const sources = files.map(file =>
     fileURLToPath(new URL("../compiler/" + file,import.meta.url)))

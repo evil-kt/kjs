@@ -1,28 +1,102 @@
 # kjs 技术路线与设计取舍
 
-**目标是让 Kotlin 成为 JavaScript 工程里可以直接使用的语言。** 应用用 npm 生态管理依赖，Kotlin 与 JS、TS、Vue 可以互相调用。在 IntelliJ IDEA 中，开发者应能像处理 Kotlin/JVM 工程一样，沿真实声明导航、检查、重构和撤销。CLI 命令和[仓库](https://github.com/evil-kt/kjs)继续使用 `kjs`。
+**让 Kotlin 直接参与 JavaScript 工程。** 应用用 npm 生态管理依赖，Kotlin、JS、TS 和 Vue 共享真实对象。开发者在 IntelliJ IDEA 中应能沿声明导航、检查、重构和撤销。CLI 和[仓库](https://github.com/evil-kt/kjs)继续使用 `kjs`。
 
-[0.0.4](https://github.com/evil-kt/kjs/releases/tag/v0.0.4) 已能脱离源码仓库开发 KVUE 书架。**近期目标是让现有 JS 库在 Kotlin 中更好用，让同一套 KVUE 组件能通过 Gradle 和 kjs 两条路径交付。** 继续用现有 Kotlin/JS 后端，遇到能复现的互操作问题再改对应环节。任务状态、依赖和验收条件见 [TODO](TODO.md#从哪里开始)。
+## 当前决策
 
-## 下一轮先回答三个问题
+kjs 0.0.6 与 KVUE 0.0.3 的本地开发版已验证一条路径。**Gradle 生产同一份 KLIB，KMP 保留 Kotlin 包装，kjs 链接时直接使用原生引用。** 现在的首要风险是 Kotlin 允许读取 JS 上已经不存在的字段。先修正这类调用的静态类型，再把这套能力推广到更多 KVUE API。
 
-| 先用什么验证 | 想让使用者做到什么 | 首批交付 |
+| 阶段 | 要回答的问题 | 验收依据 |
 | --- | --- | --- |
-| [`jso` 与 JS 调用边界](TODO.md#javascript-实际互操作) | 用原有导入得到嵌套补全，写错字段时定位到源码，JS 仍收到原来的对象 | 有来源的类型契约、读写反例与 JS 对照 |
-| [ElTable 和组件回调](TODO.md#javascript-实际互操作) | 让行类型贯穿集合、列名、插槽及回写。明确何时可直接传入，何时必须显式适配 | 真实表格、Vue 代理和回调的双向验收 |
-| [KVUE 双栈](TODO.md#kvue-双栈) | 组件只写一次。KMP 用户继续用 Gradle，kjs 应用只安装 npm 依赖即可构建 | 同源组件、可核对的依赖清单和两个独立消费者 |
+| 0.0.6 发布前 | Kotlin 声明为 `Int` 的函数还会静默返回 `undefined` 吗？ | [两个 P0](TODO.md#发布前先修复两个类型错误) 的正确写法读到 `1`，多读一层 `.value` 在源码位置报错 |
+| ① 原生类型表示 | Kotlin 的名义类型、TS 视图和 JS 对象怎样保持一致？ | [类型与链接](TODO.md#原生类型表示)覆盖委托、泛型、KLIB、`.d.mts`、IDEA 与增量重建 |
+| ② KVUE 响应式 API | 哪些类可以消除包装，哪些仍需要 Kotlin 实现？ | [按 API 验证](TODO.md#kvue-响应式-api)读写权限、身份、回调、清理和 KMP 对照 |
+| ③ 真实组件 | 行类型能否贯穿表格、作用域插槽与事件，写回能否更新正确的 DOM？ | [真实调用](TODO.md#javascript-实际互操作)和[双栈交付](TODO.md#kvue-双栈)使用同一份组件与一组原生 JS 对照 |
 
-优先从 `jso` 和 `BookBadge` 开始。遇到问题先定位丢失信息的环节，检查外部声明、Kotlin 投影、生成的调用、运行时对象和 Vue 的访问路径。`KSymbol`、编译服务和通用插件能力围绕这些用例按需推进。独立后端原型和长期维护决策均推至 P100，不进入当前实验、版本排期或验收前置条件。
+0.0.5 与注解 0.0.1 是已发布组合。0.0.6 起 [CLI 与注解同版](docs/maven-release.md)。本轮的 kjs、注解与 KVUE 使用本地构件，公开发布另行安排。任务状态见 [TODO](TODO.md#从哪里开始)。
+
+## 原生类型表示
+
+### 两个已经复现的错误
+
+在 TypeScript 6、Kotlin/JS 2.5.0、Vue 3.5.44 和上述本地构件下，用 KVUE 的 `ref`、`reactive` 和 `shallowReactive` 编译以下 Kotlin。变量和函数保持普通 Kotlin 类型，不需要 `dynamic`。
+
+```kotlin
+import com.IceCreamQAQ.KVUE.*
+import com.IceCreamQAQ.KVUE.reactive.RefValue
+
+class State(val count: RefValue<Int>)
+fun create() = ref(1)
+fun nested() = ref(create())
+
+fun innerType(): RefValue<Int> = nested().value
+fun doubleRead(): Int = nested().value.value
+fun direct(): Int = State(create()).count.value
+fun deep(): Int = reactive(State(create())).count.value
+fun shallow(): Int = shallowReactive(State(create())).count.value
+fun listItem(): Int = reactive(arrayOf(create()))[0].value
+```
+
+| 调用 | 当前 kjs 实测 | 修复后的 Kotlin 行为 |
+| --- | --- | --- |
+| `nested()` | Vue 复用传入的 Ref，Kotlin 却推断出两层 `RefValue` | `nested().value` 为 `Int`。拒绝 `innerType` 的错误返回类型和 `doubleRead` 多余的 `.value` |
+| `deep()` | 代理读取 `count` 时已解包。继续读 `.value` 得到 `undefined` | `reactive(State(create())).count` 为 `Int`。拒绝原来的 `deep` 函数体 |
+| `direct()`、`shallow()`、`listItem()` | 都得到 `1` | 三处均保留 Ref 和 `.value`，原始 `State` 的声明不变 |
+
+修复后，`innerType`、`doubleRead` 和 `deep` 要在 Kotlin 源码中被拒绝。移除这三个函数后，下面的正例应能编译并执行。
+
+```kotlin
+fun verifyRefValues() {
+    val a = create()
+    val s = State(a)
+    check(ref(a) === a)
+    val once: Int = nested().value
+    val unwrapped: Int = reactive(s).count
+    check(once == 1 && unwrapped == 1)
+    check(s.count === a && shallowReactive(s).count === a)
+    check(direct() == 1 && shallow() == 1 && listItem() == 1)
+}
+```
+
+当前 `.d.mts` 把 `create()` 写成 `any /* RefValue<number> */`，把 `doubleRead()` 和 `deep()` 写成返回 `number` 的函数。后两者都能通过编译，执行时却返回 `undefined`。因此要同时检查 Kotlin 诊断、TS 消费者和 JS 执行结果。禁止靠删除所有 `.value`、自动加箱或放宽成 `any` 掩盖差异。
+
+### 一个值的三种信息
+
+| 信息 | 当前能力 | 下一步 |
+| --- | --- | --- |
+| Kotlin 声明与调用 | `RefValue<T>` 仍有 Kotlin 泛型、成员、扩展和委托操作 | 在 FIR 保留声明来源和 `KotlinBinding`。具体表达式通过 `TsView` 获得成员、读写类型与可用操作 |
+| TypeScript 类型 | `TsType` 能表达外部具名类型和泛型。[`@JsSignature`](packages/annotations/README.md) 当前只细化 `dynamic` 与 `jsinfer` 返回值 | 让库按声明选择原生类型和函数签名。使用实际 npm 声明、重载和泛型实参计算视图，供 CLI、IDEA、KLIB 和 `.d.mts` 共用 |
+| JavaScript 表示 | [`@KjsInline`](compiler/backend/InlineValues.kt) 在应用链接时读取 KLIB 的 IR，先消除符合条件的包装和转发调用，再执行 Kotlin/JS 的常规转换 | 核验求值次数、对象身份、运行时检查和重建行为。KMP 继续执行原构造和方法，原 KLIB 保持不变 |
+
+**契约设计仍在评估。** 可试验用 `@JsType("import('vue').Ref<T>")` 描述类的外部视图，用 `@JsSignature("typeof import('vue').ref")` 引用函数声明。两种写法均为提案。先验证现有注解或适配器能否携带相同的信息，再确定公开语法。`@KjsInline` 只承诺已验证的表示转换，无法单独证明一个类与某个 TS 类型等价。
+
+- **由调用决定视图。** `ref(existingRef)`、`ref(plainObject)`、`reactive(object)` 和 `shallowReactive(object)` 可产生不同结果。沿用 TS 6 声明和 JVM 本地求值，按需展开或回退。读取与写入分别检查，保留 Kotlin 的 `val`、只读约束和委托能力。原值与深代理不能互相污染类型。
+- **由声明决定来源。** 关联 Kotlin 符号、外部模块、`TsSymbol`、类型实参和契约版本。同形的 `{ value: T }` 不自动获得 Vue 身份。框架适配器提供 Vue 规则，kjs 核心按符号处理。先实现 [KS-01、KS-02](TODO.md#ksymbol-与跨语言语义) 中本轮必需的关联。
+- **由链接决定表示。** 仅对显式标注、可验证的单引用包装执行转换。检查非空 external 存储、构造转发和方法体。`boxedInit = true` 只适用于包装对象专用的初始化，例如 `ReadRef` 的 `markRaw(this)`。不等价的重写和额外状态要诊断。原生值没有被消除类的运行时身份，直接针对该类的 `is`、显式转换和类引用不受支持。混合基类仍要对有包装的实例做虚分派。
+
+## KVUE 响应式 API
+
+[任务与退出条件](TODO.md#kvue-响应式-api) · [注解边界](packages/annotations/README.md#用-kjsinline-消除单引用包装)
+
+| 顺序 | 复用什么 | 必须保留的语义 |
+| --- | --- | --- |
+| `RefValue` → `ReadonlyRef`、`computed` | `RefValue` 已验证。先试只读包装与可写计算属性共享基类的路径 | 只读结果不能写。可写计算属性的 setter 收到正确值，依赖更新与原生 Vue 一致 |
+| `reactive`、`readonly` 及浅层版本 | 按返回位置投影 Vue 的类型，区分普通对象字段、数组元素、集合和浅代理 | 解包、只读、写回及代理身份按实际访问路径验证。用原值绕过代理时，取同路径 JS 作为基准 |
+| `toRef`、`toRefs` | 使用键、索引访问和映射类型，把每个属性关联到原字段 | 目前高层 `toRefs` 会构造 `Map<String, RefValue<Any?>>`。原生对象和 Map 的操作不同，先验证显式原生入口及双向写回，保留已有 Map 调用 |
+| `watch`、`WatchHandle` | 尝试把单一原生句柄直接交给 JS。保留 Kotlin 的重载、`WatchContext` 和清理约定 | 核对可调用句柄、暂停、恢复、停止、首次回调、旧值和清理次数 |
+| `EffectScope` | 只评估可证明等价的转发 | `run` 有 `undefined` 到 `null` 的转换。无法保留时继续使用原实现 |
+
+`ComponentRef` 需要记录上一实例并适配挂载与卸载。`PropertyValue` 和 `EventValue` 依赖组件上下文、默认值或事件绑定。保留这些 Kotlin 实现。不能由 `ReadRef<T>` 的静态类型推断所有子类都对应原生 Vue Ref。
 
 ## JavaScript 实际互操作
 
-[工作清单](TODO.md#javascript-实际互操作) · [现有 KVUE jso 示例](examples/kvue-jso/README.md) · [ElTable 实测](benchmarks/native-interop/README.md) · [组件绑定](docs/binding-plugins.md)
+[工作清单](TODO.md#javascript-实际互操作) · [KVUE jso 示例](examples/kvue-jso/README.md) · [ElTable 实测](benchmarks/native-interop/README.md) · [组件绑定](docs/binding-plugins.md)
 
 ### 从真实调用出发
 
-1. **对象构造。** KVUE 副本通过[独立注解包](packages/annotations/README.md)在原有 `jso` 上标注 `@JsSignature`，继续返回 `dynamic`。kjs 通过 KLIB 中的函数声明恢复嵌套补全与读写检查，Gradle / KMP 沿用原语义。未标注的旧包保持 `dynamic`，需要投影时仍可用 [Jso.kt](examples/kvue-jso/src/Jso.kt) 转发。
-2. **表格与插槽。** 已有实测直接把 Kotlin 行对象与集合交给 Element Plus，读写和 Vue 更新与等价 JS 一致。现有 KVUE 表格绑定仍在 `data: Array<Any>`、`prop: String`、`row: dynamic` 处丢失关联。先验证外部契约能否让 `data` 确定行类型 `T`，再让列名、`rowKey`、默认插槽和事件使用同一份 `T`。若真实 Kotlin 参数类型就不接受某个容器，必须提供类型安全的显式入口或报告限制。
-3. **双向调用。** 用 TS 库读取并修改 Kotlin 对象，再从 Kotlin 调用 TS 回调。分别验证属性缺失、显式 `undefined`、`null`、默认参数、同步返回、抛错和 Promise 拒绝。以真实调用参数、返回值和错误传播为准，同时核对 IDE、CLI 和 `.d.mts`。
+1. **对象构造。** 已标注的 `jso` 通过 KLIB 中的 `@JsSignature` 恢复嵌套读写检查，KMP 沿用 `dynamic`。未标注的旧包仍可使用 [Jso.kt](examples/kvue-jso/src/Jso.kt) 转发。下一步把原生引用作为字段放入对象，分别检查原值、深代理和浅代理。
+2. **表格与插槽。** KVUE 的 `RecordTable.vue` 已将 `ArrayList` 中的 `jso` 行交给真实 ElTable，并用 `keyof T` 约束字段。继续对照原始 KVUE 表格签名与适配器。让编辑器和事件看到表格实际读出的行类型，包括被代理解包的字段。容器不兼容时提供显式入口或诊断。
+3. **双向调用。** 用 TS 库读写 Kotlin 对象，再从 Kotlin 调用 JS 回调。分别验证属性缺失、显式 `undefined`、`null`、默认参数、同步返回、抛错和 Promise 拒绝。核对实参数量、接收者、错误、IDEA、CLI 和 `.d.mts`。
 
 ### 互操作的验收边界
 
@@ -36,27 +110,29 @@ Kotlin 程序在两条构建路径中应保留业务语义。kjs 已有的原生
 
 ## KMP 双栈与工作区
 
-[KVUE 工作清单](TODO.md#kvue-双栈) · [后续通用验证](TODO.md#kmp-双栈与工作区) · [打包原型](packages/kvue/pack.mjs) · [产物锁](packages/kvue/artifacts.lock.json)
+[KVUE 工作清单](TODO.md#kvue-双栈) · [通用 KMP 验证](TODO.md#kmp-双栈与工作区) · [跨包契约](docs/klib-projections.md)
 
 ### 推荐的 KVUE 双栈方案
 
-**KVUE 继续由 KMP 工程维护。每个运行库模块先生产一份 JS KLIB，Maven 与 npm 引用同一批已校验的二进制。** Gradle 与 kjs 各自负责依赖装配、调用插件、链接标准库和接入 IDE。先验证这个方案能支持的范围，有明确的不兼容用例才为受影响的模块增加变体。
+**KVUE 继续由 KMP 工程维护。每个运行库模块生产一份 JS KLIB，两个渠道共用构件。** Gradle 负责上游构建，kjs 应用直接安装 npm 包。用两个独立工程检查依赖、链接、类型和运行时行为。版本号相同仍需比对实际文件。
 
 | 责任 | Gradle / Maven | kjs / npm |
 | --- | --- | --- |
-| 上游构建 | 保留 KMP 源集、Maven 模块及 Gradle 插件 | 由同一构建的制包任务读取 JS 目标产物和版本清单。以已有 Maven 构件重打包作为过渡 |
-| 运行库 | 解析 `kvue-runtime` 和 `kvui` 的 JS 变体 | 归档内放置相同的 `kvue-runtime-js`、`kvui-js` KLIB。用 [kjs 清单](packages/kvue/package.json)声明 DOM 需求、依赖角色与 HMR 信息 |
-| 构建工具 | Gradle 插件按消费端 Kotlin 版本选择编译器插件并接入 KSP | 由 kjs 发现处理器、编译器插件和共享依赖。按消费端版本核验兼容组合，不能只按框架版本选 JAR |
-| JS 运行时 | 应用工具链链接自己的 Kotlin/JS 标准库和 Vue | kjs 链接匹配的 `@evil-kt/stdlib`。Vue 由应用提供，核对 DOM KLIB 去重和 Vue 实例身份。框架包避免内联另一份运行时 |
-| 类型与编辑 | 在 JS 源集按需依赖轻量注解，保留普通 Kotlin 声明、KVUE 生成器与原有 IDE 支持 | 从 KLIB 读取函数签名。npm 适配器负责额外的组件投影、未保存编辑与导航，KSP 和编译器插件仍负责正式构建 |
+| 上游制包 | KVUE 的 `packKjs` 先生成本地 Maven 仓库，保留 Gradle 插件和编译器变体 | 同一任务调用 KVUE 的 `kjs/pack.mjs`，归档 `klib/`、`compiler/`、`ksp/`、`shared/` 和 `plugins/`，写入 `distribution.json` 和 `kjs.integrity` |
+| 应用依赖 | Gradle 解析 JS 变体和传递依赖，按消费端选择 KSP、编译器插件 | kjs 发现 KLIB、处理器和插件，链接匹配的 `@evil-kt/stdlib`。Vue 由应用提供。继续核验版本冲突与单例 |
+| 语言语义 | 使用普通 Kotlin 声明、KSP 与原有 IDE 支持，`ReadRef` 的初始化保持原样 | kjs 从 KLIB 读取契约，npm 适配器提供组件投影和编辑支持。KSP 和编译器插件负责构建，链接器处理标记的包装类 |
 
-KMP 库可按函数选择是否提供类型契约。公开 API 无需使用 `jsinfer`，上游无需加载 kjs 运行时或编辑器。不能修改的库仍可探索由适配包按模块、版本和声明签名补充契约。对同一组件应只有一个生成实现和一个编辑期声明提供者。两个 IDE 插件的共存行为仍需专门验证。
-
-首个制包验证保留现有的一个聚合包。将 KLIB 放入 `klib/`，编译器插件与 KSP 处理器分别放入 `compiler/` 和 `ksp/`，共享依赖放入 `shared/`。通过 `kjs.integrity` 记录摘要，Vue 使用 `peerDependencies`。编辑器适配器暂时独立交付。上游由同一份构建产物生成两套清单，分别用干净消费者验证，再由 KVUE 项目决定真实发布。两个渠道的版本号一致仍须核对实际文件。
-
-当前 [KVUE npm 清单](packages/kvue/package.json)是 kjs 仓内的私有制包模板，书架用本地归档和[独立编辑器适配器](examples/kvue-editor)。[示例应用](examples/kvue-vite/package.json)已经能离线消费准备好的依赖。正式双渠道发布、直接从公共 npm 安装 KVUE 和完整兼容矩阵仍待验证。kjs 应用无需运行 Gradle，也无需在安装时解析 Maven 坐标。
+当前双栈入口在 **KVUE 仓库** 的 `kjs/dual.mjs` 和 `kjs/README.md`。本仓的[旧制包模板](packages/kvue/pack.mjs)和[独立编辑器适配器](examples/kvue-editor)保留作旧版对照。后续先支持 kjs 直接替换本地 KMP 产物，再验证两个 IDEA 插件共存，保证每个组件只有一个有效声明提供者。双渠道正式发布由 KVUE 项目管理。
 
 ### 已做的双端对照
+
+**KVUE 0.0.3 与 kjs 0.0.6 本地构件。** Gradle 用 Kotlin 2.3.21 生产 JS KLIB，两个独立应用用 Kotlin 2.5.0 消费，KMP 与 kjs 的 KSP 分别为 2.3.12 和 2.3.15。
+
+- `RowPicker<T>` 的 KSP 输出相同，运行库、KVUI、KSP、代码生成、编译器插件和诊断模块共六个构件的摘要对应一致。两个应用通过 jsdom 挂载、事件、插槽和卸载检查。kjs 另通过 Chrome 生产构建、Vue 与 Kotlin 热更新。KMP 独立消费端的浏览器对照仍在 KVUE-01。
+- `RefProbe.kt` 在 KMP 下保留 `RefValue` 和 `markRaw`，在 kjs 下 `handle === handle.asVueRef()`，Vue 原生 `isRef(handle)` 为真。泛型传递、局部和成员委托、可写计算属性、浅引用通知及原生监听写回通过。此处验证的是对象与调用行为，前文的[两个类型错误](#两个已经复现的错误)仍存在。
+- [不依赖 Vue 的测试](integration/inline-values.test.mjs)移除上游源码后，比较两个链接器的对象身份、初始化次数、求值次数、委托和混合继承。应用函数体修改能复用常驻编译器。替换上游转发方法后的失效仍待 INC-11 验证。
+
+#### 历史对照 · BookBadge
 
 以 KVUE 0.0.2、Vue 3.5.44 和同一份 `BookBadge` 源码做了临时实验。传统消费端使用 Kotlin Multiplatform / Kotlin 2.5.0、KSP 2.3.12、KVUE Gradle 插件 0.0.2。kjs 消费端使用 npm 的 kjs 0.0.4、Kotlin 2.5.0、KSP 2.3.15 和书架随附的 KVUE 包。两端分别编译、链接，在 Node.js 23.11.0 中运行。Gradle 9.7.1 使用 JDK 21 和本地 Maven 依赖缓存，kjs 使用自己管理的工具链。
 
@@ -87,7 +163,7 @@ check(received == 7)
 | 显式给行属性标注 `@JsName("title")`，对列表调用 `toTypedArray()` | 能读字段，保留行引用 | 能读字段，保留行引用 |
 | 向该数组 `push` 一行 | 数组长度 2，原列表长度 1 | 数组长度 2，原列表长度 1 |
 
-这说明同一 KLIB 可以支撑这组组件操作，同时两边应用交给 JS 的对象形态仍可能不同。公共组件契约要区分只读快照和需要原地写回的值。先在两边给出可验证的显式表示，kjs 对已经满足要求的值保留原引用。该实验只检查 VNode 属性和调用，没有挂载 DOM。浏览器渲染、插件变体和跨版本兼容由 KVUE-01、KVUE-02 与 PLUG-01 继续验证。
+早期 `BookBadge` 对照仅检查 VNode 属性和调用。上表说明两个应用生成的行对象、容器可能不同。公共组件仍要区分快照和原地写回，kjs 对已经满足要求的值保留原引用。
 
 ### 何时需要分开构建
 
@@ -104,7 +180,9 @@ check(received == 7)
 
 ## 目前能用到哪里
 
-| 0.0.4 已验证 | 当前边界 |
+本轮新增能力和限制见[双端对照](#已做的双端对照)与[类型反例](#两个已经复现的错误)。下表保留 0.0.4 时验证过的基础能力。
+
+| 早期已验证能力 | 已知边界 |
 | --- | --- |
 | [原版 Kotlin 编译器](docs/stock-compiler.md)与[独立 IDEA 插件](idea/README.md)共用 FIR 视图，构建不再覆盖 Kotlin 类。项目由 `package.json` 和 [kotlin.json](examples/environments/kotlin.json) 描述 | 仍依赖版本相关的编译器 API。Kotlin 2.5.0 支持常驻 FIR、IR，2.4.21 使用独立编译重建。IDEA 验收范围为 2026.3（263 系列） |
 | [TS 6 透明导入](docs/transparent-imports.md)、[类型投影](docs/type-system.md)、[具名类型与类](docs/named-types.md)、[KLIB 契约](docs/klib-projections.md)和[反向声明](docs/typescript-exports.md) | 类型能恢复不代表原始源码可定位。复杂重载、条件类型及回调仍可能需要 TS 求值 |
@@ -120,7 +198,7 @@ check(received == 7)
 - **对象身份从创建处确定。** 经过 `Any`、泛型、TS `any` 或联合类型时保持引用。Vue 响应式只比较原值和代理访问路径都相同的操作。以等价 JS 能触发而 Kotlin 未触发的情况作为回归。见[同路径对照](docs/interop-findings.md#同路径响应式对照)。
 - **FIR 管语义，IR 管执行。** 前端做好推断、子类型判断与诊断。IR 可以擦除投影视图，同时保留实际调用、构造、属性读写和类型判断所需的信息。公开 KLIB 契约、IDE 索引与运行时反射分别演进。
 - **由最终打包器决定可达性。** 保持默认按文件输出 ESM、跨包共享 `@evil-kt/stdlib`，允许 JS/TS 直接引用标准库。改善输出布局时由 Vite、Bun 等工具验证裁剪结果。
-- **工作范围为 kjs。** KVUE 继续作为 Kotlin Multiplatform 项目和评估对象。使用已发布产物、独立样例或可丢弃的副本。无需改动原 KVUE 工程、处理器、组件声明或发布方式。
+- **双栈分工。** kjs 维护通用类型、链接和宿主能力，KVUE 维护 Vue API 的契约、组件实现、制包和适配器。两边用独立消费者复验。对不能修改的第三方库可按包、版本和声明签名补充契约。
 
 ## KSymbol 与跨语言语义
 
@@ -162,6 +240,8 @@ CLI 和 IDEA 使用相同的 FIR 符号生成与作用域规则。`jsinfer` 与 
 
 下游 Kotlin 通过 `@JsView` 和 [KLIB 索引](tool/klib.mjs)恢复结构和泛型规则。TS 和 Node 通过同一份 [npm 包](examples/klib/README.md)的 `exports` 分别读取 `.d.mts` 和 ESM。验证新增来源关系时，移走上游源码和 TS 声明，再用 Kotlin 消费者检查类型能否恢复。缺少源码时应说明可达的声明位置，不能把二进制或生成文件当作可编辑源码。
 
+对于能消除包装的 Kotlin 类，还要保存可恢复的外部类型来源、类型参数和适用条件。KMP 产出的普通 KLIB 可由二进制注解与已安装的 npm 声明建立关联。kjs 再导出的 KLIB 应复用索引，避免下游重新分析上游源码。对直接导出 `ref(1)` 的函数，TS 应能导入 Vue 的 `Ref<number>` 等价类型，读写与运行时一致。对仍可能带包装的基类，不承诺原生身份。
+
 ## 编译服务与增量更新
 
 [工作清单](TODO.md#编译服务与增量更新) · [快照复用](benchmarks/ts-snapshots/README.md) · [源码增量边界](docs/source-tree.md)
@@ -175,6 +255,8 @@ CLI 和 IDEA 使用相同的 FIR 符号生成与作用域规则。`jsinfer` 与 
 | TS 或其他语言提供者 | 能力说明、可移植类型与带版本的位置 | Program、Checker、虚拟文档及其会话句柄 |
 
 缓存按工程、环境、编译器、依赖、选项与插件组合隔离。编辑器草稿不能污染磁盘构建。新增重载要能使过去未命中的查找失效。共享实例、未知 KSP 依赖或缺失的 IR 无法安全更新时，扩大重建范围并记录原因。只有编译和链接成功，Vite 才替换正在运行的模块。
+
+`@KjsInline` 使调用方的 JS 依赖上游构造器、访问器以及转发链的方法体。即使公开 Kotlin 签名不变，也要在替换 KLIB 时丢弃旧的转发规则并重链接受影响调用方。类型契约变化还要通知 FIR、IDEA 和声明生成器。先保证与冷编译一致，再按 [INC-02](TODO.md#kmp-双栈与工作区) 缩小范围。
 
 ## 插件与宿主
 
@@ -190,7 +272,7 @@ IDEA 保留原生编辑体验。TS 7 / ts-go、Volar 等提供者按能力接入
 
 [工作清单](TODO.md#现代-javascript-代码生成) · [现有编译阶段](compiler/backend/JsPipeline.kt) · [互操作实测](docs/interop-round.md)
 
-以下为演示阶段稳定后的专项研究。只有确认现有互操作存在可观察的问题或代价，才对相应调用做对照。近期的类型、插件和双栈任务不依赖 JS-01、JS-02 或任何新生成路径。
+[JS-02](TODO.md#原生类型表示) 的局部转换已由 `@KjsInline` 提前验证。正确性直接影响当前互操作，先完成这一项的正式验收。完整体积对比、纯记录、大范围代码生成和运行时专项仍在 P3，均不阻塞两个 P0。
 
 ### 先比较同一段程序
 
