@@ -377,7 +377,7 @@ internal class LocalProjection(private val expand: (String, String?) -> TsType =
         "string", "number", "int", "boolean", "text", "numeric", "bool" -> t.widen()
         "stringPattern" -> TsType("string")
         "shape" -> evidence[t.text]?.let { t.copy(parts = listOf(it)) } ?: t.widen()
-        "void", "dynamic", "unknown", "never", "null", "undefined", "kotlin", "callable" -> t
+        "void", "dynamic", "unknown", "never", "null", "undefined", "kotlin", "externalType", "callable" -> t
         "any" -> TsType("dynamic")
         "list" -> {
             if (t.parts.isEmpty()) unsupported("array without element evidence")
