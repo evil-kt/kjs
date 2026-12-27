@@ -341,6 +341,15 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
 // Plugin contracts are portable. Do not allocate a lazy handle into the
 // short-lived Program used to inspect the source module.
 export function bindingType(checker, type) {
+  // Preserve finite scalar domains on the invocation contract. Their
+  // underlying Kotlin parameter is selected separately at the call site.
+  const members=type.isUnion()?type.types:[type]
+  const present=members.filter(t=>!(t.flags & (ts.TypeFlags.Null|ts.TypeFlags.Undefined)))
+  if (present.length && (present.every(t=>t.isStringLiteral()) || present.every(t=>t.isNumberLiteral()))) {
+    const literals=members.map(t=>t.isStringLiteral()?node("text",t.value):t.isNumberLiteral()?node("numeric",t.value):
+      node(t.flags & ts.TypeFlags.Null?"null":"undefined"))
+    return literals.length===1?literals[0]:node("union","",...literals)
+  }
   const rows = new Map()
   return projected(project(checker,type,rows,undefined,{binding:true}),rows)
 }
