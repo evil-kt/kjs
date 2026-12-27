@@ -8,8 +8,12 @@ import {fileURLToPath} from "node:url"
 import {compileKotlin} from "../lib/kotlin.js"
 import {provision} from "../lib/toolchain.js"
 import {developmentSession} from "../tool/index.mjs"
+import {setTimeout as delay} from "node:timers/promises"
+import {createServer} from "vite"
+import {kotlinJs} from "../tool/vite.mjs"
 
-test("only changing a KLIB accessor invalidates its resident recipe and failure preserves the last JS", {timeout:240000},async t=>{
+for (const local of [false,true]) test((local?"local":"npm")+" KLIB accessor invalidation preserves the last JS on failure",
+    {timeout:240000},async t=>{
   const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs-abi-body-")))
   const app=join(root,"app")
   const put=(name,content)=>{
@@ -27,10 +31,10 @@ test("only changing a KLIB accessor invalidates its resident recipe and failure 
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const annotations=await compile("markers",fileURLToPath(new URL("../tool/annotations/Annotations.kt",import.meta.url)),
     [],["-Xir-module-name=dev.kjs:kjs-annotations"])
-  put("app/package.json",{name:"reader",type:"module",dependencies:{cells:"1.0.0"}})
-  put("app/kotlin.json",{platform:"browser",name:"reader"})
-  put("app/node_modules/cells/package.json",{name:"cells",version:"1.0.0",kjs:{format:1,libraries:["./klib"]}})
-  const lib=join(app,"node_modules/cells/klib/cells.klib")
+  put("app/package.json",{name:"reader",type:"module",dependencies:local?{}:{cells:"1.0.0"}})
+  put("app/kotlin.json",{platform:"browser",name:"reader",localKlibs:local?["../kmp/build/libs"]:[]})
+  if(!local)put("app/node_modules/cells/package.json",{name:"cells",version:"1.0.0",kjs:{format:1,libraries:["./klib"]}})
+  const lib=local?join(root,"kmp/build/libs/cells.klib"):join(app,"node_modules/cells/klib/cells.klib")
   mkdirSync(dirname(lib),{recursive:true})
   async function update(field,invalid=false) {
     const file=put("Cells.kt",`package cells
@@ -80,4 +84,34 @@ fun read(input:dynamic) = Cell(input.unsafeCast<PairValue>()).current + 0
     await session.build()
     assert.equal(result(),"2")
   }finally{await session.close()}
+  if(!local)return
+  // The directory is outside the Vite root. Rely on the actual watcher,
+  // so re-running a build manually cannot mask a missed file notification.
+  const server=await createServer({root:app,configFile:false,logLevel:"silent",
+    server:{port:0,host:"127.0.0.1"},plugins:[kotlinJs()]})
+  try {
+    await server.listen()
+    assert.ok(await server.environments.client.pluginContainer.resolveId("virtual:kotlin/reader"))
+    const events=[]
+    const send=server.ws.send.bind(server.ws)
+    server.ws.send=(event,...rest)=>{events.push(event);return send(event,...rest)}
+    async function replace(bytes,event) {
+      events.length=0
+      writeFileSync(lib,bytes)
+      for (let i=0;i<600;i++) {
+        if (events.some(e=>e.type===event))return
+        await delay(100)
+      }
+      assert.fail(JSON.stringify(events.slice(-3)))
+    }
+    const good=readFileSync(lib)
+    await replace("not a Kotlin library","error")
+    assert.equal(result(),"2")
+    await replace(good,"full-reload")
+    assert.equal(result(),"2")
+    events.length=0
+    await update("other")
+    for(let i=0;i<600 && !events.some(e=>e.type==="full-reload");i++)await delay(100)
+    assert.equal(result(),"8")
+  } finally { await server.close() }
 })

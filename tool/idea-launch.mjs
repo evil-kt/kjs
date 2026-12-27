@@ -241,8 +241,8 @@ fun invalid() = choose(false)
         const dir=join(temp,"native-bridge")
         mkdirSync(join(dir,"klib"),{recursive:true})
         cpSync(lib,join(dir,"klib/bridge.klib"))
-        writeFileSync(join(dir,"package.json"),JSON.stringify({name:"native-bridge",version:"1.0.0",kjs:{format:1,libraries:["./klib"]}}))
-        sample.dependencies["native-bridge"]="file:../native-bridge"
+        const config=join(project,"kotlin.json")
+        writeFileSync(config,JSON.stringify({...JSON.parse(read(config)),localKlibs:["../native-bridge/klib"]}))
         writeFileSync(join(project,"src/Native.kt"),nativeProbe)
       }
       if (editorDemo) {
