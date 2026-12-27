@@ -53,6 +53,7 @@ test("Maven root redirects JS API, runtime and sources to a consumable stock KLI
 import dev.kjs.JsIgnore
 import dev.kjs.KjsInline
 external interface NativeRef<T> { var value: T }
+@dev.kjs.JsType("sample-lib", "Cell")
 @KjsInline class Handle<T>(val raw: NativeRef<T>)
 @JsSignature("(): { title: string }")
 fun book(): dynamic = js("({title:'KVUE'})")

@@ -13,6 +13,10 @@ fun identity(input: dynamic): dynamic = input</pre>
 <p>Excludes a file, class, property, function or constructor from automatic JavaScript export in kjs.
 Kotlin visibility does not change.</p>
 <pre>@JsIgnore fun helper() = 42</pre>
+<h2>JsType(module: String, name: String, valueProperty: String = "")</h2>
+<p>Associate an external type or a final KjsInline wrapper with a named npm type.
+The optional property describes a single generic payload. This contract grants no constructor.</p>
+<pre>@JsType("sample-lib", "Cell", "entry")</pre>
 <h2>KjsInline(boxedInit: Boolean = false)</h2>
 <p>For single-reference wrappers. The kjs linker substitutes the external reference
 and forwards simple accessors. Ordinary Kotlin/JS keeps the class and constructors.

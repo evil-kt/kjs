@@ -1,6 +1,6 @@
 # 发布 kjs 注解到 Maven Central
 
-[注解包](../packages/annotations/README.md)和 npm CLI 共用 [Annotations.kt](../tool/annotations/Annotations.kt)。独立注解库包含 `@JsSignature`、`@JsIgnore` 和 `@KjsInline`。从 0.0.6 起，版本由[根清单](../package.json)统一提供。CLI 0.0.5 对应已发布的注解 0.0.1，保留这个历史组合，不补发中间版本。
+[注解包](../packages/annotations/README.md)和 npm CLI 共用 [Annotations.kt](../tool/annotations/Annotations.kt)。独立注解库包含 `@JsSignature`、`@JsIgnore`、`@JsType` 和 `@KjsInline`。从 0.0.6 起，版本由[根清单](../package.json)统一提供。CLI 0.0.5 对应已发布的注解 0.0.1，保留这个历史组合，不补发中间版本。
 
 | 用途 | 标识 |
 | --- | --- |

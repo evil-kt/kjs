@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSyn
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import test from "node:test"
+import ts from "typescript"
 import { pathToFileURL } from "node:url"
 import { compileKotlin } from "../lib/kotlin.js"
 import { inspectLibrary } from "../lib/packages.js"
@@ -33,6 +34,21 @@ test("a plain Kotlin/JS library opts dynamic functions into kjs inference with b
   assert.equal(inspectLibrary(annotations).module, "dev.kjs:kjs-annotations")
   const model = await klib("records", put("Records.kt", `package records
 import dev.kjs.JsSignature
+import dev.kjs.JsType
+import dev.kjs.KjsInline
+
+external interface Storage<T> { var entry: T }
+@JsType("sample-lib","Cell","entry")
+@KjsInline class Handle<T>(val raw: Storage<T>) {
+    var entry: T
+        get() = raw.entry
+        set(input) { raw.entry = input }
+}
+fun makeHandle(input: Int): Handle<Int> {
+    val obj: dynamic = js("({})")
+    obj.entry = input
+    return Handle(obj.unsafeCast<Storage<Int>>())
+}
 
 @JsSignature("<const E extends readonly (readonly [any, unknown])[]>(...entries: E): string extends E[number][0] ? any : E[number][0] extends string ? { [P in E[number] as P[0]]: P[1] } : any")
 fun make(vararg pairs: Pair<dynamic,dynamic>): dynamic {
@@ -81,9 +97,15 @@ fun invalid(ids: Array<Int>) {
   rmSync(join(app, "src/Invalid.kt"))
   put("app/src/Main.kt", `import records.make as record
 import records.concrete
+import records.Handle as Foreign
+import records.makeHandle
 import dev.kjs.JsSignature
 import dev.kjs.JsIgnore
 
+fun openCell() = keep(makeHandle(5))
+fun changeCell(cell: Foreign<Int>) { cell.entry++ }
+class Handle(val entry: Int)
+fun localCell() = Handle(2)
 @JsIgnore fun hidden(): Int = record(3).anyKey
 @JsSignature("<T>(value: T): T")
 fun identity(value: dynamic): dynamic = value
@@ -120,4 +142,23 @@ fun verify(): Int {
   assert.match(dts, /byKey\(key: string\): any/)
   assert.match(dts, /spread\(\): \{ day: number; night: boolean \}/)
   assert.doesNotMatch(dts, /hidden/)
+  const cell=api.openCell()
+  assert.equal(cell.entry,5)
+  api.changeCell(cell)
+  assert.equal(cell.entry,6)
+  assert.match(dts,/openCell\(\): import\("sample-lib"\)\.Cell<number>/)
+  assert.match(dts,/changeCell\(cell: import\("sample-lib"\)\.Cell<number>/)
+  assert.match(dts,/localCell\(\): Handle/)
+  put("app/node_modules/sample-lib/package.json", {name:"sample-lib",types:"index.d.ts"})
+  put("app/node_modules/sample-lib/index.d.ts", "export interface Cell<T> { entry: T }")
+  const consumer=put("app/use.mts",`import {openCell,changeCell} from "./dist/${build.js.split(/[\\/]/).pop()}"
+const cell = openCell()
+changeCell(cell)
+const amount: number = cell.entry
+// @ts-expect-error numeric carrier must not silently become any
+cell.entry = "bad"
+`)
+  const program=ts.createProgram([consumer],{strict:true,noEmit:true,types:[],module:ts.ModuleKind.NodeNext,target:ts.ScriptTarget.ES2022})
+  const errors=ts.getPreEmitDiagnostics(program)
+  assert.deepEqual(errors.map(d=>ts.flattenDiagnosticMessageText(d.messageText," ")),[])
 })
