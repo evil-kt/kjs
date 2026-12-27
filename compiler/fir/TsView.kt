@@ -209,10 +209,13 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
     private val functions = ConcurrentHashMap<Pair<Name,Int>,FirNamedFunctionSymbol>()
     private val key = MemberKey(view.id)
     private val operations = ConcurrentHashMap<Pair<Name,Int>,FirNamedFunctionSymbol>()
-    // Native ArrayList is already a JS Array. A single required readonly
-    // array permits a second K2 signature without ambiguous omitted inputs.
+    // The native-list variant always requires its discriminating input.
+    // Omitting an optional array still selects the original signature.
     private val invocation = registry.invocation(view.id)?.flatMap { binding ->
         val input = binding.parameters.singleOrNull { it.kind=="required" && it.only.kind=="readonlyArray" }
+            ?: binding.parameters.singleOrNull {
+                it.kind=="optional" && it.only.kind=="readonlyArray" && it.only.only.kind=="param"
+            }
         val direct = binding to null
         if (input!=null && session.hasNativeLists()) listOf(direct,binding to input.text) else listOf(direct)
     }
@@ -259,16 +262,18 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
                     }
                     for (param in binding.parameters) {
                         val fn = binding.callbacks[param.text]?.type
+                        val template = if (binding.recordInput(param.only))
+                            unary("readonlyArray",TsType("unknown")) else param.only
                         val type = when {
-                            param.text == nativeList -> param.only.copy(text="ArrayList")
+                            param.text == nativeList -> template.copy(text="ArrayList")
                             fn!=null -> fn.copy(parts=fn.parts.dropLast(1)+TsType("unknown"))
-                            else -> binding.scalars[param.text]?.type ?: param.only
+                            else -> binding.scalars[param.text]?.type ?: template
                         }
                         valueParameter(Name.identifier(param.text),{ variables ->
                             types.bindingType(type, registry, session) { variable ->
                                 variables[binding.generics.indexOfFirst { it.text==variable }].symbol.constructType(emptyArray(),false)
                             }
-                        },hasDefaultValue = param.kind == "optional")
+                        },hasDefaultValue = param.kind == "optional" && param.text != nativeList)
                     }
                 }.symbol
             })

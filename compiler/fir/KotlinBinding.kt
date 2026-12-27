@@ -40,12 +40,49 @@ internal fun KotlinBinding.checkScalars(call: FirFunctionCall, report: (FirExpre
     }
 }
 
+// The record classifier used *inside* a slot is not a superclass of values
+// created by jsObject. Accept a covariant read-only view at the input, then
+// check its original element type against the substituted contract below.
+// Require an independent inference site for each free type variable.
+internal fun KotlinBinding.recordInput(t: TsType): Boolean {
+    if (t.kind != "readonlyArray" || t.only.kind != "record") return false
+    val variables = generics.filter { t.only.parameter(it.text) }
+    return variables.isNotEmpty() && variables.all { v -> parameters.any { p ->
+        val input = p.only
+        p.kind == "required" && (input.kind == "param" && input.text == v.text ||
+            input.kind in setOf("array","nullable","readonlyArray") && input.only == TsType("param",v.text))
+    } }
+}
+
 // K2 owns inference and callback context. Reuse the ordinary TS structural
 // checker on its final substitutions, including named arguments and aliases.
 internal fun KotlinBinding.checkArguments(call: FirFunctionCall, session: FirSession,
                                           registry: TypeProjection, report: (FirExpression,String) -> Unit) {
     val arguments = (call.argumentList as? FirResolvedArgumentList)?.mapping?.entries
         ?.associate { it.value.name.asString() to it.key }.orEmpty()
+    for (p in parameters) {
+        if (!recordInput(p.only)) continue
+        val value = arguments[p.text] ?: continue
+        val arg = (value as? FirNamedArgumentExpression)?.expression ?: value
+        if (arg.resolvedType.hasError()) continue
+        try {
+            val vars = mutableMapOf<String,TsType>()
+            for ((i,v) in generics.withIndex()) if (p.only.parameter(v.text)) {
+                val projection = call.typeArguments.getOrNull(i) as? FirTypeProjectionWithVariance
+                val type = (projection?.typeRef as? FirResolvedTypeRef)?.coneType
+                    ?: unsupported("missing substitution for "+v.text)
+                vars[v.text] = registry.argumentType(typed(type,session))
+            }
+            val expected = registry.plan.substitute(p.only,vars)
+            val actual = registry.argumentType(typed(arg.resolvedType,session))
+            if (!registry.operations().assignable(actual,expected))
+                report(arg,"TS2345 Expected ${expected.describe()} for '${p.text}', got ${actual.describe()}")
+        } catch (e: NoRule) {
+            report(arg,"Cannot verify '${p.text}': ${e.reason}")
+        } catch (e: IllegalArgumentException) {
+            report(arg,e.message.orEmpty())
+        }
+    }
     for ((i,generic) in generics.withIndex()) {
         val bound = generic.parts.singleOrNull()?.takeIf { it.kind=="record" || it.kind=="object" }
         val keys = parameters.filter { it.only.kind=="keys" && it.only.parts.singleOrNull()?.text==generic.text }
