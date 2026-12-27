@@ -54,6 +54,8 @@ internal suspend fun checkProjectLanguages(a:Project,root:File,verify:suspend (P
     check(version!=changed)
     ready(b,second,changed)
     checkInstalledRuntime(b,other,checkNotNull(second.imported))
+    check(first.notice==null && second.notice==null)
+    checkCompatibilityRules(manifest(cli))
     val left=source(a,root)
     val right=source(b,other)
     val original=loader(first)
@@ -75,6 +77,13 @@ internal suspend fun checkProjectLanguages(a:Project,root:File,verify:suspend (P
         withTimeout(30000) { while (first.failure==null || first.notice==null) delay(100) }
         check(message in first.failure.orEmpty()) { first.failure.orEmpty() }
         check(first.imported==null && first.client==null && loader(second)===independent)
+    }
+    suspend fun updateRequirements(change:com.google.gson.JsonObject.()->Unit) {
+        val old=first.imported
+        val value=JsonParser.parseString(before.getValue("package.json").decodeToString()).asJsonObject
+        value.getAsJsonObject("kjsIdea").change()
+        replace(mapOf("package.json" to value.toString().toByteArray()))
+        withTimeout(45000) { while (first.imported===old && first.failure==null) delay(80) }
     }
     try {
         // A same-version rebuild must also invalidate K2 and its call cache.
@@ -102,6 +111,45 @@ internal suspend fun checkProjectLanguages(a:Project,root:File,verify:suspend (P
         incompatible.getAsJsonObject("kjsIdea").addProperty("language",999)
         replace(mapOf("package.json" to incompatible.toString().toByteArray()))
         reject("ABI 999")
+        checkCompatibilityNotice(a,first,true)
+        replace(before)
+        ready(a,first,version)
+        val warning:com.google.gson.JsonObject.()->Unit = {
+            val optional=getAsJsonObject("capabilities").getAsJsonArray("optional")
+            optional.remove(com.google.gson.JsonPrimitive(RENAME_FEATURE))
+            optional.add("future-rename")
+        }
+        updateRequirements(warning)
+        ready(a,first,version)
+        checkCompatibilityNotice(a,first,false)
+        check(first.failure==null && !first.references.renameEnabled)
+        check(first.compatibility.status!!.missing.contains("future-rename"))
+        verify(a,left,true)
+        val report=checkNotNull(first.compatibility.status)
+        withContext(Dispatchers.EDT) { first.compatibility.ignore(report) }
+        check(first.notice==null && first.compatibility.status==report)
+        // A matching optional warning can be suppressed, never an error.
+        val newer=JsonParser.parseString(before.getValue("package.json").decodeToString()).asJsonObject.apply {
+            addProperty("version","999.1.0")
+            getAsJsonObject("kjsIdea").addProperty("minPluginVersion","999.0.0")
+        }
+        replace(mapOf("package.json" to newer.toString().toByteArray()))
+        reject("999.0.0")
+        checkCompatibilityNotice(a,first,true)
+        check(first.notice!!.actions.any { "999.1.0" in it.templatePresentation.text.orEmpty() })
+        check(first.compatibility.status?.download=="$RELEASES/download/v999.1.0/kjs-idea-999.1.0.zip")
+        updateRequirements(warning)
+        ready(a,first,version)
+        check(first.notice==null && !first.references.renameEnabled)
+        updateRequirements { getAsJsonObject("capabilities").getAsJsonArray("optional").add("future-keys") }
+        ready(a,first,version)
+        checkCompatibilityNotice(a,first,false)
+        check(first.references.renameEnabled)
+        updateRequirements { getAsJsonObject("capabilities").getAsJsonArray("required").add("future-core") }
+        reject("future-core")
+        checkCompatibilityNotice(a,first,true)
+        check(second.notice==null && loader(second)===independent)
+        println("[compatibility] warning ignored per feature set; mandatory errors and peer project unaffected")
     } finally { replace(before) }
     ready(a,first,version)
     verify(a,left,true)

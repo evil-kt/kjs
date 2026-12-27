@@ -88,7 +88,23 @@ internal suspend fun checkRuntimeReplacement(sync:ProjectSync,root:File) {
         addProperty("version","99.0.0")
         getAsJsonObject("kjsIdea").addProperty("protocol",99)
     }
+    val shelf=root.resolve("src/Shelf.kt").canonicalPath
     try {
+        if (current.runtime.protocol==CURRENT_PROTOCOL) {
+            check(sync.live.tracks(shelf))
+            val partial=JsonParser.parseString(before).asJsonObject
+            val optional=partial.getAsJsonObject("kjsIdea").getAsJsonObject("capabilities").getAsJsonArray("optional")
+            optional.remove(com.google.gson.JsonPrimitive(LIVE_FEATURE))
+            optional.add("live-typescript-next")
+            replace(partial.toString())
+            withTimeout(120_000) {
+                while (sync.compatibility.status?.degraded!=true || sync.declarations==null) delay(100)
+            }
+            check(sync.failure==null && sync.client!=null && sync.references.renameEnabled)
+            check(!sync.live.tracks(shelf) && File(checkNotNull(sync.declarations)).isFile)
+            check(sync.notice?.type==com.intellij.notification.NotificationType.WARNING)
+            println("[compatibility] disabled live TS only; saved declarations, references and Kotlin retained")
+        }
         replace(incompatible.toString())
         withTimeout(25_000) {
             while (sync.failure==null || sync.notice==null) delay(100)
@@ -103,6 +119,7 @@ internal suspend fun checkRuntimeReplacement(sync:ProjectSync,root:File) {
     val restored = checkNotNull(sync.imported).runtime
     check(restored.copy(language=null)==current.runtime.copy(language=null) && sync.client!=null)
     check(restored.language?.sha256==current.runtime.language?.sha256)
+    if (restored.protocol==CURRENT_PROTOCOL) check(sync.live.tracks(shelf) && sync.references.renameEnabled)
     println("[installed] incompatible CLI rejected and original version automatically restored")
 }
 
