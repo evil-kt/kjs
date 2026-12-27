@@ -1,7 +1,16 @@
 {
   "name": "@evil-kt/kjs",
-  "version": "0.0.4",
-  "kjsIdea": { "protocol": 1, "language": 1 },
+  "version": "0.0.5",
+  "kjsIdea": {
+    "protocol": 2,
+    "language": 1,
+    "typeIR": "kjs-ts-3",
+    "minPluginVersion": "0.0.5",
+    "capabilities": {
+      "required": ["project-language-runtime"],
+      "optional": ["live-typescript", "cross-language-rename"]
+    }
+  },
   "license": "Apache-2.0",
   "description": "Node-driven Kotlin/JS and TypeScript builds for Vite",
   "homepage": "https://github.com/evil-kt/kjs#readme",

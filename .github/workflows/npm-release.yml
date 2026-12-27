@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 30
     outputs:
       version: ${{ steps.manifest.outputs.version }}
+      minimum_plugin: ${{ steps.manifest.outputs.minimum_plugin }}
+      bridge: ${{ steps.manifest.outputs.bridge }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -52,7 +54,12 @@ jobs:
               exit 1
             }
           fi
+          minimum_plugin="$(node -p "require('./package.json').kjsIdea.minPluginVersion")"
+          bridge="$(node -p "require('./package.json').kjsIdea.protocol")"
+          [[ "$minimum_plugin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$bridge" =~ ^[0-9]+$ ]] || exit 1
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minimum_plugin=$minimum_plugin" >> "$GITHUB_OUTPUT"
+          echo "bridge=$bridge" >> "$GITHUB_OUTPUT"
       - run: npm ci --ignore-scripts --no-audit --no-fund
       # The Maven source archive omits several Kotlin source sets. Avoid
       # depending on 40 individual raw.githubusercontent.com requests in CI.
@@ -219,6 +226,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
           PLUGIN_SHA256: ${{ needs.idea.outputs.sha256 }}
+          MINIMUM_PLUGIN: ${{ needs.package.outputs.minimum_plugin }}
+          BRIDGE: ${{ needs.package.outputs.bridge }}
         run: |
           archive="kjs-idea-$VERSION.zip"
           printf '%s  %s\n' "$PLUGIN_SHA256" "$archive" | cmp - "$archive.sha256"
@@ -230,7 +239,9 @@ jobs:
 
           ## IntelliJ IDEA 2026.3
 
-          下载下方的 \`$archive\`，在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 ZIP。重启后直接打开包含 \`package.json\` 和 \`kotlin.json\` 的工程目录。
+          本次附带同版插件，要求桥协议 $BRIDGE，最低插件版本为 $MINIMUM_PLUGIN。已安装兼容插件的用户可以继续使用。缺少可选能力时可自行决定是否升级。
+
+          首次安装或需要升级时，下载下方的 \`$archive\`，在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 ZIP。重启后直接打开包含 \`package.json\` 和 \`kotlin.json\` 的工程目录。
 
           [安装与版本兼容说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/v$VERSION/idea/README.md) · [本次构建]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
           EOF

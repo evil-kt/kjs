@@ -11,6 +11,7 @@ import { cacheRoot, runtimeVersions } from "../lib/toolchain.js"
 import { fixtureRegistry } from "./runtime-registry.mjs"
 import { packRuntimes } from "./runtime-release.mjs"
 import { languageJar, verifyLanguage } from "./language-runtime.mjs"
+import { checkReleaseCompatibility } from "../tool/idea-compatibility.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const read = file => readFileSync(file, "utf8")
@@ -31,8 +32,7 @@ function checkVersion() {
   assert.equal(pkg.name,"@evil-kt/kjs")
   assert.ok(!pkg.private)
   assert.equal(pkg.bin.kjs,"./bin/kjs.mjs")
-  assert.equal(pkg.kjsIdea.protocol,1,"Unsupported IDEA bridge protocol")
-  assert.equal(pkg.kjsIdea.language,1,"Unsupported IDEA language ABI")
+  checkReleaseCompatibility(pkg)
   assert.equal(pkg.scripts.postinstall,"node bin/install.mjs")
   assert.match(pkg.version,/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/)
   for (const item of [lock,lock.packages[""]]) {
@@ -108,7 +108,7 @@ async function verify() {
       "compiler/backend/CoroutineInterop.kt","compiler/backend/Backend.kt","compiler/backend/JsPipeline.kt","compiler/backend/JsDriver.kt",
       "compiler/backend/JsDriver24.kt","compiler/backend/JsEntry.kt","compiler/backend/RuntimeCalls.kt",
       "compiler/cli/Standalone.kt","compiler/cli/LightTree24.kt","compiler/cli/LightTree25.kt",
-      "tool/Interop.kt","tool/annotations/Annotations.kt","tool/idea.mjs","idea/src/ProjectSync.kt","idea/resources/META-INF/plugin.xml",
+      "tool/Interop.kt","tool/annotations/Annotations.kt","tool/idea.mjs","tool/idea-compatibility.mjs","idea/src/ProjectSync.kt","idea/resources/META-INF/plugin.xml",
       "toolchain.lock.json","lib/toolchain.js",...Object.values(manifest.exports).flatMap(entry=>
         typeof entry==="string" ? entry : Object.values(entry))]
     for (const path of paths) assert.ok(existsSync(join(contents,path)),"Missing "+path)
