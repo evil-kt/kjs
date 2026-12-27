@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { createInference } from "../tool/infer.mjs"
+import { createInference, signatureDeclaration } from "../tool/infer.mjs"
 
 const contract = readFileSync(new URL("../examples/kvue-jso/src/Jso.kt", import.meta.url), "utf8").split('"""')[1]
 const pair = (left, right) => ({ type: "pair", left, right })
@@ -60,4 +60,12 @@ test("a structural overload set remains closed and validates every call signatur
   assert.match(infer("read",[true],both).error,/TS2769/)
   for (const bad of ["{(x:number):string; other:number}","{(x:number):string};type X=never","{():void; new(): object}"])
     assert.throws(()=>infer("read",[],bad),/Invalid @JsSignature/)
+})
+
+test("external call contracts accept only named npm exports",()=>{
+  assert.equal(signatureDeclaration("typeof import('@scope/pkg/api').fn"),
+    'declare const __signature: typeof import("@scope/pkg/api").fn;\n')
+  for(const invalid of ["typeof import('../file').fn","typeof import('lib').fn; foo()",
+    "typeof import('lib').fn.member","typeof import('lib').fn | any"])
+    assert.throws(()=>signatureDeclaration(invalid),/Invalid @JsSignature/)
 })

@@ -54,9 +54,13 @@ val page: Int = book.info.page
 
 上面的条件类型只为已知的字符串键构造字段。`record(*arrayOf("x" to 2, "y" to true))` 可以推断出 `x: Int` 和 `y: Boolean`。运行时才确定的键、数字键和无法映射成 Kotlin 成员名的键（如 `data-id`）保留 `dynamic`。单独展开无法映射的 `Array<Pair<*, *>>` 时，继续由 Kotlin 检查参数。可映射的数组仍按签名检查元素类型。显式把调用结果存为 `dynamic` 也会丢失投影。
 
-`@JsSignature` 只细化 `dynamic` 和 `jsinfer` 返回值。kjs 按已解析声明识别它，支持别名和重载。普通 KMP 生产的 KLIB 仅携带签名字符串，首次使用时由 TypeScript 解析规则，后续调用可在 JVM 本地求值或命中缓存。kjs 自己生产的库还可以[保存规则和投影索引](../../docs/klib-projections.md)。
+内联书写的 `@JsSignature` 只细化 `dynamic` 和 `jsinfer` 返回值。kjs 按已解析声明识别它，支持别名和重载。普通 KMP 生产的 KLIB 仅携带签名字符串，首次使用时由 TypeScript 解析规则，后续调用可在 JVM 本地求值或命中缓存。kjs 自己生产的库还可以[保存规则和投影索引](../../docs/klib-projections.md)。
 
 `@JsIgnore` 控制 kjs 编译当前模块时的自动 JS 导出。它不改变 Kotlin 可见性，也不会撤回其他工具已发布的 JS 导出。这些注解均保留 `dev.kjs` 包名和 `BINARY` 保留策略。`jsinfer`、`@JsView`、内部导出标记和运行时函数留在 kjs。
+
+### 引用已有的 TS 函数
+
+0.0.6 开始，`@JsSignature("typeof import('sample-lib').show")` 可以显式关联 npm 具名函数，保留已安装声明中的重载和条件类型。这种引用也可用于具体 Kotlin 返回类型。声明提供者负责实际实现与外部签名相符。kjs 在调用点细化类型，函数仍由 Kotlin 执行。只接受包名、可选子路径和单个导出名。Kotlin 形参、可见性与调用上下文仍有效。外部签名的 JS 导出暂不适配可变参数。
 
 ## 用 @KjsInline 消除单引用包装
 
