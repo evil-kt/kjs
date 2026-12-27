@@ -38,6 +38,7 @@ internal fun union(types: List<TsType>): TsType {
     }
 }
 internal fun TsType.describe(): String = when (kind) {
+    "binary" -> text
     "asyncIterable","iterable","iterator","iterableIterator" -> kind.replaceFirstChar { it.uppercase() }+"<"+only.describe()+">"
     "promise","promiseLike" -> (if (kind=="promise") "Promise" else "PromiseLike")+"<"+only.describe()+">"
     "text" -> quote(text)
@@ -650,6 +651,7 @@ internal class TypeOperations(
         }
         if (expected.kind == "stringPattern" || actual.kind == "stringPattern") unsupported("open string constraint")
         if (actual == expected || actual.kind == "never" || expected.kind == "unknown" || expected.kind == "any") return true
+        if (expected.kind=="binary" && actual.kind=="binary") return false
         if (actual.kind=="collectionKeys" || expected.kind=="collectionKeys") unsupported("collection prototype keys")
         if (actual.kind == "slot" || expected.kind == "slot") unsupported("opaque declaration type argument")
         if (actual.kind=="input" && expected.isHashCollection) return false

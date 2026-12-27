@@ -97,7 +97,8 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
             val session = declaration?.moduleData?.session
             fun native(type: ConeKotlinType) = session?.let { type.nativeType(it) }
             fun containsView(type: ConeKotlinType): Boolean =
-                type.classId == inferId || type.viewKey(registry) != null || native(type) != null || type.typeArguments.any { it.type?.let(::containsView) == true }
+                type.classId == inferId || type.viewKey(registry) != null || native(type) != null ||
+                    type.binaryName(session) != null || type.typeArguments.any { it.type?.let(::containsView) == true }
             fun slot(type: ConeKotlinType?): TsType {
                 if (type == null || !containsView(type)) return TsType.missing
                 if (type.classId == inferId && type.viewKey(registry) == null) return TsType("unknown")

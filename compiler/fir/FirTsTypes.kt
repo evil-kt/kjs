@@ -64,6 +64,21 @@ internal fun FirSession.tsTypes() = extensionService.declarationGenerators.filte
 // Fields and methods are created only when the receiver scope is queried.
 internal class FirTsTypes(session: FirSession, private val registrar: QueryRegistrar) : FirDeclarationGenerationExtension(session) {
     val projection get() = registrar.client(session)?.projection
+    private val binaryLibrary by lazy { binaryClass("ArrayBuffer",session) != null }
+
+    // ES types exist in Node too, but their Kotlin declarations are supplied
+    // by kotlin-dom-api-compat. Never silently add DOM to a Node environment.
+    fun missingBinary(result: TsType, registry: TypeProjection): String? {
+        if (binaryLibrary) return null
+        val seen = mutableSetOf<String>()
+        fun find(t: TsType): String? = when {
+            t.kind == "binary" -> t.text
+            t.kind == "shape" && t.text.startsWith("row_") && seen.add(t.text) && registry.contains(t.text) ->
+                find(registry.row(t.text))
+            else -> t.parts.firstNotNullOfOrNull(::find)
+        }
+        return find(result)
+    }
     private val views by lazy { EditorViews(session) }
 
     fun restore(ref: FirTypeRef): ConeKotlinType? {
@@ -77,6 +92,8 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
 
     fun type(t: TsType, registry: TypeProjection, owner:FirRegularClassSymbol?=null): ConeKotlinType = when (t.kind) {
         "string" -> session.builtinTypes.stringType.coneType
+        "binary" -> binaryClass(t.text,session)?.constructClassLikeType(emptyArray(),false)
+            ?: session.builtinTypes.nullableAnyType.coneType
         "boolean" -> session.builtinTypes.booleanType.coneType
         "number" -> session.builtinTypes.doubleType.coneType
         "int" -> session.builtinTypes.intType.coneType
@@ -140,6 +157,7 @@ internal fun kotlinType(t: TsType): String = when (t.kind) {
     "dynamic" -> "dynamic"
     "unknown" -> "Any?"
     "never" -> "Nothing"
+    "binary" -> "org.khronos.webgl."+t.text
     "null" -> "Nothing?"
     "undefined" -> "@KjsUndefined Nothing?"
     "function" -> t.parts.dropLast(1).joinToString(", ", "((", ") -> ") { kotlinType(it) } + kotlinType(t.parts.last()) + ")"

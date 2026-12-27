@@ -16,6 +16,23 @@ import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 
 private val nativeTypeId = ClassId.topLevel(FqName("dev.kjs.JsType"))
+private val binaryClasses = listOf("ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray",
+    "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array")
+    .associateWith { ClassId.topLevel(FqName("org.khronos.webgl.$it")) }
+
+internal fun binaryClass(name: String, session: FirSession): ClassId? {
+    val id = binaryClasses[name] ?: return null
+    val symbol = session.symbolProvider.getClassLikeSymbolByClassId(id) as? FirRegularClassSymbol ?: return null
+    return id.takeIf { !symbol.fir.origin.fromSource && symbol.fir.status.isExternal }
+}
+
+internal fun ConeKotlinType.binaryName(session: FirSession?): String? {
+    val id = classId ?: return null
+    if (session == null || id.packageFqName.asString() != "org.khronos.webgl") return null
+    val name = id.shortClassName.asString()
+    return name.takeIf { binaryClass(name,session) == id }
+}
+
 internal data class NativeResult(val carrier: NativeType, val readonlyKeys: Boolean)
 private val inlineId = ClassId.topLevel(FqName("dev.kjs.KjsInline"))
 private val identifier = Regex("[A-Za-z_$][A-Za-z0-9_$]*")

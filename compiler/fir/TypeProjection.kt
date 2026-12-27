@@ -374,6 +374,7 @@ internal class LocalProjection(private val expand: (String, String?) -> TsType =
                 TsType("shape", t.text)
             }
         }
+        "binary" -> t
         "string", "number", "int", "boolean", "text", "numeric", "bool" -> t.widen()
         "stringPattern" -> TsType("string")
         "shape" -> evidence[t.text]?.let { t.copy(parts = listOf(it)) } ?: t.widen()
