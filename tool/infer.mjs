@@ -417,7 +417,13 @@ function buildCall(name, args, rows, signature, typeArgs = [], receiver, action)
     const { type } = value
     const row = rows.get(type)
     let text
-    if (type === "array" || type === "readonlyArray") text = (type === "array" ? "Array<" : "ReadonlyArray<") + argumentType(value.item) + ">"
+    if (type === "externalType") {
+      if (!identifier.test(value.name) || !/^(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*(?:\/[\w~-][\w.~-]*)*$/.test(value.module))
+        throw Error("Invalid external type reference")
+      text = "import("+JSON.stringify(value.module)+")."+value.name
+      if(value.arguments.length) text += "<"+value.arguments.map(argumentType).join(", ")+">"
+    }
+    else if (type === "array" || type === "readonlyArray") text = (type === "array" ? "Array<" : "ReadonlyArray<") + argumentType(value.item) + ">"
     else if (collectionNames.has(type)) text=collectionNames.get(type)+"<"+value.arguments.map(argumentType).join(", ")+">"
     else if (containerNames.has(type)) text=containerNames.get(type)+"<"+argumentType(value.item)+">"
     else if (type === "function") {
@@ -652,7 +658,11 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
         if (!signature) throw new Error("No applicable TypeScript signature")
         // Do not introduce a Kotlin expected type into contextual inference.
         const type = checker.getTypeAtLocation(expression)
-        response = { type: pending.length ? contexts(checker, expression, pending, rows) :
+        // Re-use a Kotlin handle only when TS returns this precise generic
+        // application. Structural assignability alone cannot prove identity.
+        const sameInput = args.findIndex((arg,i)=>arg?.type==="externalType" &&
+          type === checker.getTypeAtLocation(expression.arguments[i]) && !(type.flags & ts.TypeFlags.Any))
+        response = sameInput>=0 ? {sameInput} : { type: pending.length ? contexts(checker, expression, pending, rows) :
           project(checker, type, rows, expr, { lazy, prefix, exactOptional, unchecked, projectionModule }),
           signature: checker.signatureToString(signature) }
       } catch (e) {

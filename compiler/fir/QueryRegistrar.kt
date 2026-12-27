@@ -460,6 +460,13 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
             site = callInfo.callSite.source.site(callInfo.containingFile.sourceFile?.path),
             typeArguments = callInfo.typeArguments, session=session) as? Outcome.Resolved ?: return null
         if (response.type.kind == "context") return contextualize(symbol, response.type, client.projection)
+        if (binding.signature != null && symbol.resolvedReturnType.nativeType(session) != null) {
+            // A newly allocated carrier retains Kotlin's own constructor type
+            // and delegates. Adopt an existing input only on an exact match.
+            if (response.type.kind != "input") return null
+            val input = args.getOrNull(response.type.text.toInt())?.coneTypeOrNull ?: return null
+            if (input.classId != symbol.resolvedReturnType.classId) return null
+        }
         val result = returnType(response.type, args, client.projection) ?: return null
         return CallReturnType(buildResolvedTypeRef { coneType = result })
     }
