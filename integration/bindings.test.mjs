@@ -359,6 +359,62 @@ test("an IDEA and CLI source can be backed by a Vite plugin virtual module",asyn
   assert.equal((await import(pathToFileURL(path("dist/virtual.mjs")))).label(),"ok")
 })
 
+test("Int arguments specialize only scalar TS number parameters, preserving Kotlin calls and single evaluation",async t=>{
+  const {root,path,put}=fixture(t)
+  put("src/components/Counter.vue",`<script setup lang="ts">
+defineProps<{ total:number; other?:number; data?:number[]; maybe?:number|null; mode?:1|2; size?:"sm"|"lg" }>()
+</script><template><div>{{total}}</div></template>`)
+  put("src/math.ts",`export function twice(n:number):number { return n*2 }
+export function digit(n:1|2):number {return n}`)
+  const code=`import \`components/Counter.vue\`.default as Counter
+import com.IceCreamQAQ.KVUE.vdom.RenderFun
+import com.IceCreamQAQ.KVUE.vdom.buildVNodes
+import local.math.twice
+import local.math.digit
+private fun <T> pass(item:T):T=item
+private class Book(val count:Int)
+private fun pick(n:Int)="int"
+private fun pick(n:Double)="double"
+private fun only(n:Double)=n
+private var calls=0
+private fun step()=++calls
+fun nodes():dynamic {
+    calls=0
+    val n=3
+    val book = Book(9)
+    val maybe: Int?=book.count
+    check(n / 2 == 1 && pick(n)=="int" && pick(2.0)=="double")
+    check(twice(step())==2.0 && twice(pass(n))==6.0 && digit(1)==1.0)
+    val view=RenderFun {
+        Counter(total=1, other=n, mode=2, size="sm")
+        Counter(total=n, other=book.count)
+        Counter(total=pass(n), other=step())
+        Counter(total=book.count, other=1.5, maybe=maybe)
+    }.buildVNodes()
+    check(calls == 2)
+    return view
+}`
+  put("src/Main.kt",code)
+  put("entry.js",'export {nodes} from "./src/Main.kt"')
+  await build({root,configFile:false,plugins:[kotlinJs(),vue()],logLevel:"error",build:{
+    lib:{entry:path("entry.js"),formats:["es"],fileName:()=>"test.mjs"},
+    rolldownOptions:{external:["vue"]},minify:false
+  }})
+  const app=await import(pathToFileURL(path("dist/test.mjs")))
+  assert.deepEqual(app.nodes().map(v=>[v.props.total,v.props.other,v.props.maybe]),
+    [[1,3,undefined],[3,9,undefined],[3,2,undefined],[9,1.5,9]])
+  const bad=[
+    'only(n)','Counter(total=maybe)','Counter(total="1")','Counter(total=1L)',
+    'Counter(total=n, data=items)','digit(3)','twice("2")','twice(1L)',
+    'Counter(total=n,mode=3)','Counter(total=n,size="xl")'
+  ]
+  put("src/Main.kt",code+'\nfun bad(n:Int,maybe:Int?,items:Array<Int>)=RenderFun {\n'+bad.join("\n")+'\n}')
+  await assert.rejects(compileProject(root),e=>{
+    for(const [i,s] of bad.entries()) assert.ok(e.message.includes("Main.kt:"+(code.split("\n").length+i+2)+":"),s+"\n"+e.message)
+    return true
+  })
+})
+
 test("claimed npm exports keep their TS origin, ordinary siblings and runtime identity",async t=>{
   const {root,path,put}=fixture(t)
   const settings={name:"plain",platform:"browser"}

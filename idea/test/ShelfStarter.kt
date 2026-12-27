@@ -759,6 +759,17 @@ class ShelfStarter : ModernApplicationStarter() {
         check(npmIssues.isEmpty()) { npmIssues }
         verifyEditor(project,npm,"alias.prefix",listOf("alias.<caret>" to listOf("prefix","invoke")),subset=true)
         verifyEditor(project,npm,"it.name",listOf("it.<caret>" to listOf("name")),"price",subset=true,nativeCompletion=true,absent=setOf("price"))
+        val doc = readAction { checkNotNull(PsiDocumentManager.getInstance(project).getDocument(npm)) }
+        val source = doc.text
+        suspend fun amount(arg: String) = withContext(Dispatchers.EDT) {
+            WriteCommandAction.runWriteCommandAction(project) { doc.setText(source.replace("total=pass(2)", "total=$arg")) }
+            PsiDocumentManager.getInstance(project).commitDocument(doc)
+        }
+        try {
+            amount("2L")
+            val invalid=errors(npm)
+            check(invalid.any { "TS2345" in it && "total" in it }) { invalid }
+        } finally { amount("pass(2)") }
         readAction {
             val file=File(root,".kjs-idea/kotlin/bindings").listFiles()!!.single { it.readText().contains("package npm.widgets\n") }
             val psi=PsiManager.getInstance(project).findFile(checkNotNull(LocalFileSystem.getInstance().findFileByIoFile(file))) as KtFile

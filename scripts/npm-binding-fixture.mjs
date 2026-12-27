@@ -14,7 +14,7 @@ export function npmBindingFixture(put) {
     generate(symbol) {
       if (!symbol.metadata?.formatter) return
       return {overloads:[
-        {operation:"show",parameters:[{name:"text",type:["string",""]}]},
+        {operation:"show",parameters:[{name:"text",type:["string",""]},{name:"total",optional:true,type:["number",""]}]},
         {operation:"show",generics:[{name:"T"}],parameters:[{name:"item",type:["param","T"]},
           {name:"format",type:["function","",["param","T"],["string",""]]}]}
       ]}
@@ -45,7 +45,7 @@ fun original():dynamic = pass(Default)
 fun run():String {
     val alias = pass(Label)
     return alias.prefix + alias(item=Book("Ada"), format={ up(it.name) }) +
-        Other(text="!") + Legacy(text="old")
+        Other(text="!", total=pass(2)) + Legacy(text="old")
 }`
   return {source,plugins,manifest,declaration}
 }
