@@ -37,6 +37,8 @@
     "node": ">=22.14"
   },
   "scripts": {
+    "pack:maven": "npm run build:cli && node scripts/maven/pack.mjs",
+    "test:maven": "npm run pack:maven && node --test integration/maven.test.mjs",
     "pack:npm": "npm run build:cli && node scripts/npm-release.mjs pack",
     "test:npm": "npm run pack:npm && node scripts/npm-release.mjs verify && node --test integration/registry.test.mjs",
     "release:check": "npm test && npm run test:npm",

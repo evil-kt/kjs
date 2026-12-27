@@ -28,7 +28,7 @@ test("a plain Kotlin/JS library opts dynamic functions into kjs inference with b
     await compileKotlin([file], name, dir, dir, undefined, undefined, {tools, libraries, kind:"check"})
     return join(dir, "klib", name + ".klib")
   }
-  const annotations = await klib("annotations", join(import.meta.dirname, "../tool/annotations/Annotations.kt"),
+  const annotations = process.env.KJS_ANNOTATIONS_KLIB ?? await klib("annotations", join(import.meta.dirname, "../tool/annotations/Annotations.kt"),
     [], ["-Xir-module-name=dev.kjs:kjs-annotations"])
   assert.equal(inspectLibrary(annotations).module, "dev.kjs:kjs-annotations")
   const model = await klib("records", put("Records.kt", `package records
