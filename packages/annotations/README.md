@@ -85,6 +85,24 @@ class Handle<T>(val raw: NativeRef<T>) {
 
 在仓库根目录执行 `npm run build:cli && node --test integration/inline-values.test.mjs`。测试删除上游源码后，分别用原版 Kotlin/JS 和 kjs 链接同一份 KLIB，检查对象身份、委托读写和不支持的声明。
 
+## 用 @JsType 指定原生引用的外部类型
+
+在直接对应 npm 类型的 external 声明或 final `@KjsInline` 类上使用二进制注解。以下示例假设 `sample-lib` 导出了 `Cell<T>`，其实例的 `entry` 与 `NativeCell.entry` 一致。
+
+```kotlin
+external interface NativeCell<T> { var entry: T }
+
+@dev.kjs.JsType("sample-lib", "Cell", "entry")
+@dev.kjs.KjsInline
+class CellHandle<T>(val raw: NativeCell<T>) {
+    var entry: T
+        get() = raw.entry
+        set(value) { raw.entry = value }
+}
+```
+
+kjs 从解析后的类声明读取模块、导出名和类型实参，记录版本和属性的可写性。`CellHandle<Int>` 的直接 JS 边界使用 `import("sample-lib").Cell<number>`。第三个参数可省略，用于指定一元泛型的载荷属性。映射不继承到普通子类，不给同形对象添加身份，也不提供 JS 构造器。库作者负责提供真实的 npm 类型依赖和匹配的实现。用注解可以跟随 KLIB 传递身份，无需每个消费者另装提供声明映射的插件。
+
 ## 构建与发布
 
 `npm run test:maven` 在 Node 下制包并执行本地验收。见[制包、签名和 Central 发布流程](../../docs/maven-release.md)。

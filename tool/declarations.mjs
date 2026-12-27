@@ -151,6 +151,13 @@ function renderer(indices, reserved) {
       case "param":
         if (!identifier.test(text)) throw Error("Invalid type parameter in "+hint)
         return text
+      case "externalType": {
+        const [module,origin,...args]=parts
+        if(module?.[0]!=="module" || origin?.[0]!=="origin" || origin[2]?.[0]!=="v1" ||
+           !identifier.test(text) || !/^(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*(?:\/[\w~-][\w.~-]*)*$/.test(module[1]))
+          throw Error("Invalid @JsType mapping in "+hint)
+        return publicType(["type",text,module],args,hint)
+      }
       case "instance": return child(parts[0])
       case "tagged": return nominal(child(parts[0]),parts.slice(1))
       case "keys": return "keyof "+child(parts[0])
