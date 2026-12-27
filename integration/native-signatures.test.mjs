@@ -21,7 +21,14 @@ test("native signatures keep Kotlin delegates and reuse the existing reference t
     return file
   }
   const app=join(dir,"app")
-  put("app/package.json",{name:"use-bridge",type:"module",dependencies:{bridge:"1.0.0",vue:"*"}})
+  put("app/package.json",{name:"use-bridge",type:"module",dependencies:{bridge:"1.0.0",vue:"*",guards:"1.0.0"}})
+  put("app/node_modules/guards/package.json",{name:"guards",version:"1.0.0",types:"index.d.ts"})
+  put("app/node_modules/guards/index.d.ts",`
+    export function constrained<T extends {id:number}>(x:T): import("vue").Ref<T>
+    export function overloaded(x:string): number
+    export function overloaded<T>(x:T): import("vue").Ref<T>
+    export function conditional<T>(x:T): T extends {id:number} ? import("vue").Ref<T> : number
+  `)
   put("app/kotlin.json",{name:"probe",platform:["kotlin","es"],
       compilerOptions:{freeCompilerArgs:["-Xir-per-module"]},output:{type:"library",dir:"dist"}})
   put("app/node_modules/bridge/package.json",{name:"bridge",version:"1.0.0",kjs:{format:1,libraries:["./klib"]}})
@@ -79,8 +86,16 @@ fun restoreGeneric(): Handle<Int> {
     return restored.count
 }
 `)
+  const trace=join(dir,"calls.tsv")
+  const old=process.env.KJS_INFERENCE_TRACE
+  process.env.KJS_INFERENCE_TRACE=trace
+  t.after(()=>{if (old===undefined) delete process.env.KJS_INFERENCE_TRACE; else process.env.KJS_INFERENCE_TRACE=old})
   const built=await compileProject(app)
+  const calls=readFileSync(trace,"utf8").split("\n").map(line=>line.split("\t"))
+  assert.ok(calls.some(([,path,name,,kind])=>path==="local" && name==="hold" && kind==="externalType"))
+  assert.ok(calls.some(([,path,name])=>path==="typescript" && name==="select"))
   const mod=await import(pathToFileURL(built.js))
+  assert.equal(mod.opaqueViews(),"List")
   assert.equal(mod.once(),1)
   assert.equal(mod.fromProxy(),1)
   assert.equal(mod.genericViews(),3)
@@ -182,6 +197,25 @@ fun wrongKeys(): Int {
     return row.count.value
 }
 fun wrongLocked() { lockedViews().count.value = 2 }
+private class First { enum class Kind { Home } }
+private class Second { enum class Kind { Home } }
+private fun wrongEnum() { bridge.hold(First.Kind.Home).value = Second.Kind.Home }
+private class Outer<T>(val t:T) {
+    val cell = bridge.hold(t)
+    fun <T> wrongScope(other:T) { cell.value = other }
+}
+private class Left(val name:String)
+private class Right(val name:String)
+private fun wrongClass() { bridge.hold(Left("a")).value = Right("b") }
+@dev.kjs.JsSignature("typeof import('guards').constrained")
+private fun <T> gated(value:T): Handle<T> = bridge.hold(value)
+private fun <T> cannotAssumeId(value:T) = gated(value)
+@dev.kjs.JsSignature("typeof import('guards').overloaded")
+private fun <T> pick(value:T): Handle<T> = bridge.hold(value)
+private fun <T> cannotPick(value:T) = pick(value)
+@dev.kjs.JsSignature("typeof import('guards').conditional")
+private fun <T> branch(value:T): Handle<T> = bridge.hold(value)
+private fun <T> cannotAssumeBranch(value:T) = branch(value)
 `)
   await assert.rejects(compileProject(app),err=>{
     assert.match(err.message,/Invalid.kt:2:.*(?:mismatch|expected).*Int/)
@@ -194,6 +228,8 @@ fun wrongLocked() { lockedViews().count.value = 2 }
     assert.match(err.message,/Invalid.kt:15:.*(?:mismatch|expected|assign)/i)
     assert.match(err.message,/Invalid.kt:16:.*(?:TS2|unknown)/i)
     assert.match(err.message,/Invalid.kt:19:.*(?:val|reassigned|immutable)/i)
+    for (const line of [22,25,29]) assert.match(err.message,new RegExp("Invalid.kt:"+line+":.*(?:mismatch|expected)","i"))
+    for (const line of [32,35,38]) assert.match(err.message,new RegExp("Invalid.kt:"+line+":.*(?:structural|constraint)","i"))
     return true
   })
 })
