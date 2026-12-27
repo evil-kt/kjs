@@ -9,6 +9,15 @@ package dev.kjs
 @Retention(AnnotationRetention.BINARY)
 annotation class KjsInline(val boxedInit: Boolean = false)
 
+/**
+ * The named type of a reference that is already native in JS. The optional
+ * value property identifies the readable payload of a single-argument type.
+ * This marker never changes the runtime representation or adds a constructor.
+ */
+@Target(AnnotationTarget.CLASS)
+@Retention(AnnotationRetention.BINARY)
+annotation class JsType(val module: String, val name: String, val valueProperty: String = "")
+
 /** kjs refines dynamic or jsinfer results at the call site using this TypeScript signature. */
 @Target(AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.BINARY)

@@ -94,8 +94,10 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
             // A sorted set of referenced rows cannot tell the emitter which
             // one belongs to each parameter or result. Preserve the slots and
             // containers, but leave ordinary Kotlin types to the JS linker.
+            val session = declaration?.moduleData?.session
+            fun native(type: ConeKotlinType) = session?.let { type.nativeType(it) }
             fun containsView(type: ConeKotlinType): Boolean =
-                type.classId == inferId || type.viewKey(registry) != null || type.typeArguments.any { it.type?.let(::containsView) == true }
+                type.classId == inferId || type.viewKey(registry) != null || native(type) != null || type.typeArguments.any { it.type?.let(::containsView) == true }
             fun slot(type: ConeKotlinType?): TsType {
                 if (type == null || !containsView(type)) return TsType.missing
                 if (type.classId == inferId && type.viewKey(registry) == null) return TsType("unknown")
@@ -104,7 +106,14 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
                     "array", "readonlyArray" -> unary(t.kind, portable(t[0]))
                     else -> t.copy(parts = t.parts.map(::portable))
                 }
-                return try { portable(typed(type,declaration?.moduleData?.session)) } catch (_: IllegalArgumentException) { TsType("unsupported") }
+                return try {
+                    fun describeType(t: ConeKotlinType): TsType {
+                        val ref = native(t) ?: return portable(typed(t,session))
+                        val applied = ref.application(t.typeArguments.map { it.type?.let(::describeType) ?: TsType("unknown") })
+                        return if (t.isMarkedNullable) unary("nullable",applied) else applied
+                    }
+                    describeType(type)
+                } catch (_: IllegalArgumentException) { TsType("unsupported") }
             }
             // Only enrich proven output values. Kotlin input parameters still
             // require the Kotlin ABI, which an arbitrary JS Map lacks.
@@ -137,7 +146,10 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
             val asyncContract = suspending && (!onlyExports || fn.typeParameters.isNotEmpty() ||
                 !owner?.typeParameters.isNullOrEmpty() || result?.classId==promiseId || result?.classId==thenableId)
             val hasMarker = exported && (asyncContract || nativeResult != null || result?.let(::containsView) == true ||
-                fn.parameters.any { it.type.classFqName?.asString() == "dev.kjs.jsinfer" })
+                fn.parameters.any { it.type.classFqName?.asString() == "dev.kjs.jsinfer" } ||
+                (declaration as? FirFunction)?.valueParameters?.any {
+                    (it.returnTypeRef as? FirResolvedTypeRef)?.coneType?.let(::containsView) == true
+                } == true)
             if (refs.isEmpty() && signature == null && !hasMarker) return
             refs.forEach { pending.addLast(it to 0) }
             symbols += buildString {
