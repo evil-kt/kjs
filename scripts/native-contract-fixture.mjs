@@ -60,6 +60,27 @@ import bridge.Handle
 import bridge.deep
 import bridge.shallow
 
+class Box<T>(val entry: T)
+class Member(val handle: Handle<Int>) {
+    var calls = 0
+    private fun select(): Handle<Int> { calls++; return handle }
+    var amount by select()
+}
+fun genericViews(): Int {
+    val count = create()
+    val box = keep(Box(count))
+    val unwrapped: Int = deep(box).entry
+    val row = dev.kjs.jsObject("count" to count)
+    val handle: Handle<Int> = row.count
+    val visible: Int = deep(row).count
+    check(handle === count && unwrapped == visible)
+    val member = Member(handle)
+    member.amount++
+    check(member.calls == 1)
+    var value by keep(row.count)
+    value++
+    return count.value
+}
 class State(val count: Handle<Int>)
 class MutableState(var count: Handle<Int>)
 fun updateProxy(cell: Handle<Int>): Int {
