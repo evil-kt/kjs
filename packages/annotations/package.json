@@ -1,6 +1,5 @@
 {
   "name": "@evil-kt/kjs-annotations",
-  "version": "0.0.1",
   "private": true,
   "description": "Binary annotations for Kotlin/JS libraries used with kjs",
   "license": "Apache-2.0",

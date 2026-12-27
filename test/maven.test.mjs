@@ -1,8 +1,16 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 import { central } from "../scripts/maven/central.mjs"
 import { checkVersion, release } from "../scripts/maven/release.mjs"
-import { bundleName, coordinate, version } from "../scripts/maven/publication.mjs"
+import { annotationVersion, bundleName, coordinate, version } from "../scripts/maven/publication.mjs"
+
+test("annotations follow the CLI version after the original published pair", () => {
+  assert.equal(annotationVersion("0.0.5"), "0.0.1")
+  for (const next of ["0.0.6", "0.0.10", "0.1.0", "1.0.0"]) assert.equal(annotationVersion(next), next)
+  const cli = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)))
+  assert.equal(version, annotationVersion(cli.version))
+})
 
 const id = "10000000-1111-2222-3333-444444444444"
 const credentials = {MAVEN_CENTRAL_USERNAME:"test-user", MAVEN_CENTRAL_PASSWORD:"test-password"}
@@ -61,6 +69,23 @@ test("automatic publishing waits for PUBLISHED and only retries status reads", a
   assert.equal(sent.length, 6)
   assert.equal(new URL(sent[0].url).searchParams.get("publishingType"), "AUTOMATIC")
   assert.equal(sent.filter(it => it.body).length, 1)
+})
+
+test("CI submits once, then another job can resume polling with just the deployment ID", async () => {
+  const start = mock(new Response(id, {status:201}))
+  assert.equal(await start.client.submit("publish", bytes), id)
+  assert.equal(start.sent.length, 1)
+  assert.equal(new URL(start.sent[0].url).searchParams.get("publishingType"), "AUTOMATIC")
+  await assert.rejects(release(["submit",version], credentials), /GitHub Actions job outputs/)
+
+  const failing = mock(...Array.from({length:3}, () => new Error("temporary")))
+  await assert.rejects(failing.client.waitFor(id), /status unavailable/)
+  const retry = mock(state("PUBLISHING"), state("PUBLISHED"))
+  assert.equal(await retry.client.waitFor(id), id)
+  for (const req of [...failing.sent,...retry.sent]) {
+    assert.equal(req.url, "https://central.sonatype.com/api/v1/publisher/status?id=" + id)
+    assert.equal(req.body, null)
+  }
 })
 
 test("upload uncertainty never replays a write or leaks authentication", async () => {

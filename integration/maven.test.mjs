@@ -7,6 +7,7 @@ import { unzipSync } from "fflate"
 import { inspectLibrary } from "../lib/packages.js"
 import { compile } from "../scripts/maven/pack.mjs"
 import { signPublication, withKeyring } from "../scripts/maven/sign.mjs"
+import { release as runRelease } from "../scripts/maven/release.mjs"
 import { readPublication, repository, source, coordinate, version, klibPath } from "../scripts/maven/publication.mjs"
 
 const root = "com/evil-kt/kjs/kjs-annotations/" + version + "/kjs-annotations-" + version
@@ -73,7 +74,7 @@ test("reject changed files, extra artifacts and mismatched verification digest",
   }
 })
 
-test("sign only Maven payloads with a disposable key and verify the final ZIP", () => {
+test("submit the verified ZIP once and hand its deployment ID to the status job", async t => {
   const release = readPublication()
   assert.throws(() => signPublication(release, {}), /SIGNING_KEY/)
   const pass = "local-test-only"
@@ -82,8 +83,35 @@ test("sign only Maven payloads with a disposable key and verify the final ZIP", 
     gpg([...args, "--quick-generate-key", "kjs test <test@example.invalid>", "rsa3072", "sign", "1d"], pass + "\n")
     return gpg([...args, "--armor", "--export-secret-keys"], pass + "\n").toString()
   })
-  const zip = signPublication(release, {SIGNING_KEY:key, SIGNING_PASSWORD:pass})
-  const entries = unzipSync(zip)
+  const output = join(temp(t), "outputs")
+  const token = {MAVEN_CENTRAL_USERNAME:"mock-user", MAVEN_CENTRAL_PASSWORD:"mock-password"}
+  const ci = {
+    ...token, SIGNING_KEY:key, SIGNING_PASSWORD:pass, GITHUB_OUTPUT:output, GITHUB_ACTIONS:"true",
+    GITHUB_REPOSITORY:"evil-kt/kjs", GITHUB_REF:"refs/heads/master", GITHUB_EVENT_NAME:"workflow_dispatch",
+    MAVEN_VERIFIED_SHA256:release.hash
+  }
+  const id = "12345678-abcd-1234-abcd-123456789abc"
+  const calls = []
+  let entries
+  const stub = {
+    log:() => {},
+    request:async (url, init) => {
+      calls.push(url.pathname)
+      if (url.pathname.endsWith("/upload")) {
+        assert.equal(url.searchParams.get("publishingType"), "AUTOMATIC")
+        entries = unzipSync(new Uint8Array(await init.body.get("bundle").arrayBuffer()))
+        return new Response(id, {status:201})
+      }
+      assert.equal(url.searchParams.get("id"), id)
+      return Response.json({deploymentId:id, deploymentState:"PUBLISHED"})
+    }
+  }
+  await runRelease(["submit",version], ci, stub)
+  assert.deepEqual(calls, ["/api/v1/publisher/upload"])
+  const receipt = readFileSync(output, "utf8").trim()
+  assert.equal(receipt, "deployment_id=" + id)
+  await runRelease(["wait",receipt.split("=")[1]], token, stub)
+  assert.deepEqual(calls, ["/api/v1/publisher/upload","/api/v1/publisher/status"])
   assert.equal(Object.keys(entries).length, 60)
   for (const file of release.artifacts) {
     assert.match(Buffer.from(entries[file + ".asc"]).toString(), /^-----BEGIN PGP SIGNATURE-----/)

@@ -71,9 +71,14 @@ export function central(env, {request = fetch, wait = sleep, log = console.log} 
     throw Error("Central status unavailable for " + id)
   }
 
-  async function deploy(mode, bytes) {
+  async function submit(mode, bytes) {
     const id = await upload(mode, bytes)
     log("[maven] Central deployment", id, "· npm run status:maven -- " + id)
+    return id
+  }
+
+  // Polling is a separate CI job so a retry never repeats a successful POST.
+  async function waitFor(id, mode = "publish") {
     const deadline = Date.now() + 15 * 60_000
     while (Date.now() < deadline) {
       const state = await status(id)
@@ -87,5 +92,9 @@ export function central(env, {request = fetch, wait = sleep, log = console.log} 
     throw Error("Timed out waiting for " + id + ". Check status before retrying.")
   }
 
-  return {deploy, status}
+  async function deploy(mode, bytes) {
+    return waitFor(await submit(mode, bytes), mode)
+  }
+
+  return {deploy, status, submit, waitFor}
 }
