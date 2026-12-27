@@ -3,7 +3,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join, relative, sep, posix } from "node:path"
 import { pathToFileURL } from "node:url"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { createInterface } from "node:readline"
 import { once } from "node:events"
 import { dependencyAdvice } from "./dependency-advice.mjs"
@@ -25,6 +25,13 @@ import { packageName } from "../lib/bindings.js"
 // The installed CLI identifies itself, even when npm hoists it or uses a symlink.
 const cliPackage = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"))
 const cli = { version: cliPackage.version, protocol: cliPackage.kjsIdea.protocol, node: process.versions.node }
+// Only the installed host negotiates the JVM language ABI. Check the same
+// bytes on both sides to catch npm replacing a package during an import.
+if (process.env.KJS_IDEA_LANGUAGE) {
+  if (process.env.KJS_IDEA_LANGUAGE !== String(cliPackage.kjsIdea.language))
+    throw Error("Incompatible kjs IDEA language ABI")
+  cli.language=createHash("sha256").update(readFileSync(new URL("../lib/kjs-language.jar",import.meta.url))).digest("hex")
+}
 
 // A file with no exports has no exporter in K2JS's manifest. Give it an
 // empty IDE-only module on initial sync so a first unsaved public declaration has

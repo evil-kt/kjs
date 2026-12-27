@@ -1,7 +1,7 @@
 {
   "name": "@evil-kt/kjs",
   "version": "0.0.4",
-  "kjsIdea": { "protocol": 1 },
+  "kjsIdea": { "protocol": 1, "language": 1 },
   "license": "Apache-2.0",
   "description": "Node-driven Kotlin/JS and TypeScript builds for Vite",
   "homepage": "https://github.com/evil-kt/kjs#readme",
@@ -32,6 +32,7 @@
     "test:npm": "npm run pack:npm && node scripts/npm-release.mjs verify && node --test integration/registry.test.mjs",
     "release:check": "npm test && npm run test:npm",
     "build:cli": "tsc -p tsconfig.json",
+    "build:language": "npm run build:cli && node scripts/language-runtime.mjs",
     "prepack": "npm run build:cli && node scripts/runtime-release.mjs",
     "test:array:probe": "npm run build:cli && node experiments/native-array/run.mjs",
     "test:exports": "npm run build:cli && node --test integration/auto-exports.test.mjs",
