@@ -27,6 +27,14 @@ fun jsObject(vararg entries: Pair<String, dynamic>): jsinfer {
     return result
 }
 
+/** Open string keys, with typed writes and possibly missing reads. */
+@JsSignature("<V>(...entries: readonly (readonly [string,V])[]): { [key:string]: V | undefined }")
+fun <V> jsDictionary(vararg entries: Pair<String, V>): jsinfer {
+    val result = js("Object.create(null)")
+    for ((key,value) in entries) result[key] = value
+    return result
+}
+
 // Preserve data semantics for special keys and compilers without a JS inline template.
 @PublishedApi
 internal fun jsObjectData(vararg items: dynamic): jsinfer {

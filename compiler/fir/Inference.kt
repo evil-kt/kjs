@@ -579,6 +579,8 @@ internal class Inference(private val endpoint: String?,
 
     private fun local(query: Query): Outcome {
         val contract = query.call.binding.signature
+        if (contract != null && query.call.binding.declaration=="dev.kjs.jsDictionary")
+            return projection.dictionary(query.call)
         val operation = projection.operation(query.call.binding.name)
         val plan = if (operation != null) {
             val name = query.call.binding.name
