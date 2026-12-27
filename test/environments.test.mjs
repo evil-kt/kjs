@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import {zipSync} from "fflate"
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { tmpdir } from "node:os"
@@ -256,4 +257,29 @@ test("environment invalidation follows the resolved graph, including removal, tr
   config([one,two,sibling,three])
   assert.deepEqual([...affectedEnvironments(changed,environmentsAt(root),path)],[])
   assert.equal(affectedEnvironments(changed,environmentsAt(root),join(root,"package-lock.json")).size,4)
+})
+
+test("localKlibs resolve against their declaring file, deduplicate and isolate the environment", t=>{
+  const {root,config,put}=app(t)
+  const archive=detail=>zipSync({"default/manifest":Buffer.from("unique_name=upstream\nbuiltins_platform=JS\n"+detail)})
+  const file=put("upstream/lib.klib","")
+  writeFileSync(file,archive("a=1"))
+  put("upstream/ignored.jar","no executable plugins")
+  put("config/shared.json",{platform:"kotlin",localKlibs:["../upstream","../upstream/lib.klib"]})
+  config([{name:"web",extends:"config/shared.json",include:["web/*.kt"]},
+    {name:"other",platform:"kotlin",include:["other/*.kt"]}])
+  const graph=environmentsAt(root,{inspect:true})
+  const web=graph.find(p=>p.name==="web")
+  assert.equal(web.localKlibs.length,1)
+  assert.equal(web.localKlibs[0].path,file)
+  assert.ok(web.watches.includes(file))
+  assert.ok(web.watches.includes(dirname(file)))
+  assert.deepEqual([...affectedEnvironments(graph,graph,file)],["web"])
+  assert.equal(web.tools.packages.length,0)
+  writeFileSync(join(root,"upstream/conflict.klib"),archive("a=2"))
+  assert.throws(()=>environmentsAt(root,{inspect:true}),/Conflicting KLIB upstream/)
+  config({localKlibs:["upstream/ignored.jar"]})
+  assert.throws(()=>projectAt(root),/localKlibs.*packaged/)
+  config({localKlibs:["absent.klib"]})
+  assert.throws(()=>projectAt(root),/localKlibs.*absent.klib/)
 })

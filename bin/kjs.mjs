@@ -71,7 +71,7 @@ try {
       const graph = environmentsAt(root, { inspect: true, explain })
       const chosen = env ? [selectProject(graph, env)] : graph
       const {explainEnvironment} = explain ? await import("../tool/explain.mjs") : {}
-      const data = chosen.map(p => cmd !== "env" ? { name: p.name, packages: p.tools.packages } : {
+      const data = chosen.map(p => cmd !== "env" ? { name: p.name, packages: p.tools.packages, ...(p.localKlibs.length ? {localKlibs:p.localKlibs} : {}) } : {
         ...environmentSettings(p), ...sources(p, { allowEmpty: true }), packageManager:manager,
         runtimeLibraries: {
           ...(p.tools.platforms.includes("kotlin") ? {stdlib: {

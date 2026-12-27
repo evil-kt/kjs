@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { inspectLibrary, locate, uniqueLibraries } from "../lib/packages.js"
 import Ajv from "ajv"
@@ -85,6 +85,7 @@ export function readEnvironment(file, raw, root, trace) {
     for (const key of ["include", "exclude"]) if (env[key] !== undefined) {
       env[key] = strings(env[key], key).map(s => relative(root, resolve(dir, s)).split(sep).join("/"))
     }
+    if (env.localKlibs !== undefined) env.localKlibs = strings(env.localKlibs,"localKlibs").map(v=>resolve(dir,v))
     if (env.platform !== undefined) {
       env.platform = strings(env.platform, "platform", true).map(v => v.startsWith(".") ? resolve(dir, v) : v)
     }
@@ -107,6 +108,34 @@ function packageFile(owner, dir, ref) {
   const file = realpathSync(resolve(dir, ref))
   if (owner.boundary && !file.startsWith(owner.boundary + sep)) throw new Error("Platform path escapes package: " + file)
   return file
+}
+
+// A local KMP build contributes only JS archives. Do not scan its parent
+// package for processors, compiler plugins or JavaScript entry points.
+export function localKlibs(inputs) {
+  const paths=new Set(), libraries=[]
+  for (const input of inputs ?? []) {
+    let source
+    try { source=realpathSync(input) }
+    catch (error) { throw Error("localKlibs: "+input+" ("+error.message+")") }
+    paths.add(input)
+    paths.add(source)
+    const entries=statSync(source).isDirectory() ?
+      readdirSync(source,{withFileTypes:true})
+        .filter(e=>(e.isFile()||e.isSymbolicLink()) && e.name.endsWith(".klib"))
+        .map(e=>join(source,e.name)).sort() : [source]
+    if(!entries.length)throw Error("localKlibs: no packaged Kotlin/JS .klib files in "+input)
+    for(const entry of entries){
+      if(!entry.endsWith(".klib")||!statSync(entry).isFile())
+        throw Error("localKlibs: expected a packaged Kotlin/JS .klib file: "+entry)
+      const path=realpathSync(entry)
+      paths.add(entry)
+      paths.add(path)
+      try { libraries.push(inspectLibrary(path)) }
+      catch(error){ throw Error("localKlibs: "+entry+" ("+error.message+")") }
+    }
+  }
+  return {paths:[...paths],libraries:uniqueLibraries(libraries)}
 }
 
 // A platform can contribute declarations and libraries, never executable plugins.

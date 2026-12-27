@@ -1,6 +1,6 @@
 import { normalizePath } from "vite"
 import { readFileSync, realpathSync, statSync, watchFile, unwatchFile } from "node:fs"
-import { basename, join, relative } from "node:path"
+import { basename, dirname, join, relative } from "node:path"
 import { compile, developmentSession } from "./index.mjs"
 import { environmentsAt, affectedEnvironments, matches, selectProject, sources, isGenerated } from "./project.mjs"
 import { componentExports, componentModule, factoryModule } from "./file-modules.mjs"
@@ -398,7 +398,8 @@ export function kotlinJs(options = {}) {
       if (options.configController?.owns(file)) return []
       while (refreshing) await refreshing
       if (graph.some(p=>isGenerated(p,file))) return
-      if (graph.some(p => p.watches.includes(file)) || configurationError && file.endsWith(".json")) {
+      if (graph.some(p => p.watches.includes(file) ||
+          file.endsWith(".klib") && p.config.localKlibs?.some(input=>input===dirname(file))) || configurationError && file.endsWith(".json")) {
         refreshing=refresh(server,file)
         try { await refreshing } finally { refreshing=undefined }
         return []

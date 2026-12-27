@@ -157,6 +157,25 @@ kjs 不执行整程序 DCE，使用 Rolldown 连接本地 TS/JS 时也关闭 Tre
 - 包里的 `kotlin` 和 `ksp` 表示要求的宿主版本，声明时须与 kjs 工具链一致。`hmr` 是可选的 Vue 组件适配配置，指定注解、KSP 生成的定义、渲染属性和允许热替换文本的包名。当前一个应用支持一个组件适配器。没有适配器的包仍可参与普通编译。
 - `npm run pack:kvue` 只供制包时使用。[打包脚本](../packages/kvue/pack.mjs) 按[独立的产物锁](../packages/kvue/artifacts.lock.json) 校验已有发布产物，缺失时从 Maven Central 下载，再写入书架的 `vendor/`。应用安装和构建直接使用 npm 包内的文件。变更包内容时请同步更新版本、本地依赖路径和 npm 锁文件。
 
+### 直接消费本地 KMP 产物
+
+从 0.0.6 起，可以在每个环境的 `localKlibs` 中指定已打包的 Kotlin/JS `.klib` 文件或只含一层产物的目录。路径相对于声明它的配置文件，支持 `extends`。例如，保留 KVUE npm 包提供的 KSP、编译器插件与 Vue 绑定，仅把应用的业务 KLIB 换成同一工作区的构建结果。
+
+```json
+{
+  "platform": "browser",
+  "dependencies": [],
+  "localKlibs": [
+    "../KVUE/kvue-runtime/build/libs",
+    "../KVUE/kvui/build/libs"
+  ]
+}
+```
+
+`dependencies: []` 会关闭所有自动发现的 npm 业务 KLIB。还有其他业务依赖时，请在该列表中显式保留所需包。也可以省略 `dependencies`，同时使用 npm 与本地依赖。同一模块、同一摘要只链接一次，内容不同则报告两个来源。目录中混有多个版本时请直接指定文件。该选项不会扫描 JAR、执行 Gradle 或新增 JS 依赖。
+
+`kjs env`、`kjs deps` 和 `kjs why <模块名>` 可核对最终路径和摘要。IDEA 同步把外部文件纳入工程输入，Vite 监听文件替换。替换不完整时修复同一路径即可。当前按环境重建，成功后允许整页刷新。见[失效与恢复对照](abi-invalidation.md#上游包装类的方法体失效)。
+
 ## kotlin.json 工程配置
 
 运行 `npm run test:npm`，把 `release/npm/` 中验证过的压缩包复制到目标项目后执行 `npm install -D ./evil-kt-kjs-0.0.5.tgz`。npm 直接安装到工程时，安装脚本会读取已有配置并预取工具链，首次使用默认写入 `"platform": ["kotlin", "es"]` 和编译器版本。可通过 `KJS_PLATFORM=browser KJS_KOTLIN_VERSION=2.5.0 npm install -D ./evil-kt-kjs-0.0.5.tgz` 指定初始值。安装脚本不覆盖已有文件。禁用安装脚本、使用工作区提升或预取失败时，可显式执行以下命令。

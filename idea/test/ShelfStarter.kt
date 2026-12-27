@@ -471,6 +471,9 @@ class ShelfStarter : ModernApplicationStarter() {
                     "return stats.today.<caret>" to listOf("count")
                 ))
                 verifyWrites(project, file)
+                val local = root.parentFile.resolve("native-bridge/klib/bridge.klib").canonicalFile
+                check(model.libraries.any { it.canonicalFile == local }) { model.libraries }
+                check(model.inputs.any { it.canonicalFile == local }) { model.inputs }
                 val handle = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Native.kt")))
                 val native = readAction { PsiManager.getInstance(project).findFile(handle) as KtFile }
                 verifyNativeView(project,native)
