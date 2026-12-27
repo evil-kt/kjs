@@ -30,6 +30,16 @@ import org.jetbrains.kotlin.psi.KtPsiFactory
 
 private fun encode(text: String) = Base64.getEncoder().encodeToString(text.toByteArray())
 
+// CompilationException starts with a generic bug-report banner. Keep the
+// failing call and the detail on the same log line, even for long calls.
+private fun rebuildReason(error: Exception): String {
+    val lines = error.message?.lines() ?: return error.javaClass.simpleName
+    val detail = lines.firstOrNull { it.startsWith("Details: ") }
+    val call = lines.firstOrNull { it.startsWith("Problem with ") }
+    return if (detail != null) listOfNotNull(call?.take(120), detail.take(180)).joinToString(" — ")
+        else lines.first().take(180)
+}
+
 // One process and private caches per Vite server. Stdin EOF shuts it down.
 fun main(args: Array<String>) {
     val (base, name, libraries, plugins) = args
@@ -170,7 +180,7 @@ fun main(args: Array<String>) {
                     } catch (e: Exception) {
                         // An absent signature or incompatible lowering must never
                         // publish a partial result or poison the next compilation.
-                        reason = e.message?.lineSequence()?.firstOrNull()?.take(180) ?: e.javaClass.simpleName
+                        reason = rebuildReason(e)
                     }
                 }
                 if (backendMode != "resident") {
