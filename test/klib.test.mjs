@@ -155,3 +155,20 @@ test("distinct declaration tables cannot silently shadow one another's call rule
   const right=pack("right",{symbols:[rightRule],types:[]})
   assert.throws(()=>projectionLibraries([left,right]),/Conflicting TS declaration pkg.get.*right.*left/)
 })
+
+test("binary external types require a versioned origin, module and access mode",t=>{
+  const pack=fixture(t)
+  const type=["externalType","Ref",["module","vue"],["origin","bridge.Handle",["v1","value",["var",""]]],["int",""]]
+  const data=item=>({types:[["projection",id,["record","",["val","count",item]]]]})
+  assert.doesNotThrow(()=>pack("valid",data(type)))
+  for(const [name,edit] of [
+    ["unknown",x=>x[3][2][0]="v2"],
+    ["module",x=>x[2][1]="../private"],
+    ["missing",x=>x.splice(3,1)],
+    ["operation",x=>x[3][2][2][0]="call"]
+  ]){
+    const item=structuredClone(type)
+    edit(item)
+    assert.throws(()=>pack(name,data(item)),/Invalid @JsType contract for Ref/)
+  }
+})

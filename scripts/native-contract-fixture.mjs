@@ -6,7 +6,7 @@ import {provision} from "../lib/toolchain.js"
 
 // This fixture deliberately uses arbitrary Kotlin declaration names. Only
 // the type and call annotations link them to an installed JS package.
-export async function nativeContractFixture(dir) {
+export async function nativeContractFixture(dir,{legacy=false}={}) {
   const put=(path,text)=>{
     const file=join(dir,path)
     mkdirSync(dirname(file),{recursive:true})
@@ -51,6 +51,13 @@ fun <T: Any> deep(value: T): T = platform.reactive(value)
 fun <T: Any> shallow(value: T): T = platform.shallowReactive(value)
 `)
   const lib=await library("bridge",[api,src],[annotations])
+  if (legacy) {
+    const stale=put("original/Legacy.kt",`package legacy
+import bridge.wrap
+fun twice(): Int = wrap(wrap(1)).value.value
+`)
+    await library("legacy",[stale],[annotations,lib])
+  }
   rmSync(join(dir,"original"),{recursive:true})
   return lib
 }

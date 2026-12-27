@@ -4,6 +4,12 @@ kjs `0.18.0-dts.1` 的 [KL-01 至 KL-03](../TODO.md#2-跨模块与-klib) 已接�
 
 [两个独立包的示例](../examples/klib/README.md)通过 `npm run pack:klib` 生成带锁文件的独立消费端 `release/klib-starter.tar.gz`。业务库的 JS 入口复用 [@evil-kt/stdlib](shared-stdlib.md)。Kotlin 示例只读取 KLIB，可独立链接。上游用 `["kotlin", "es"]` 编译 TypeScript 6 规则，下游用 `"kotlin"`，无 TS 入口、TS 类型根和平台声明库。`typescript.fallback` 设为 `"error"`，`generateDts` 设为 `false`。
 
+## 原生类型的再导出
+
+0.0.6 的 [三段消费用例](../integration/native-relay.test.mjs)先用普通 Kotlin/JS 生产带 `@JsType` 的包装库，再通过 kjs 库导出引用与对象字段。最后一个工程只读取两个 KLIB、包清单和外部库本身的类型依赖。它不需要生产者的 Kotlin 源码、临时 TS 声明或原编译进程。运行 `node --test integration/native-relay.test.mjs` 可检查原生引用、委托和导出类型。
+
+具名外部类型携带模块、导出名、Kotlin 类、契约版本、载荷权限和实参。恢复时核对声明。外部签名引用的 npm 类型仍需由应用依赖提供。若上游 KMP 已把外部函数返回的同类引用推断为又一层包装，链接器无法复原调用现场。对于单个载荷参数、同一输入和返回包装的这种二义情况，kjs 保守拒绝链接并指出来源。请在上游显式传递原引用，或用 kjs 重新分析调用。
+
 ## 两类信息如何传递
 
 | 声明或调用 | KLIB 中的信息 | 下游的工作 |
