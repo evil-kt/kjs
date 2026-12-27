@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 
 private val nativeTypeId = ClassId.topLevel(FqName("dev.kjs.JsType"))
+internal data class NativeResult(val carrier: NativeType, val readonlyKeys: Boolean)
 private val inlineId = ClassId.topLevel(FqName("dev.kjs.KjsInline"))
 private val identifier = Regex("[A-Za-z_$][A-Za-z0-9_$]*")
 private val moduleName = Regex("(?:@[A-Za-z0-9_~-][A-Za-z0-9._~-]*/)?[A-Za-z0-9_~-][A-Za-z0-9._~-]*(?:/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*")
