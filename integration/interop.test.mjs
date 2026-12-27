@@ -279,3 +279,59 @@ test("runtime conversion decisions preserve Kotlin semantics at the plain JS bou
   assert.equal(api.overflow(),BigInt.asIntN(64,max+1n).toString())
   assert.throws(()=>api.parse((max+1n).toString()))
 })
+
+test("optional arguments and own fields survive a JS to Kotlin callback round trip",async t=>{
+  const {put,build}=fixture(t)
+  put("src/Options.kt",`
+import kotlin.js.undefined
+
+fun <T> sameArgument(value: T): T = value
+fun defaultTitle(value: String? = "untitled"): String? = value
+fun forwardTitle(host: dynamic, props: dynamic): dynamic {
+    val key = "title"
+    return if (js("Object.hasOwn")(props,key) as Boolean) host.change(props.title)
+        else host.change()
+}
+fun assignTitle(props: dynamic, explicit: Boolean): dynamic {
+    if (explicit) props.title = undefined else props.title = null
+    return props
+}
+`)
+  const compiled=await build()
+  const api=await import(pathToFileURL(compiled.js))
+  const host={
+    change(value="untitled"){return [this===host,arguments.length,value]}
+  }
+  for(const props of [{},{title:undefined},{title:null},{title:"books"}]){
+    const before=JSON.stringify(props)
+    const own=Object.hasOwn(props,"title")
+    const same=api.sameArgument(props)
+    assert.equal(same,props)
+    assert.equal(Object.hasOwn(same,"title"),own)
+    assert.deepEqual(api.forwardTitle(host,same),own?host.change(props.title):host.change())
+    assert.equal(JSON.stringify(same),before)
+    assert.equal(api.sameArgument(props.title),props.title)
+  }
+  const props={}
+  assert.equal(api.assignTitle(props,true),props)
+  assert.ok(Object.hasOwn(props,"title"))
+  assert.equal(props.title,undefined)
+  assert.equal(JSON.stringify(props),"{}")
+  api.assignTitle(props,false)
+  assert.equal(JSON.stringify(props),'{"title":null}')
+  assert.equal(api.defaultTitle(),"untitled")
+  assert.equal(api.defaultTitle(undefined),"untitled")
+  assert.equal(api.defaultTitle(null),null)
+  assert.equal(api.defaultTitle(""),"")
+  const source=put("dist/read-options.mts",`import {sameArgument,defaultTitle} from "./${compiled.js.split(/[\\/]/).pop()}"
+const missing=sameArgument<{title?:string}>({})
+const present=sameArgument({title:undefined})
+const value:undefined=present.title
+defaultTitle()
+defaultTitle(undefined)
+defaultTitle(null)
+// @ts-expect-error arguments retain the Kotlin string constraint
+defaultTitle(42)
+`)
+  check(source)
+})
