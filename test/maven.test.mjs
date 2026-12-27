@@ -63,6 +63,23 @@ test("automatic publishing waits for PUBLISHED and only retries status reads", a
   assert.equal(sent.filter(it => it.body).length, 1)
 })
 
+test("CI submits once, then another job can resume polling with just the deployment ID", async () => {
+  const start = mock(new Response(id, {status:201}))
+  assert.equal(await start.client.submit("publish", bytes), id)
+  assert.equal(start.sent.length, 1)
+  assert.equal(new URL(start.sent[0].url).searchParams.get("publishingType"), "AUTOMATIC")
+  await assert.rejects(release(["submit",version], credentials), /GitHub Actions job outputs/)
+
+  const failing = mock(...Array.from({length:3}, () => new Error("temporary")))
+  await assert.rejects(failing.client.waitFor(id), /status unavailable/)
+  const retry = mock(state("PUBLISHING"), state("PUBLISHED"))
+  assert.equal(await retry.client.waitFor(id), id)
+  for (const req of [...failing.sent,...retry.sent]) {
+    assert.equal(req.url, "https://central.sonatype.com/api/v1/publisher/status?id=" + id)
+    assert.equal(req.body, null)
+  }
+})
+
 test("upload uncertainty never replays a write or leaks authentication", async () => {
   for (const response of [new Error(auth), new Response(auth,{status:403}), new Response("bad id",{status:201})]) {
     const {client,sent} = mock(response)
