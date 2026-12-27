@@ -1,8 +1,16 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import test from "node:test"
 import { central } from "../scripts/maven/central.mjs"
 import { checkVersion, release } from "../scripts/maven/release.mjs"
-import { bundleName, coordinate, version } from "../scripts/maven/publication.mjs"
+import { annotationVersion, bundleName, coordinate, version } from "../scripts/maven/publication.mjs"
+
+test("annotations follow the CLI version after the original published pair", () => {
+  assert.equal(annotationVersion("0.0.5"), "0.0.1")
+  for (const next of ["0.0.6", "0.0.10", "0.1.0", "1.0.0"]) assert.equal(annotationVersion(next), next)
+  const cli = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)))
+  assert.equal(version, annotationVersion(cli.version))
+})
 
 const id = "10000000-1111-2222-3333-444444444444"
 const credentials = {MAVEN_CENTRAL_USERNAME:"test-user", MAVEN_CENTRAL_PASSWORD:"test-password"}

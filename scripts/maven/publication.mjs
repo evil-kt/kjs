@@ -10,7 +10,12 @@ export const root = realpathSync(resolve(import.meta.dirname, "../.."))
 const read = file => readFileSync(join(root, "packages/annotations", file), "utf8")
 const pkg = JSON.parse(read("package.json"))
 export const {groupId:group, artifactId:name, klibName} = pkg.maven
-export const {version} = pkg
+// Preserve the first published pair when rebuilding the 0.0.5 checkout.
+// All subsequent releases take their only version from the CLI manifest.
+export function annotationVersion(kjsVersion) {
+  return kjsVersion === "0.0.5" ? "0.0.1" : kjsVersion
+}
+export const version = annotationVersion(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version)
 export const lock = JSON.parse(read("compiler.lock.json"))
 export const js = name + "-js"
 export const coordinate = [group, name, version].join(":")

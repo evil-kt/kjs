@@ -26,14 +26,14 @@ export async function release(args, env, transport) {
   const portal = mode === "sign" ? null : central(env, transport)
   const published = readPublication(repository, env.MAVEN_VERIFIED_SHA256)
   const bytes = signPublication(published, env)
-  writeFileSync(join(output, bundleName), bytes)
-  writeFileSync(join(output, bundleName + ".sha256"), digest(bytes) + "  " + bundleName + "\n")
   console.log("[maven] Signed and verified", coordinate, bundleName, digest(bytes))
   if (mode === "submit") {
     const id = await portal.submit("publish", bytes)
     appendFileSync(env.GITHUB_OUTPUT, "deployment_id=" + id + "\n")
     return
   }
+  writeFileSync(join(output, bundleName), bytes)
+  writeFileSync(join(output, bundleName + ".sha256"), digest(bytes) + "  " + bundleName + "\n")
   if (portal) return portal.deploy(mode, bytes)
 }
 

@@ -1,11 +1,11 @@
-name: npm release
-run-name: "npm release · ${{ inputs.publish && 'publish' || 'verify' }} · ${{ github.ref_name }}"
+name: kjs release
+run-name: "kjs release · ${{ inputs.publish && 'publish' || 'verify' }} · ${{ github.ref_name }}"
 
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified npm packages and release the IDEA plugin on GitHub
+        description: Publish npm packages, release the IDEA plugin, then publish annotations to Maven Central
         type: boolean
         default: false
       version:
@@ -148,8 +148,41 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  maven:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.test.outputs.version }}
+      hash: ${{ steps.test.outputs.hash }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build and verify annotations with a disposable signing key
+        id: test
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          npm run test:maven
+          node --input-type=module <<'NODE' >> "$GITHUB_OUTPUT"
+          import { readPublication, version } from "./scripts/maven/publication.mjs"
+          console.log("version=" + version)
+          console.log("hash=" + readPublication().hash)
+          NODE
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: kjs-annotations-${{ steps.test.outputs.version }}
+          path: |
+            release/maven/repository/
+            release/maven/repository.sha256
+          if-no-files-found: error
+
   publish:
-    needs: [package, idea]
+    needs: [package, idea, maven]
     if: inputs.publish && github.repository == 'evil-kt/kjs' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -165,14 +198,20 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: npm-release-${{ needs.package.outputs.version }}
-      - name: Check the plugin version and release target before publishing
+      - name: Check all versions and release target before publishing
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
+          MAVEN_VERSION: ${{ needs.maven.outputs.version }}
+          MAVEN_SHA256: ${{ needs.maven.outputs.hash }}
           PLUGIN_VERSION: ${{ needs.idea.outputs.version }}
           PLUGIN_SHA256: ${{ needs.idea.outputs.sha256 }}
         run: |
           [[ "$PLUGIN_VERSION" == "$VERSION" && "$PLUGIN_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+          [[ "$MAVEN_VERSION" == "$VERSION" && "$MAVEN_SHA256" =~ ^[0-9a-f]{64}$ ]] || {
+            echo "::error::Annotations must match the new kjs release"
+            exit 1
+          }
           head_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq '.object.sha')
           [[ "$head_sha" == "$GITHUB_SHA" ]] || { echo "::error::master changed during verification"; exit 1; }
           tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq '.[].ref')
@@ -243,8 +282,75 @@ jobs:
 
           首次安装或需要升级时，下载下方的 \`$archive\`，在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 ZIP。重启后直接打开包含 \`package.json\` 和 \`kotlin.json\` 的工程目录。
 
+          ## Maven Central
+
+          本次 Release 创建成功后，工作流将自动发布同版注解包 \`com.evil-kt.kjs:kjs-annotations:$VERSION\`。[发布进度]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+
           [安装与版本兼容说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/v$VERSION/idea/README.md) · [本次构建]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
           EOF
           gh release create "v$VERSION" "$archive" "$archive.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "kjs $VERSION" --notes-file notes.md --latest
+
+  # A Maven failure must leave the already published CLI and IDEA ZIP usable.
+  central:
+    needs: [package, maven, publish, release]
+    if: inputs.publish && github.repository == 'evil-kt/kjs' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: maven-central
+    outputs:
+      deployment_id: ${{ steps.submit.outputs.deployment_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: kjs-annotations-${{ needs.maven.outputs.version }}
+          path: release/maven/
+      - name: Verify the published release commit after environment approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq '.object.sha')
+          [[ "$tag_sha" == "$GITHUB_SHA" ]] || { echo "::error::Release tag changed"; exit 1; }
+      - name: Sign and submit the verified annotations for automatic publication
+        id: submit
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          MAVEN_VERIFIED_SHA256: ${{ needs.maven.outputs.hash }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: node scripts/maven/release.mjs submit "$VERSION"
+
+  # Re-running this job only reads the deployment submitted above.
+  central-status:
+    needs: central
+    if: inputs.publish && github.repository == 'evil-kt/kjs' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: maven-central
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Wait for Maven Central to report PUBLISHED
+        env:
+          DEPLOYMENT_ID: ${{ needs.central.outputs.deployment_id }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: node scripts/maven/release.mjs wait "$DEPLOYMENT_ID"
