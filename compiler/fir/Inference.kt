@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.descriptors.Visibilities
 import org.jetbrains.kotlin.fir.FirSession
 import org.jetbrains.kotlin.fir.declarations.FirProperty
 import org.jetbrains.kotlin.fir.resolve.providers.symbolProvider
+import org.jetbrains.kotlin.fir.resolve.substitution.substitutorByMap
 import org.jetbrains.kotlin.fir.symbols.impl.FirRegularClassSymbol
 import org.jetbrains.kotlin.fir.expressions.*
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference
@@ -166,6 +167,9 @@ private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, ann
     // Stored pairs carry their element types, but no longer prove literal keys.
     if (annotated && type?.classId?.asSingleFqName()?.asString() == "kotlin.Pair" && !type.isMarkedNullable)
         return TsType("pair", parts = type.typeArguments.map { typed(it.type,session) })
+    val ref = if (session != null && annotated && type != null && !type.isMarkedNullable)
+        type.nativeType(session) else null
+    if (ref != null) return ref.application(type!!.typeArguments.map { typed(it.type, session) })
     val view = typed(type,session)
     if (arg is FirFunctionCall && view.kind == "shape") {
         val fields = type?.attributes?.get(JsEvidence::class)?.metadata
@@ -210,7 +214,7 @@ internal fun plainData(type: ConeKotlinType, session: FirSession, external: Bool
                 kotlinArray(t,item,value)
             }
             else -> {
-                if (id.isLocal || id.isNestedClass || t.typeArguments.isNotEmpty() || !active.add(id)) return null
+                if (id.isLocal || id.isNestedClass || (!external && t.typeArguments.isNotEmpty()) || !active.add(id)) return null
                 if (!name.matches(dataClassName)) return null
                 val symbol = session.symbolProvider.getClassLikeSymbolByClassId(id) as? FirRegularClassSymbol ?: return null
                 val declaration = symbol.fir
@@ -222,11 +226,17 @@ internal fun plainData(type: ConeKotlinType, session: FirSession, external: Bool
                     val parent=(it as? FirResolvedTypeRef)?.coneType?.classId
                     parent?.editorRow()==null && parent?.asSingleFqName()?.asString() != "kotlin.Any"
                 }) return null
+                val substitute = if (t.typeArguments.isEmpty()) null else {
+                    if (symbol.typeParameterSymbols.size != t.typeArguments.size) return null
+                    val applied = t.typeArguments.map { it as? ConeKotlinType ?: return null }
+                    substitutorByMap(symbol.typeParameterSymbols.zip(applied).toMap(),session)
+                }
                 val fields = declaration.declarations.filterIsInstance<FirProperty>().mapNotNull { property ->
                     val key = property.publicJsName(session) ?: return@mapNotNull null
                     val propertyType = (property.returnTypeRef as? FirResolvedTypeRef)?.coneType ?: return@mapNotNull null
                     val writable = property.isVar && property.setter?.status?.visibility == Visibilities.Public
-                    val value = visit(propertyType,depth+1) ?: return@mapNotNull null
+                    val applied = substitute?.substituteOrSelf(propertyType) ?: propertyType
+                    val value = visit(applied,depth+1) ?: return@mapNotNull null
                     field(key,value,writable)
                 }
                 active.remove(id)
@@ -543,7 +553,9 @@ internal class Inference(private val endpoint: String?,
         }
         // Identity of a referenced npm type depends on its declaration symbol,
         // not a matching Kotlin record. Let the checker establish the witness.
-        if (query.call.arguments.any { it.containsExternal() })
+        if (contract?.trimStart()?.startsWith("typeof ") == true && query.call.arguments.any {
+                it.containsExternal() || it.kind == "shape" && projection.contains(it.text) && projection.row(it.text).containsExternal()
+            })
             return Outcome.Unsupported("native type declaration identity")
         val partial = snapshot.fallback == "dynamic"
         return projection.evaluate(query.call,plan,partial,exactOptional)

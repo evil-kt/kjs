@@ -105,6 +105,17 @@ internal class FirTsTypes(session: FirSession, private val registrar: QueryRegis
         "nullable" -> type(t.only, registry,owner).nullableView(t.text, session)
         "function" -> ClassId.topLevel(FqName("kotlin.Function" + (t.parts.size - 1)))
             .constructClassLikeType(t.parts.map { type(it, registry,owner) }.toTypedArray(), false)
+        "externalType" -> {
+            val id = ClassId.topLevel(FqName(t[1].text))
+            val applied = id.constructClassLikeType(t.parts.drop(2).map { type(it,registry,owner) }.toTypedArray(),false)
+            // Re-check the declaration before restoring a nominal Kotlin
+            // receiver from a portable row. A structural match is insufficient.
+            val relation = applied.nativeType(session)
+            require(relation != null && relation.application(t.parts.drop(2)) == t) {
+                "Missing or incompatible @JsType declaration for ${t[1].text}"
+            }
+            applied
+        }
         "kotlin" -> if (owner!=null && t.text.startsWith("dev.kjs.editor.param.T"))
             owner.typeParameterSymbols[t.text.substringAfterLast('T').toInt()].constructType(emptyArray(),false)
             else ClassId.topLevel(FqName(t.text)).constructClassLikeType(emptyArray(),false)
@@ -143,6 +154,8 @@ internal fun kotlinType(t: TsType): String = when (t.kind) {
         marker + kotlinType(t.only).let { if (it == "dynamic" || it.endsWith('?')) it else "$it?" }
     }
     "shape" -> t.text
+    "externalType" -> t[1].text.split('.').joinToString(".") { "`$it`" } +
+        if (t.parts.size==2) "" else t.parts.drop(2).joinToString(", ","<",">") { kotlinType(it) }
     "kotlin" -> t.text.split('.').joinToString(".") { "`$it`" }
     else -> error("Not a projection: " + t.kind)
 }

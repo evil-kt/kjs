@@ -35,6 +35,7 @@ test("native signatures keep Kotlin delegates and reuse the existing reference t
   const mod=await import(pathToFileURL(built.js))
   assert.equal(mod.once(),1)
   assert.equal(mod.fromProxy(),1)
+  assert.equal(mod.genericViews(),3)
   assert.equal(mod.directNested(),1)
   const first=mod.identity()
   assert.ok(isRef(first))
