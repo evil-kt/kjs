@@ -120,6 +120,10 @@ fun opaqueViews(): String {
     check(empty.value === Section.List)
     empty.value = null
     check(nullableCell<Section>(empty.value).value == null)
+    val explicit = bridge.hold<Section?>(null)
+    check(explicit.value == null)
+    explicit.value = section
+    check(explicit.value === Section.List)
     return first.value.name
 }
 class Member(val handle: Handle<Int>) {

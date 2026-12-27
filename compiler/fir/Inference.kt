@@ -505,6 +505,15 @@ internal class Inference(private val endpoint: String?,
             if (it.source?.kind != KtRealSourceElementKind) return@mapNotNull null
             val ref = (it as? FirTypeProjectionWithVariance)?.typeRef as? FirResolvedTypeRef ?: return@mapNotNull null
             try { typed(ref.coneType,session) }
+            catch (e: UnmappedType) {
+                // A null literal has no payload to inspect. The explicit
+                // nullable type can be a Kotlin class still being resolved
+                // in another file. Require the same verified carrier contract.
+                if (binding.declaredCarrier != null && values.singleOrNull()?.kind=="null" &&
+                    ref.coneType.isMarkedNullable && !ref.coneType.hasError())
+                    return resolve(TypeCall(binding,listOf(TsType("input","0"))),site,carrier)
+                return Outcome.Invalid("-1",e.message.orEmpty())
+            }
             catch (e: IllegalArgumentException) { return Outcome.Invalid("-1", e.message.orEmpty()) }
         }
         val result = resolve(TypeCall(binding, values, types), site, carrier)
