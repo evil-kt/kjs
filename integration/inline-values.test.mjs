@@ -34,6 +34,22 @@ class Cell<T>(val raw: Carrier<T>) {
 }
 fun <T> factory(value: Carrier<T>) = Cell(value)
 fun inc(cell: Cell<Int>) { cell.value++ }
+
+// The same hierarchy can contain both native values and real Kotlin instances.
+var boxes = 0
+@KjsInline(boxedInit = true)
+abstract class Shared<T>(val raw: Carrier<T>) {
+    init { boxes++ }
+    open val value: T get() = raw.data
+    operator fun getValue(owner: Any?, key: kotlin.reflect.KProperty<*>): T = value
+}
+@KjsInline class Direct<T>(raw: Carrier<T>) : Shared<T>(raw) {
+    override val value: T get() = super.value
+}
+class Adjusted(raw: Carrier<Int>, val offset: Int) : Shared<Int>(raw) {
+    override val value: Int get() = super.value + offset
+}
+fun <T> read(shared: Shared<T>) = shared.value
 `,[markers])
   const before=readFileSync(lib)
   rmSync(join(dir,"upstream.kt"))
@@ -54,6 +70,17 @@ private fun <T> pass(x: T) = x
     check(calls == 1 && current == 4)
     return handle
 }
+@JsExport fun mixed(input: dynamic): dynamic {
+    val raw = input.unsafeCast<Carrier<Int>>()
+    val direct = pass(Direct(raw))
+    val boxed = Adjusted(raw, 10)
+    val first by direct
+    val second by boxed
+    check(first == 4 && second == 14)
+    check(read(direct) == first && read(boxed) == second)
+    return direct
+}
+@JsExport fun constructedBoxes(): Int = boxes
 `
   const main=await compile("consumer",source,[markers,lib])
   const stock=join(dir,"stock")
@@ -64,6 +91,8 @@ private fun <T> pass(x: T) = x
   const a={data:1}
   assert.notEqual(original.probe(a),a)
   assert.equal(a.data,4)
+  assert.notEqual(original.mixed(a),a)
+  assert.equal(original.constructedBoxes(),2)
   await compile("linked",source,[markers,lib],"application")
   const out=join(dir,"linked/out/linked.mjs")
   const js=readFileSync(out,"utf8")
@@ -72,6 +101,8 @@ private fun <T> pass(x: T) = x
   const b={data:1}
   assert.equal(linked.probe(b),b)
   assert.equal(b.data,4)
+  assert.equal(linked.mixed(b),b)
+  assert.equal(linked.constructedBoxes(),1)
   assert.deepEqual(readFileSync(lib),before)
 
   for (const [name, extra, pattern] of [
