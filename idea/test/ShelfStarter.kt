@@ -758,6 +758,9 @@ class ShelfStarter : ModernApplicationStarter() {
         val npmIssues = errors(npm)
         check(npmIssues.isEmpty()) { npmIssues }
         verifyEditor(project,npm,"alias.prefix",listOf("alias.<caret>" to listOf("prefix","invoke")),subset=true)
+        verifyEditor(project,npm,"Other(text=\"!\", total=pass(2))",listOf(
+            "Other(text=\"!\", <caret>)" to listOf("mode","total")
+        ),expectedTypes=mapOf("mode" to "\"compact\" | \"full\" (optional)","total" to "Int | Double (optional)"),subset=true)
         verifyEditor(project,npm,"it.name",listOf("it.<caret>" to listOf("name")),"price",subset=true,nativeCompletion=true,absent=setOf("price"))
         val doc = readAction { checkNotNull(PsiDocumentManager.getInstance(project).getDocument(npm)) }
         val source = doc.text

@@ -171,13 +171,22 @@ class ProjectCompletion : CompletionContributor() {
         result.stopHere()
     }
 
-    private fun parameterLabel(t: TsType): String = when (t.kind) {
+    private fun parameterLabel(t: TsType, scalar: Boolean = true): String = when (t.kind) {
+        "text" -> quote(t.text)
+        "numeric","bool" -> t.text
+        "null","undefined" -> t.kind
+        "number" -> if (scalar) "Int | Double" else "Double"
+        "keys" -> "keyof " + parameterLabel(t.only)
         "record" -> t.describe()
         "param" -> t.text
-        "array","readonlyArray" -> "Array<"+parameterLabel(t.only)+">"
-        "nullable" -> parameterLabel(t.only)+"?"
-        "union" -> t.parts.joinToString(" | ") { parameterLabel(it) }
-        "function" -> t.parts.dropLast(1).joinToString(", ", "(", ") -> ") { parameterLabel(it) } + parameterLabel(t.parts.last())
+        "array","readonlyArray" -> "Array<"+parameterLabel(t.only,false)+">"
+        "nullable" -> parameterLabel(t.only,scalar) + when (t.text) {
+            "undefined" -> " | undefined"
+            "both" -> " | null | undefined"
+            else -> " | null"
+        }
+        "union" -> t.parts.joinToString(" | ") { parameterLabel(it,scalar) }
+        "function" -> t.parts.dropLast(1).joinToString(", ", "(", ") -> ") { parameterLabel(it,false) } + parameterLabel(t.parts.last(),false)
         else -> kotlinType(t)
     }
 
