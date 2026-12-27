@@ -42,6 +42,17 @@ fun applyToCell(input: (Handle<Int>)->Int) = input(create())
 class OtherState(val count: Handle<Int>)
 fun restoreView() = unwrap(deep(State(create())))
 fun inlineRow() = dev.kjs.jsObject("count" to wrapCell(5))
+fun fieldView() = bridge.select(deep(dev.kjs.jsObject("count" to 5)), "count")
+fun allViews() = bridge.columns(deep(dev.kjs.jsObject("count" to 5, "title" to "draft")))
+fun lockedViews() = bridge.readColumns(deep(dev.kjs.jsObject("count" to 5)))
+fun nestedView() = bridge.select(shallow(dev.kjs.jsObject("book" to dev.kjs.jsObject("pages" to 8))), "book")
+fun readNested(): Int = nestedView().value.pages
+fun useView(): Int {
+    val view: Handle<Int> = fieldView()
+    var n by view
+    n += 2
+    return view.value
+}
 fun projectedKeys(): Int {
     val row = shallow(dev.kjs.jsObject("count" to wrapCell(5)))
     val column = bridge.select(row, "count")
@@ -95,12 +106,32 @@ fun restoreGeneric(): Handle<Int> {
   assert.ok(isRef(mod.restoreView().count))
   assert.ok(isRef(mod.restoreGeneric()))
   assert.ok(isRef(mod.inlineRow().count))
+  assert.ok(isRef(mod.fieldView()))
+  assert.ok(isRef(mod.allViews().title))
+  assert.equal(mod.useView(),7)
+  assert.equal(mod.readNested(),8)
   assert.equal(mod.projectedKeys(),9)
   assert.equal(mod.firstCell([first]),first)
   assert.equal(mod.applyToCell(input=>input.value),1)
   const consumer=put("app/use.mts",`import {nested, write, relay, cells, firstCell, readonlyCell, applyToCell, proxyRow, rawRow, shallowRow} from "./dist/${built.js.split(/[\\/]/).pop()}"
 import {restoreView,restoreGeneric} from "./dist/${built.js.split(/[\\/]/).pop()}"
 const original: import("vue").Ref<number> = restoreView().count
+import {fieldView,allViews,lockedViews} from "./dist/${built.js.split(/[\\/]/).pop()}"
+import {watch,type Ref} from "vue"
+const single: Ref<number> = fieldView()
+import {nestedView} from "./dist/${built.js.split(/[\\/]/).pop()}"
+const book: Ref<{pages:number}> = nestedView()
+const field: Ref<string> = allViews().title
+const locked: Readonly<Ref<number>> = lockedViews().count
+watch(fieldView(), value => {const n: number = value})
+// @ts-expect-error retains the number payload
+fieldView().value = "bad"
+// @ts-expect-error readonly field remains readonly
+lockedViews().count.value = 2
+// @ts-expect-error readonly map also disallows replacement
+lockedViews().count = locked
+// @ts-expect-error the title field has a different payload
+const numeric: Ref<number> = allViews().title
 const restored: number = restoreGeneric().value
 // @ts-expect-error the raw field is the original reference
 const badOriginal: number = restoreView().count
@@ -150,6 +181,7 @@ fun wrongKeys(): Int {
     bridge.select(row, "unknown")
     return row.count.value
 }
+fun wrongLocked() { lockedViews().count.value = 2 }
 `)
   await assert.rejects(compileProject(app),err=>{
     assert.match(err.message,/Invalid.kt:2:.*(?:mismatch|expected).*Int/)
@@ -161,6 +193,7 @@ fun wrongKeys(): Int {
     for (const line of [13,14]) assert.match(err.message,new RegExp("Invalid.kt:"+line+":.*unresolved reference 'value'","i"))
     assert.match(err.message,/Invalid.kt:15:.*(?:mismatch|expected|assign)/i)
     assert.match(err.message,/Invalid.kt:16:.*(?:TS2|unknown)/i)
+    assert.match(err.message,/Invalid.kt:19:.*(?:val|reassigned|immutable)/i)
     return true
   })
 })

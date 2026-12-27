@@ -1334,6 +1334,23 @@ class ShelfStarter : ModernApplicationStarter() {
             check(diagnostics.count { "UNRESOLVED_REFERENCE on value" in it } == 2) { diagnostics }
             check(diagnostics.any { "TYPE_MISMATCH" in it }) { diagnostics }
             println("[native] unsaved diagnostics $diagnostics")
+            val fields = source + "\n" + """
+
+                fun checkCarrier(): Handle<Int> {
+                    val row = shallow(dev.kjs.jsObject("count" to wrapCell(5)))
+                    val field: Handle<Int> = bridge.select(row, "count")
+                    val number: Int = bridge.columns(row).count.value
+                    val original: State = unwrap(deep(State(field)))
+                    return original.count
+                }
+            """.trimIndent()
+            edit(fields)
+            check(errors(file).isEmpty()) { errors(file) }
+            edit(fields.replace("columns(row).count.value", "columns(row).count.value.value")
+                .replace("original: State", "original: Int").replace("return original.count", "return field"))
+            val invalid = errors(file)
+            check(invalid.any { "UNRESOLVED_REFERENCE on value" in it } && invalid.any { "TYPE_MISMATCH" in it }) { invalid }
+            println("[native] restored source and named property references $invalid")
         } finally { edit(source) }
         check(errors(file).isEmpty())
     }
