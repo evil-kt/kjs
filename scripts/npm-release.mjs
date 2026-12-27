@@ -106,7 +106,7 @@ async function verify() {
       "packages/coroutines/NOTICE","packages/coroutines/artifacts.lock.json","lib/runtime.lock.json",
       "bin/install.mjs","compiler/fir/PublicInterop.kt","compiler/fir/ObjectLiterals.kt",
       "compiler/backend/CoroutineInterop.kt","compiler/backend/Backend.kt","compiler/backend/JsPipeline.kt","compiler/backend/JsDriver.kt",
-      "compiler/backend/JsDriver24.kt","compiler/backend/JsEntry.kt","compiler/backend/RuntimeCalls.kt",
+      "compiler/backend/JsDriver24.kt","compiler/backend/JsEntry.kt","compiler/backend/InlineValues.kt","compiler/backend/RuntimeCalls.kt",
       "compiler/cli/Standalone.kt","compiler/cli/LightTree24.kt","compiler/cli/LightTree25.kt",
       "tool/Interop.kt","tool/annotations/Annotations.kt","tool/idea.mjs","tool/idea-compatibility.mjs","idea/src/ProjectSync.kt","idea/resources/META-INF/plugin.xml",
       "toolchain.lock.json","lib/toolchain.js",...Object.values(manifest.exports).flatMap(entry=>

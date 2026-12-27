@@ -12,6 +12,6 @@ interface Backend {
     fun compiler(module: IrModuleFragment, context: JsIrBackendContext,
                  granularity: JsGenerationGranularity, mode: String): IrCompilerICInterface<JsIrProgramFragments>
     companion object {
-        val active: Backend by lazy { ServiceLoader.load(Backend::class.java).single() }
+        fun create(): Backend = ServiceLoader.load(Backend::class.java).single()
     }
 }

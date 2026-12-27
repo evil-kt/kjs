@@ -48,6 +48,8 @@ internal class Resident(
     private val mode: String = "prime",
     private val delegate: JsICContext = JsICContext(granularity)
 ) : Context by delegate {
+    // A link driver retains the pre-lowering recipes of this session's KLIBs.
+    private val driver by lazy { Backend.create() }
     private var fileEmitter: FileEmitter? = null
     var emitted: List<String> = emptyList()
         private set
@@ -67,7 +69,7 @@ internal class Resident(
     override fun createCompiler(mainModule: IrModuleFragment, irBuiltIns: IrBuiltIns, configuration: CompilerConfiguration,
                                 context: JsIrBackendContext): IrCompilerICInterface<JsIrProgramFragments> {
         backend = context
-        val compiler = Backend.active.compiler(mainModule,context,granularity,mode)
+        val compiler = driver.compiler(mainModule,context,granularity,mode)
         return IrCompilerICInterface { modules, dirty ->
             val collect = object : IrVisitorVoid() {
                 private var path: String? = null
@@ -256,7 +258,7 @@ internal class Resident(
                     restored.add(param)
                 }
             }
-            val compiler = Backend.active.compiler(module,backend,granularity,"update")
+            val compiler = driver.compiler(module,backend,granularity,"update")
             compiler.compile(listOf(module),files).map { it() }
         } finally {
             restored.forEach { it.defaultValue = null }

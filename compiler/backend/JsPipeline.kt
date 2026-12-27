@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import java.io.File
 
 internal interface JsTransforms {
+    fun prepare(context: JsIrBackendContext, files: Collection<IrFile>) {}
     fun beforeExports(context: JsIrBackendContext, file: IrFile) {}
     fun afterSuspendBridges(context: JsIrBackendContext, file: IrFile) {}
     fun beforeJs(context: JsIrBackendContext, file: IrFile) {}
@@ -58,6 +59,7 @@ internal class JsPipeline(private val transforms: JsTransforms, private val mode
             trace?.appendText(files.joinToString("") { "$mode\t$label\t${it.fileEntry.name}\n" })
         }
         stage.currentStage = 0
+        transforms.prepare(context, files)
         visit("beforeExports",transforms::beforeExports)
         for ((index,phase) in phases.withIndex()) {
             stage.currentStage = index+1
