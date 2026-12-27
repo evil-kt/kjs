@@ -1,0 +1,13 @@
+{
+  "kotlin": "2.3.21",
+  "files": {
+    "org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.21:jar": "d3e70fb011675e77ef00f1a68918d3cd91eed26058977d1e3ea2a37a293233af",
+    "org.jetbrains.kotlin:kotlin-stdlib:2.3.21:jar": "6f64eac736db9434dd6925b4a518b9d1d17177652320c37916cf9ba3ce7d7d7a",
+    "org.jetbrains.kotlin:kotlin-script-runtime:2.3.21:jar": "ec61bf1229c837fa9f4255f34ca69816138b73158e7ae9b8d964cf92ca6dfd2e",
+    "org.jetbrains.kotlin:kotlin-daemon-embeddable:2.3.21:jar": "222fc10a3c22e74d30369bf8a0ca6c4f9372eac7d4a0081e290c256fa4d30fb2",
+    "org.jetbrains.kotlin:kotlin-stdlib-js:2.3.21:klib": "da52dd92c9aa6b43a92222f99b7e6c10221e265a2a67cd73b86facd994169e5a",
+    "org.jetbrains.kotlin:kotlin-reflect:1.6.10:jar": "3277ac102ae17aad10a55abec75ff5696c8d109790396434b496e75087854203",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.8.0:jar": "9860906a1937490bf5f3b06d2f0e10ef451e65b95b269f22daf68a3d1f5065c5",
+    "org.jetbrains:annotations:13.0:jar": "ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"
+  }
+}

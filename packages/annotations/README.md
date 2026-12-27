@@ -2,29 +2,25 @@
 
 库作者可以在原函数上标注 TypeScript 调用签名。Gradle / KMP 看到的 Kotlin 声明保持原样。启用 kjs 投影后，CLI 和 IDEA 从 KLIB 的函数符号读取注解，在调用点推断返回值。
 
-本地实验坐标为 `dev.kjs:kjs-annotations:0.0.1-SNAPSHOT`，仅提供 Kotlin/JS 变体，尚未发布。构建注解包需要 Gradle。使用 kjs 的应用不需要安装 Gradle 或额外的 npm 包。
+Maven 根坐标为 `com.evil-kt.kjs:kjs-annotations:0.0.1`，仅提供 Kotlin/JS 变体。版本独立于 npm CLI。kjs 使用者无需安装额外的 npm 包。
 
 ## 在库中接入
 
-在 kjs 仓库根目录执行以下命令。也可用现有 KMP 工程的 Gradle Wrapper，将 `-p` 改为该目录的绝对路径。
-
-```sh
-gradle -p packages/annotations publishAllPublicationsToPreviewRepository
-```
-
-将生成的 `packages/annotations/build/repository` 加到 KMP 工程的依赖仓库，确保下游模块也能解析这个本地快照。以下示例假设环境变量 `KJS_ANNOTATIONS_REPO` 指向该目录。
+开发版可在 kjs 仓库根目录运行 `npm ci --ignore-scripts` 和 `npm run pack:maven`。将环境变量 `KJS_ANNOTATIONS_REPO` 指向生成的 `release/maven/repository` 绝对路径。发布到 Central 后可省略本地仓库。
 
 ```kotlin
 repositories {
-    maven {
-        url = uri(providers.environmentVariable("KJS_ANNOTATIONS_REPO").get())
-        content { includeGroup("dev.kjs") }
+    providers.environmentVariable("KJS_ANNOTATIONS_REPO").orNull?.let { repo ->
+        maven {
+            url = uri(repo)
+            content { includeGroup("com.evil-kt.kjs") }
+        }
     }
     mavenCentral()
 }
 kotlin {
     sourceSets.jsMain.dependencies {
-        api("dev.kjs:kjs-annotations:0.0.1-SNAPSHOT")
+        api("com.evil-kt.kjs:kjs-annotations:0.0.1")
     }
 }
 ```
@@ -53,7 +49,7 @@ val page: Int = book.info.page
 | 启用投影的 kjs 和配套 IDEA 插件，使用已标注的 KLIB | `Int`，赋给 `String` 会报错 | 未解析的字段 |
 
 - **Maven** 提供注解 KLIB 和常规业务 KLIB。普通 Kotlin/JS 不需要 kjs 插件或 `jsinfer`。
-- **npm** 可以只带原有业务 KLIB。kjs 默认把[同一份注解源码](../../tool/annotations/Annotations.kt)和内置库一起编译。若依赖已带模块 `dev.kjs:kjs-annotations`，则复用其定义，避免重复声明。
+- **npm** 可以只带原有业务 KLIB。kjs 默认把[同一份注解源码](../../tool/annotations/Annotations.kt)和内置库一起编译。Maven 坐标和 KLIB 内部名称分别管理。若依赖已带模块 `dev.kjs:kjs-annotations`，则复用其定义，避免重复声明。
 - **运行时** 仍调用原始函数。注解不会改变 `js("{}")` 的对象原型、复制字段或验证实际返回值。类型签名由库作者保证。
 
 上面的条件类型只为已知的字符串键构造字段。`record(*arrayOf("x" to 2, "y" to true))` 可以推断出 `x: Int` 和 `y: Boolean`。运行时才确定的键、数字键和无法映射成 Kotlin 成员名的键（如 `data-id`）保留 `dynamic`。单独展开无法映射的 `Array<Pair<*, *>>` 时，继续由 Kotlin 检查参数。可映射的数组仍按签名检查元素类型。显式把调用结果存为 `dynamic` 也会丢失投影。
@@ -61,6 +57,10 @@ val page: Int = book.info.page
 `@JsSignature` 只细化 `dynamic` 和 `jsinfer` 返回值。kjs 按已解析声明识别它，支持别名和重载。普通 KMP 生产的 KLIB 仅携带签名字符串，首次使用时由 TypeScript 解析规则，后续调用可在 JVM 本地求值或命中缓存。kjs 自己生产的库还可以[保存规则和投影索引](../../docs/klib-projections.md)。
 
 `@JsIgnore` 控制 kjs 编译当前模块时的自动 JS 导出。它不改变 Kotlin 可见性，也不会撤回其他工具已发布的 JS 导出。两个注解均保留 `dev.kjs` 包名和 `BINARY` 保留策略。`jsinfer`、`@JsView`、内部导出标记和运行时函数留在 kjs。
+
+## 构建与发布
+
+`npm run test:maven` 在 Node 下制包并执行本地验收。见[制包、签名和 Central 发布流程](../../docs/maven-release.md)。
 
 ## 验证
 

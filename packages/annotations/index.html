@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>kjs annotations • dev.kjs</title>
+<h1>dev.kjs</h1>
+<p>These annotations are retained in Kotlin/JS library metadata. They require no JavaScript runtime.</p>
+<h2>JsSignature(value: String)</h2>
+<p>Describes a TypeScript call signature for a function with a dynamic return value.
+kjs checks the signature at the call site. The function body must honor the declared contract.</p>
+<pre>@JsSignature("&lt;T&gt;(input: T): T")
+fun identity(input: dynamic): dynamic = input</pre>
+<h2>JsIgnore</h2>
+<p>Excludes a file, class, property, function or constructor from automatic JavaScript export in kjs.
+Kotlin visibility does not change.</p>
+<pre>@JsIgnore fun helper() = 42</pre>
+<p><a href="https://github.com/evil-kt/kjs/tree/master/packages/annotations">Source and usage</a></p>
+</html>
