@@ -24,14 +24,18 @@ export function bindingPlugins(p) {
   const plugins = []
   const names = new Map()
   for (const pkg of p.tools.packages) for (const path of pkg.plugins ?? []) {
-    const plugin = require(path).default
-    if (!plugin || typeof plugin.name!=="string" || !/^[\w.-]+$/.test(plugin.name))
-      throw Error("Missing or duplicate kjs plugin name in "+path)
     const owner=pkg.name+"@"+pkg.version+" ("+path+")"
+    let plugin
+    try { plugin=require(path).default }
+    catch(error){ throw Error("Cannot load kjs plugin "+owner+": "+error.message,{cause:error}) }
+    if (!plugin || typeof plugin.name!=="string" || !/^[\w.-]+$/.test(plugin.name))
+      throw Error("Missing or duplicate kjs plugin name in "+owner)
     if (names.has(plugin.name)) throw Error("Duplicate kjs plugin name "+plugin.name+" in "+names.get(plugin.name)+" and "+owner)
     names.set(plugin.name,owner)
     plugins.push(plugin)
   }
+  // Keep ownership on this environment, never on the shared module object.
+  p.bindingOrigins=names
   return plugins
 }
 
@@ -47,7 +51,8 @@ export function resolveBindingSource(p,plugins,specifier,resolved) {
     if (!p.roots.some(root=>file.startsWith(realpathSync(root)+sep))) throw Error("Binding outside source roots: "+file)
     matches.push({file,plugin,runtime})
   }
-  if (matches.length > 1) throw Error("Multiple kjs plugins for "+specifier)
+  if (matches.length > 1) throw Error("Multiple kjs plugins for "+specifier+": "+
+    matches.map(({plugin})=>p.bindingOrigins?.get(plugin.name) ?? plugin.name).join(", "))
   return matches[0]
 }
 
