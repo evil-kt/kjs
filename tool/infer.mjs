@@ -114,6 +114,20 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
   }
   if (stack.size >= 12) throw new Error("Excessively deep TS result")
   const nested = new Set(stack).add(t)
+  // Check the actual declaration in this Program, including re-exports.
+  // Equal properties, or an identically named type in another package,
+  // are not evidence that a value may use a Kotlin carrier's operations.
+  const carrier = options.carrier
+  if (carrier && t.symbol === carrier.symbol) {
+    const field = t.getProperty(carrier.property)
+    if (!field) throw Error("Missing native payload property " + carrier.property)
+    const payload = checker.getTypeOfSymbol(field)
+    if (carrier.writable && (readOnly(field) ||
+        checker.getTypeOfSymbolAtLocation(field, writeSite) !== payload))
+      throw Error("Native payload needs distinct read and write types")
+    const child = origin && "(" + origin + ")[" + JSON.stringify(carrier.property) + "]"
+    return ["carrier", carrier.reference, project(checker, payload, rows, child, { ...options, root: true }, nested)]
+  }
   const containerKind=nativeContainer(t.symbol)
   if (["iterable","iterator","iterableIterator","asyncIterable"].includes(containerKind)) {
     const args=checker.getTypeArguments(t)
@@ -294,7 +308,7 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
       // A missing key contributes undefined to reads, not null to its setter.
       if (optional && !options.exactOptional && member[0] === "undefinable") member = member[1]
       if (optional && !options.exactOptional && member[0] === "nullish") member = ["nullable", member[1]]
-      const readonly = readOnly(prop)
+      const readonly = readOnly(prop) || (stack.size === 0 && carrier?.readonlyKeys)
       const access = optional ? [readonly ? "val?" : "var?", member] : readonly ? member : ["var", member]
       if (!readonly && prop.declarations?.some(ts.isSetAccessorDeclaration)) {
         needsOrigin = true
@@ -628,12 +642,22 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
   }
 
   const cache = new Map()
-  function infer(name, args, contract, typeArgs, lazy = false, target, action) {
+  function infer(name, args, contract, typeArgs, lazy = false, target, action, resultCarrier) {
     if (target) register(name.split(".")[0],target)
     const { code: call, expr, pending, prefix } = buildCall(name, args, rows, contract, typeArgs,undefined,action)
-    const key = JSON.stringify([call, pending, lazy])
+    const key = JSON.stringify([call, pending, lazy, resultCarrier])
     if (cache.has(key)) return cache.get(key)
-    scripts.change(call)
+    let header = ""
+    const reference = resultCarrier?.reference
+    if (reference) {
+      const [kind, name, module, origin] = reference
+      if (kind !== "externalType" || !identifier.test(name) || module?.[0] !== "module" ||
+          !/^(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*(?:\/[\w~-][\w.~-]*)*$/.test(module[1]) ||
+          origin?.[0] !== "origin" || origin[2]?.[0] !== "v1" || !identifier.test(origin[2][1]))
+        throw Error("Invalid native result carrier")
+      header = "import type { " + name + " as __kjsResult } from " + JSON.stringify(module[1]) + ";\n"
+    }
+    scripts.change(header + call)
     const program = service.getProgram()
     const file = program.getSourceFile(probe)
     const expression = file.statements.at(-1).declarationList.declarations[0].initializer
@@ -658,6 +682,14 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
         if (!signature) throw new Error("No applicable TypeScript signature")
         // Do not introduce a Kotlin expected type into contextual inference.
         const type = checker.getTypeAtLocation(expression)
+        let carrier
+        if (reference) {
+          const local = file.statements[0].importClause.namedBindings.elements[0].name
+          const symbol = checker.getAliasedSymbol(checker.getSymbolAtLocation(local))
+          if (!symbol?.declarations?.length) throw Error("Missing native result declaration")
+          const [, property, access] = reference[3][2]
+          carrier = { symbol, property, writable: access[0] === "var", reference, readonlyKeys: resultCarrier.readonlyKeys }
+        }
         // Re-use a Kotlin handle only when TS returns this precise generic
         // application. Structural assignability alone cannot prove identity.
         const sameInput = args.findIndex((arg,i)=>{
@@ -673,8 +705,8 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
           }
           return false
         })
-        response = sameInput>=0 ? {sameInput} : { type: pending.length ? contexts(checker, expression, pending, rows) :
-          project(checker, type, rows, expr, { lazy, prefix, exactOptional, unchecked, projectionModule }),
+        response = !carrier && sameInput>=0 ? {sameInput} : { type: pending.length ? contexts(checker, expression, pending, rows) :
+          project(checker, type, rows, expr, { lazy, prefix, exactOptional, unchecked, projectionModule, carrier }),
           signature: checker.signatureToString(signature) }
       } catch (e) {
         response = { error: e.message, index: -1 }
