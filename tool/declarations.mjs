@@ -156,7 +156,10 @@ function renderer(indices, reserved) {
         if(module?.[0]!=="module" || origin?.[0]!=="origin" || origin[2]?.[0]!=="v1" ||
            !identifier.test(text) || !/^(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*(?:\/[\w~-][\w.~-]*)*$/.test(module[1]))
           throw Error("Invalid @JsType mapping in "+hint)
-        return publicType(["type",text,module],args,hint)
+        const native=publicType(["type",text,module],args,hint)
+        // Only a declared payload can imply a read-only facade. Other
+        // interfaces preserve the mutability in the original npm type.
+        return origin[2][1] && origin[2][2]?.[0]==="val" ? "Readonly<"+native+">" : native
       }
       case "instance": return child(parts[0])
       case "tagged": return nominal(child(parts[0]),parts.slice(1))
@@ -454,7 +457,15 @@ export function publicModule(js, types, index, libraries = [], pairModule, modul
         if (suspend && (stmt.typeParameters?.length || owner?.typeParameters?.length || /\bPromise(?:Like)?\s*</.test(text)))
           text="Awaited<"+text+">"
         if (type[0]==="missing" && text===node.getText(file)) return
-        changes.push([node.getStart(file), node.end, text])
+        let end=node.end
+        // The stock linker may append a /* Wrapper<T> */ placeholder after
+        // an erased any node. Consume only the matching generated comment.
+        if (type[0]==="externalType" && node.kind===ts.SyntaxKind.AnyKeyword) {
+          const comment=/^\s*\/\*\s*([^\s<*]+)(?:<[^*]*>)?\s*\*\//.exec(types.slice(end))
+          if(comment && comment[1].split(".").at(-1)===type[3][1].split(".").at(-1))
+            end+=comment[0].length
+        }
+        changes.push([node.getStart(file), end, text])
       }
       const result=s.jsExport.output
       if (s.kind==="property") {

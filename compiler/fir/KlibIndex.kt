@@ -108,8 +108,19 @@ internal class KlibIndex(private val output: File, private val onlyExports: Bool
                 }
                 return try {
                     fun describeType(t: ConeKotlinType): TsType {
-                        val ref = native(t) ?: return portable(typed(t,session))
-                        val applied = ref.application(t.typeArguments.map { it.type?.let(::describeType) ?: TsType("unknown") })
+                        fun arguments() = t.typeArguments.map { it.type?.let(::describeType) ?: TsType("unknown") }
+                        val ref = native(t)
+                        val applied = when {
+                            ref != null -> ref.application(arguments())
+                            t is ConeTypeParameterType -> TsType("param", t.lookupTag.name.asString())
+                            t.classId == arrayId -> unary(if (t.typeArguments[0] is ConeKotlinTypeProjectionOut)
+                                "readonlyArray" else "array",arguments().single())
+                            t.classId == promiseId -> unary("promise",arguments().single())
+                            t.classId == thenableId -> unary("promiseLike",arguments().single())
+                            t.classId?.asSingleFqName()?.asString()?.startsWith("kotlin.Function") == true ->
+                                TsType("function",parts=arguments())
+                            else -> return portable(typed(t,session))
+                        }
                         return if (t.isMarkedNullable) unary("nullable",applied) else applied
                     }
                     describeType(type)
