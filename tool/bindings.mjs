@@ -91,6 +91,60 @@ function callbacks(rule) {
   })
 }
 
+// A provider recognizes the resolved declaration. Only portable data crosses
+// into the existing transform/generate chain, never a checker or a Symbol.
+export function bindNpmExport(plugins, record, program, symbol, exported, inputs) {
+  if (!record.value || !plugins.some(p=>p.loadExport)) return record
+  const declaration=symbol.valueDeclaration ?? symbol.declarations?.[0]
+  if (!declaration) return record
+  const file=declaration.getSourceFile()
+  const checker=program.getTypeChecker()
+  const ctx={ts,program,checker,declaration,symbol,exported,
+    type:checker.getTypeOfSymbolAtLocation(symbol,declaration),
+    file:file.fileName,source:file.text,options:program.getCompilerOptions(),
+    project:bindingType,watchFile(path){ inputs.push(realpathSync(path)) }}
+  const hits=[]
+  for (const plugin of plugins) {
+    const data=sync(plugin.loadExport?.(record,ctx),"loadExport")
+    if (data) hits.push({plugin,data})
+  }
+  if (!hits.length) return record
+  if (hits.length>1) throw Error("Multiple kjs export providers for "+record.module+"."+record.export+": "+
+    hits.map(hit=>hit.plugin.name).join(", "))
+  const data=hits[0].data
+  const row=data.valueType ?? bindingType(checker,ctx.type)
+  return bindValue(plugins, record, {valueType:row,metadata:data.metadata}, ctx, record.declarationId)
+}
+
+function bindValue(plugins,descriptor,loaded,ctx,owner) {
+  const {origin}=descriptor
+  let symbol = {...loaded,...descriptor}
+  for (const plugin of plugins) symbol = sync(plugin.transform?.(symbol,ctx),"transform") ?? symbol
+  const invocations = []
+  let exclusive=false
+  for (const plugin of plugins) {
+    const binding = sync(plugin.generate?.(symbol,ctx),"generate")
+    if (binding?.invoke) {
+      // Legacy providers claim exclusive ownership. Cooperating providers
+      // offer candidates for normal K2 overload resolution.
+      exclusive=true
+      invocations.push(invocation(plugin,binding.invoke))
+    }
+    for (const request of binding?.overloads ?? []) invocations.push(invocation(plugin,request))
+  }
+  if (invocations.length>1 && exclusive) throw Error("Ambiguous invoke for "+origin+": "+invocations.map(i=>i[1]).join(", "))
+  const signatures = invocations.map(t=>JSON.stringify(t.slice(4).filter(p=>p[0]!=="keys")))
+  if (new Set(signatures).size!==signatures.length) throw Error("Ambiguous invoke signatures for "+origin)
+  const row = symbol.valueType ?? node("record")
+  if (row[0] !== "record" || row[1] !== "") throw Error("Expected a value record for "+origin)
+  if (invocations.length && row.slice(2).some(prop=>prop[1]==="invoke"))
+    throw Error("Existing invoke conflicts with a plugin for "+origin)
+  // Intern by the *contract*, not the original component. The actual
+  // receiver is always supplied by the Kotlin call expression.
+  const view = "row_"+digest([owner,row,invocations])
+  return {...symbol,...descriptor,view,valueType:row,value:{kind:"plugin",view,containers:[]},bindings:invocations}
+}
+
 export function bindModules(p,api,idea) {
   const {plugins,entries} = p.imports
   if (!plugins.length) return api
@@ -126,40 +180,19 @@ export function bindModules(p,api,idea) {
       }
       const origin = relative(p.root,file).split(sep).join("/")+"#"+name
       const descriptor = pluginSymbol(entry,name,origin,p.manifestData.name ?? p.module)
-      let symbol = {...loaded.exports[name],...descriptor}
-      for (const plugin of plugins) symbol = sync(plugin.transform?.(symbol,ctx),"transform") ?? symbol
-      const invocations = []
-      let exclusive=false
-      for (const plugin of plugins) {
-        const binding = sync(plugin.generate?.(symbol,ctx),"generate")
-        if (binding?.invoke) {
-          // Legacy providers claim exclusive ownership. Cooperating providers
-          // offer candidates for normal K2 overload resolution.
-          exclusive=true
-          invocations.push(invocation(plugin,binding.invoke))
-        }
-        for (const request of binding?.overloads ?? []) invocations.push(invocation(plugin,request))
-      }
-      if (invocations.length>1 && exclusive) throw Error("Ambiguous invoke for "+origin+": "+invocations.map(i=>i[1]).join(", "))
-      const signatures = invocations.map(t=>JSON.stringify(t.slice(4).filter(p=>p[0]!=="keys")))
-      if (new Set(signatures).size!==signatures.length) throw Error("Ambiguous invoke signatures for "+origin)
-      const row = symbol.valueType ?? node("record")
-      if (row[0] !== "record" || row[1] !== "") throw Error("Expected a value record for "+origin)
-      if (invocations.length && row.slice(2).some(prop=>prop[1]==="invoke"))
-        throw Error("Existing invoke conflicts with a plugin for "+origin)
-      // Intern by the *contract*, not the original component. The actual
-      // receiver is always supplied by the Kotlin call expression.
-      const view = "row_"+digest([p.module,row,invocations])
-      views.set(view,node("projection",view,row,...invocations))
-      symbols.push({...symbol,...descriptor,view,value:{kind:"plugin",view},bindings:invocations})
+      const symbol=bindValue(plugins,descriptor,loaded.exports[name],ctx,p.module)
+      symbols.push(symbol)
+      const {view}=symbol
       lines.push("external val "+packageName(name)+': @dev.kjs.JsView("'+view+'") dev.kjs.jsinfer')
     }
     api.npm.set(entry.alias,lines.join("\n")+"\n")
   }
+  const bound=[...(api.symbols ?? []).filter(s=>s.value?.kind==="plugin"),...symbols]
+  for (const s of bound) views.set(s.view,node("projection",s.view,s.valueType,...s.bindings))
   api.context = {...api.context,bindings:[...descriptors,...views.values()]}
   api.bindingSources = files
   api.symbols = [...(api.symbols ?? []),...symbols]
-  api.bindings = symbols
+  api.bindings = bound
   api.empty = false
   return api
 }

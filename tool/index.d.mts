@@ -49,6 +49,15 @@ export interface BindingContext {
   project(checker: ts.TypeChecker, type: ts.Type): TsType
   watchFile(path: string): void
 }
+/** Only valid during synchronous analysis of a requested npm export. */
+export interface NpmBindingContext extends BindingContext {
+  readonly program: ts.Program
+  readonly checker: ts.TypeChecker
+  readonly symbol: ts.Symbol
+  readonly exported: ts.Symbol
+  readonly declaration: ts.Declaration
+  readonly type: ts.Type
+}
 export type EditorAnnotations = Readonly<Record<string,Readonly<Record<string,unknown>>>>
 export interface EditorType {
   kind: "class"|"function"|"variable"|"dynamic"|"unresolved"|"star"
@@ -127,6 +136,7 @@ export interface BindingPlugin {
   resolveId?(request: {specifier:string,root:string,roots:readonly string[],environment:string,resolved?:string}):
     string | {file:string, runtime?: `virtual:${string}`} | undefined
   load?(ctx: BindingContext): {exports: Record<string, Pick<TsSymbol,"valueType"|"metadata">>}
+  loadExport?(symbol: TsSymbol, ctx: NpmBindingContext): Pick<TsSymbol,"valueType"|"metadata"> | undefined
   transform?(symbol: TsSymbol, ctx: BindingContext): TsSymbol | undefined
   generate?(symbol: TsSymbol, ctx: BindingContext): KotlinBinding | undefined
   lowerings?: Record<string,{adapter:string, context?:string, result?:string, callbacks?:Record<string,JsCallbackPolicy>}>

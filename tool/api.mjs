@@ -8,7 +8,7 @@ import { importError, runtimeExport, kotlinClasses } from "./imports.mjs"
 import { importable, tsSymbol, symbolLines, symbolSpaces, symbolLabel, editorAlias } from "./symbols.mjs"
 import { exportLocations, isolatedLocations } from "./export-locations.mjs"
 import { callHints } from "./call-hints.mjs"
-import { bindModules } from "./bindings.mjs"
+import { bindModules, bindNpmExport } from "./bindings.mjs"
 
 const defaultOptions = {
   strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext,
@@ -115,7 +115,7 @@ export function projectApi(p, previous, { idea = false, watch } = {}) {
       context: tsContext, empty: true } :
     generate(p.api ?? join(p.root, "__empty.ts"), p.npm, { vite: true, empty: !p.api,
       context: tsContext, globals: p.globals, suffix: p.multi ? "/" + p.name : "", sidecar: p.sidecar,
-      previous:p.imports.plugins.length ? undefined : previous, modules, idea, watch,
+      previous:p.imports.plugins.length ? undefined : previous, modules, idea, watch, plugins:p.imports.plugins,
       kotlin:p.imports.kotlin, usedGlobals:p.imports.globals, owner:(p.manifestData.name ?? "")+"/"+p.module, projection:p.tools.projection })
   try { return bindModules(p,api,idea) }
   finally { watch?.(api.inputs) } // includes plugin watchFile inputs, even on failure
@@ -168,7 +168,7 @@ function cycleHeader(text,path,boundary,files,aliases,refs,locations) {
   return text
 }
 
-export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals, vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], idea = false, owner = "", projection = true, watch } = {}) {
+export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals, vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], plugins = [], idea = false, owner = "", projection = true, watch } = {}) {
   if (!ts.version.startsWith("6.")) throw new Error("Expected TypeScript 6")
   const base = dirname(source)
   const options = { ...(context?.options ?? defaultOptions) }
@@ -380,7 +380,11 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
       }
       if (!projection || !imported && !useNamedBinding(symbol,!!entry.exports)) return withHints(line(symbol, alias, !entry.exports))
       let record
-      try { record = tsSymbol(checker,route,symbol,context.root,owner) }
+      try {
+        record = tsSymbol(checker,route,symbol,context.root,owner)
+        if (imported?.pkg.startsWith("npm.") && plugins.length)
+          record=bindNpmExport(plugins,record,program,symbolSpaces(checker,symbol).symbol,symbol,inputs)
+      }
       catch (error) {
         if (!imported) throw error
         throw importError(imported.sites.get(name) ?? imported.sites.get("*"),error.message)

@@ -596,7 +596,7 @@ export function declarationPlan(program, file, { npm, contract, fixed, apiSymbol
       if (previous) meta.push(...previous.slice(2).filter(t=>t[0]==="constructor" || t[0]==="valueImport"))
       named.set(info.type.view,node("named",info.type.view,meta,parameters,ref))
     }
-    if (info.value?.view) {
+    if (info.value?.view && info.value.kind!=="plugin") {
       const meta=identity("value")
       const containers=info.value.containers ?? []
       let result
