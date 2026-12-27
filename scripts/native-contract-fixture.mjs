@@ -26,6 +26,8 @@ export async function nativeContractFixture(dir) {
 package platform
 external interface Cell<T> { var value: T }
 @JsName("ref") external fun <T> create(value: T): Cell<T>
+external fun <T: Any> reactive(target: T): T
+external fun <T: Any> shallowReactive(target: T): T
 `)
   const src=put("original/Wrap.kt",`package bridge
 import dev.kjs.*
@@ -43,6 +45,10 @@ class Handle<T>(val raw: platform.Cell<T>) {
 
 @JsSignature("typeof import('vue').ref")
 fun <T> wrap(value: T): Handle<T> = Handle(platform.create(value))
+
+@JsSignature("typeof import('vue').reactive")
+fun <T: Any> deep(value: T): T = platform.reactive(value)
+fun <T: Any> shallow(value: T): T = platform.shallowReactive(value)
 `)
   const lib=await library("bridge",[api,src],[annotations])
   rmSync(join(dir,"original"),{recursive:true})
@@ -51,6 +57,26 @@ fun <T> wrap(value: T): Handle<T> = Handle(platform.create(value))
 
 export const nativeProbe=`import bridge.wrap as wrapCell
 import bridge.Handle
+import bridge.deep
+import bridge.shallow
+
+class State(val count: Handle<Int>)
+class MutableState(var count: Handle<Int>)
+fun updateProxy(cell: Handle<Int>): Int {
+    val state = MutableState(cell)
+    val proxy = deep(state)
+    proxy.count = 8
+    check(state.count === cell)
+    return cell.value
+}
+fun fromProxy(): Int {
+    val original = create()
+    val s = State(original)
+    val value: Int = deep(s).count
+    check(s.count === original && shallow(s).count === original)
+    check(deep(arrayOf(original))[0].value == 1)
+    return value
+}
 private fun <T> keep(x: T) = x
 fun create() = wrapCell(1)
 fun nested() = wrapCell(create())

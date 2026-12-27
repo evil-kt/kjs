@@ -34,6 +34,7 @@ test("native signatures keep Kotlin delegates and reuse the existing reference t
   const built=await compileProject(app)
   const mod=await import(pathToFileURL(built.js))
   assert.equal(mod.once(),1)
+  assert.equal(mod.fromProxy(),1)
   assert.equal(mod.directNested(),1)
   const first=mod.identity()
   assert.ok(isRef(first))
@@ -41,8 +42,9 @@ test("native signatures keep Kotlin delegates and reuse the existing reference t
   const updates=[]
   const stop=watch(first,x=>updates.push(x),{flush:"sync"})
   mod.write(first)
+  assert.equal(mod.updateProxy(first),8)
   stop()
-  assert.deepEqual(updates,[3])
+  assert.deepEqual(updates,[3,8])
   assert.equal(mod.nested().value,1)
   const dts=readFileSync(built.types,"utf8")
   assert.match(dts,/nested\(\): import\("vue"\)\.Ref<number>/)
@@ -59,10 +61,14 @@ x.value.value
   put("app/src/Invalid.kt",`import bridge.Handle
 fun wrong(): Handle<Int> = nested().value
 fun twice(): Int = nested().value.value
+fun invalidDeep(): Int = bridge.deep(State(create())).count.value
+fun invalidWrite() { bridge.deep(State(create())).count = 7 }
 `)
   await assert.rejects(compileProject(app),err=>{
     assert.match(err.message,/Invalid.kt:2:.*(?:mismatch|expected).*Int/)
     assert.match(err.message,/Invalid.kt:3:.*unresolved reference 'value'/i)
+    assert.match(err.message,/Invalid.kt:4:.*unresolved reference 'value'/i)
+    assert.match(err.message,/Invalid.kt:5:.*(?:reassigned|readonly|immutable)/i)
     return true
   })
 })

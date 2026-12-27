@@ -1326,9 +1326,9 @@ class ShelfStarter : ModernApplicationStarter() {
         }
         check(errors(file).isEmpty()) { errors(file) }
         try {
-            edit(source + "\nfun twice(): Int = nested().value.value\nfun wrong(): Handle<Int> = nested().value\n")
+            edit(source + "\nfun twice(): Int = nested().value.value\nfun wrong(): Handle<Int> = nested().value\nfun badProxy(): Int = deep(State(create())).count.value\n")
             val diagnostics = errors(file)
-            check(diagnostics.any { "UNRESOLVED_REFERENCE on value" in it }) { diagnostics }
+            check(diagnostics.count { "UNRESOLVED_REFERENCE on value" in it } == 2) { diagnostics }
             check(diagnostics.any { "TYPE_MISMATCH" in it }) { diagnostics }
             println("[native] unsaved diagnostics $diagnostics")
         } finally { edit(source) }
