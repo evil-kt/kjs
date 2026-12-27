@@ -660,8 +660,19 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
         const type = checker.getTypeAtLocation(expression)
         // Re-use a Kotlin handle only when TS returns this precise generic
         // application. Structural assignability alone cannot prove identity.
-        const sameInput = args.findIndex((arg,i)=>arg?.type==="externalType" &&
-          type === checker.getTypeAtLocation(expression.arguments[i]) && !(type.flags & ts.TypeFlags.Any))
+        const sameInput = args.findIndex((arg,i)=>{
+          if (!arg || type.flags & ts.TypeFlags.Any) return false
+          if (arg.type==="externalType") return type === checker.getTypeAtLocation(expression.arguments[i])
+          if ((arg.type==="array"||arg.type==="readonlyArray") && arg.item?.type==="externalType") {
+            const source=checker.getTypeAtLocation(expression.arguments[i])
+            // A proxy can add a marker to the array while leaving the exact
+            // indexed carrier intact. A change to its element forbids reuse.
+            const item=checker.getIndexTypeOfType(source,ts.IndexKind.Number)
+            return !!item && !(item.flags & ts.TypeFlags.Any) && checker.isTypeAssignableTo(type,source)
+              && checker.getIndexTypeOfType(type,ts.IndexKind.Number)===item
+          }
+          return false
+        })
         response = sameInput>=0 ? {sameInput} : { type: pending.length ? contexts(checker, expression, pending, rows) :
           project(checker, type, rows, expr, { lazy, prefix, exactOptional, unchecked, projectionModule }),
           signature: checker.signatureToString(signature) }

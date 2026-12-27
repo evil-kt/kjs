@@ -174,13 +174,15 @@ private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, ann
     return view
 }
 
+private fun TsType.containsExternal(): Boolean = kind == "externalType" || parts.any { it.containsExternal() }
+
 private class UnmappedType(val type: ConeKotlinType?) :
     IllegalArgumentException("Cannot send argument type $type to TypeScript")
 
 // A Kotlin instance keeps its nominal identity. Only public properties
 // backed by the kjs JS naming contract are available for outbound checks.
 @OptIn(org.jetbrains.kotlin.fir.symbols.SymbolInternals::class, org.jetbrains.kotlin.fir.declarations.DirectDeclarationsAccess::class)
-internal fun plainData(type: ConeKotlinType, session: FirSession): TsType? {
+internal fun plainData(type: ConeKotlinType, session: FirSession, external: Boolean = false): TsType? {
     val active = mutableSetOf<ClassId>()
     var remaining = 64
     fun visit(t: ConeKotlinType, depth: Int): TsType? {
@@ -188,7 +190,14 @@ internal fun plainData(type: ConeKotlinType, session: FirSession): TsType? {
         val id = t.classId ?: return null
         val name = id.asSingleFqName().asString()
         val storage = t.nativeCollectionName(session)
-        val result = if (storage != null) {
+        val native = if (external) t.nativeType(session) else null
+        val result = if (native != null) {
+            native.application(t.typeArguments.map { arg ->
+                val item = arg.type ?: return null
+                if (item is ConeTypeVariableType || item is ConeTypeParameterType) TsType("unknown")
+                else visit(item,depth+1) ?: typed(item,session)
+            })
+        } else if (storage != null) {
             if (t.typeArguments.any { it.type == null || it is ConeKotlinTypeProjectionIn }) return null
             t.collectionArgument(storage) { visit(it,depth+1) ?: return null }
         } else when (name) {
@@ -222,7 +231,8 @@ internal fun plainData(type: ConeKotlinType, session: FirSession): TsType? {
                 }
                 active.remove(id)
                 if (fields.isEmpty()) return null
-                TsType("kotlin", name, listOf(TsType("record",parts=fields)))
+                val row = TsType("record",parts=fields)
+                if (external) row else TsType("kotlin", name, listOf(row))
             }
         }
         // The caller of plainData applies the outer nullability once.
@@ -428,18 +438,12 @@ internal class Inference(private val endpoint: String?,
             try {
                 val inner = (arg as? FirSpreadArgumentExpression)?.expression ?: arg
                 val type = inner.coneTypeOrNull
-                val native = if (session != null && binding.signature?.trimStart()?.startsWith("typeof ") == true)
-                    type?.nativeType(session) else null
-                val value = if (native != null && type != null && !type.isMarkedNullable)
-                    native.application(type.typeArguments.map {
-                        // During nested call collection the carrier is already known
-                        // but K2 may still own a fresh variable for its payload.
-                        // Keep the original Cone type when the checker returns this
-                        // application. Never substitute the placeholder into FIR.
-                        if (it.type is ConeTypeVariableType || it.type is ConeTypeParameterType) TsType("unknown")
-                        else typed(it.type,session)
-                    })
-                else projection.argumentType(projection.argument(inner, contextual, binding.signature != null, session))
+                // Only expose fields for this explicitly opted-in JS call. Keep
+                // the original Kotlin declaration intact for other receivers.
+                val mapped = if (session != null && type != null && !type.isMarkedNullable &&
+                    binding.signature?.trimStart()?.startsWith("typeof ") == true)
+                    plainData(type,session,external=true)?.takeIf { it.containsExternal() } else null
+                val value = mapped ?: projection.argumentType(projection.argument(inner, contextual, binding.signature != null, session))
                 if (arg is FirSpreadArgumentExpression && arg.isSpread && value.isArray &&
                     (binding.dynamicResult || projection.operation(binding.name)!=null)) unary("spread",value[0]) else value
             }
@@ -539,7 +543,7 @@ internal class Inference(private val endpoint: String?,
         }
         // Identity of a referenced npm type depends on its declaration symbol,
         // not a matching Kotlin record. Let the checker establish the witness.
-        if (query.call.arguments.any { it.kind == "externalType" })
+        if (query.call.arguments.any { it.containsExternal() })
             return Outcome.Unsupported("native type declaration identity")
         val partial = snapshot.fallback == "dynamic"
         return projection.evaluate(query.call,plan,partial,exactOptional)
