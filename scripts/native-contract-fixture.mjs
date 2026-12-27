@@ -1,0 +1,68 @@
+import {mkdirSync, rmSync, writeFileSync} from "node:fs"
+import {dirname, join} from "node:path"
+import {fileURLToPath} from "node:url"
+import {compileKotlin} from "../lib/kotlin.js"
+import {provision} from "../lib/toolchain.js"
+
+// This fixture deliberately uses arbitrary Kotlin declaration names. Only
+// the type and call annotations link them to an installed JS package.
+export async function nativeContractFixture(dir) {
+  const put=(path,text)=>{
+    const file=join(dir,path)
+    mkdirSync(dirname(file),{recursive:true})
+    writeFileSync(file,typeof text==="string"?text:JSON.stringify(text))
+    return file
+  }
+  const stock=await provision({projection:false,upstreamStdlib:true})
+  const library=async(name,files,libraries=[],freeCompilerArgs=[])=>{
+    const work=join(dir,name)
+    await compileKotlin(files,name,work,work,undefined,undefined,
+      {tools:{...stock,compilerOptions:{freeCompilerArgs}},libraries,kind:"check"})
+    return join(work,"klib",name+".klib")
+  }
+  const annotations=await library("annotations",[fileURLToPath(new URL("../tool/annotations/Annotations.kt",import.meta.url))],
+    [],["-Xir-module-name=dev.kjs:kjs-annotations"])
+  const api=put("original/Api.kt",`@file:JsModule("vue")
+package platform
+external interface Cell<T> { var value: T }
+@JsName("ref") external fun <T> create(value: T): Cell<T>
+`)
+  const src=put("original/Wrap.kt",`package bridge
+import dev.kjs.*
+import kotlin.reflect.KProperty
+
+@KjsInline
+@JsType("vue","Ref","value")
+class Handle<T>(val raw: platform.Cell<T>) {
+    var value: T
+        get() = raw.value
+        set(input) { raw.value = input }
+    operator fun getValue(owner: Any?, p: KProperty<*>) = value
+    operator fun setValue(owner: Any?, p: KProperty<*>, input: T) { value = input }
+}
+
+@JsSignature("typeof import('vue').ref")
+fun <T> wrap(value: T): Handle<T> = Handle(platform.create(value))
+`)
+  const lib=await library("bridge",[api,src],[annotations])
+  rmSync(join(dir,"original"),{recursive:true})
+  return lib
+}
+
+export const nativeProbe=`import bridge.wrap as wrapCell
+import bridge.Handle
+private fun <T> keep(x: T) = x
+fun create() = wrapCell(1)
+fun nested() = wrapCell(create())
+fun once(): Int = nested().value
+fun directNested(): Int = wrapCell(wrapCell(1)).value
+fun identity(): Handle<Int> {
+    val original = create()
+    val again = wrapCell(keep(original))
+    check(again === original)
+    var num by again
+    num++
+    return again
+}
+fun write(cell: Handle<Int>) { cell.value++ }
+`

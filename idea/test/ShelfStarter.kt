@@ -471,6 +471,9 @@ class ShelfStarter : ModernApplicationStarter() {
                     "return stats.today.<caret>" to listOf("count")
                 ))
                 verifyWrites(project, file)
+                val handle = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Native.kt")))
+                val native = readAction { PsiManager.getInstance(project).findFile(handle) as KtFile }
+                verifyNativeView(project,native)
                 check(sync.client === first) { "Unsaved edits restarted the TS service" }
                 withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
                 File(root, ".kjs/verified").writeText("OK")
@@ -1311,6 +1314,25 @@ class ShelfStarter : ModernApplicationStarter() {
                 "dynamic" -> check(problems.none { "TYPE_MISMATCH" in it || "needs TypeScript" in it })
             }
         }
+    }
+
+    private suspend fun verifyNativeView(project: Project, file: KtFile) {
+        val manager = PsiDocumentManager.getInstance(project)
+        val document = readAction { checkNotNull(manager.getDocument(file)) }
+        val source = document.text
+        suspend fun edit(text: String) = withContext(Dispatchers.EDT) {
+            WriteCommandAction.runWriteCommandAction(project) { document.setText(text) }
+            manager.commitDocument(document)
+        }
+        check(errors(file).isEmpty()) { errors(file) }
+        try {
+            edit(source + "\nfun twice(): Int = nested().value.value\nfun wrong(): Handle<Int> = nested().value\n")
+            val diagnostics = errors(file)
+            check(diagnostics.any { "UNRESOLVED_REFERENCE on value" in it }) { diagnostics }
+            check(diagnostics.any { "TYPE_MISMATCH" in it }) { diagnostics }
+            println("[native] unsaved diagnostics $diagnostics")
+        } finally { edit(source) }
+        check(errors(file).isEmpty())
     }
 
     private suspend fun verifyWrites(project: Project, file: KtFile) {
