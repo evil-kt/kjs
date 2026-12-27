@@ -265,6 +265,17 @@ fun invalid() = choose(false)
       sample.devDependencies[pkg.name] = "file:../" + pkg.name.slice(1).replace("/", "-") + "-" + pkg.version + ".tgz"
       writeFileSync(join(project, "package.json"), JSON.stringify(sample, null, 2))
       invoke("npm", ["install", "--no-fund", "--no-audit", "--ignore-scripts", "--package-lock=false"], {cwd:project})
+      if (bindings) {
+        const {npmBindingFixture}=await import("../scripts/npm-binding-fixture.mjs")
+        const {source}=npmBindingFixture((name,data)=>{
+          const dest=join(project,name)
+          mkdirSync(dirname(dest),{recursive:true})
+          writeFileSync(dest,typeof data==="string"?data:JSON.stringify(data))
+        })
+        Object.assign(sample.dependencies,{widgets:"1",format:"1",legacy:"1"})
+        writeFileSync(join(project,"package.json"),JSON.stringify(sample,null,2))
+        writeFileSync(join(project,"src/Npm.kt"),"package widgetsTest\n"+source)
+      }
     }
     if (process.env.KJS_TEST_MISSING==="1") renameSync(join(project,"node_modules/vue"),join(temp,"restore-vue"))
     const guard = join(temp, "guard")
