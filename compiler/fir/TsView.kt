@@ -262,7 +262,7 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
                         val type = when {
                             param.text == nativeList -> param.only.copy(text="ArrayList")
                             fn!=null -> fn.copy(parts=fn.parts.dropLast(1)+TsType("unknown"))
-                            else -> param.only
+                            else -> binding.scalars[param.text]?.type ?: param.only
                         }
                         valueParameter(Name.identifier(param.text),{ variables ->
                             types.bindingType(type, registry, session) { variable ->

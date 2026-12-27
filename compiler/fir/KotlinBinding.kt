@@ -14,6 +14,32 @@ internal fun KotlinBinding.classType(name: String) = ClassId.topLevel(FqName(nam
 // Carry the selected lowering through FIR2IR on the synthetic declaration.
 internal data class InvokeKey(val binding: KotlinBinding) : GeneratedDeclarationKey()
 
+// Number alone could also be a boxed Long. Check each supplied argument
+// after nested generic calls and integer literals have their final types.
+internal fun KotlinBinding.checkScalars(call: FirFunctionCall, report: (FirExpression,String) -> Unit) {
+    if (scalars.isEmpty()) return
+    val arguments = (call.argumentList as? FirResolvedArgumentList)?.mapping ?: return
+    for ((arg,p) in arguments) {
+        val key = p.name.asString()
+        val scalar = scalars[key] ?: continue
+        val input = (arg as? FirNamedArgumentExpression)?.expression ?: arg
+        val raw = input.resolvedType
+        val actual = if (raw is ConeIntegerLiteralType) raw.getApproximatedType() else raw
+        if (actual is ConeDynamicType || actual.hasError()) continue
+        if (scalar.numeric) when (actual.classId?.asSingleFqName()?.asString()) {
+            "kotlin.Int","kotlin.Double","kotlin.Nothing" -> Unit
+            else -> {
+                report(input,"TS2345 Expected an Int or Double for TS number parameter '$key', got $actual")
+                continue
+            }
+        }
+        val value = (input as? FirLiteralExpression)?.value ?: continue
+        if (scalar.values.isNotEmpty() && scalar.values.none {
+                if (value is Number) value.toDouble()==it.text.toDoubleOrNull() else value.toString()==it.text
+            }) report(input,"TS2345 Expected '$key' to be one of " + scalar.values.joinToString { it.text })
+    }
+}
+
 // K2 owns inference and callback context. Reuse the ordinary TS structural
 // checker on its final substitutions, including named arguments and aliases.
 internal fun KotlinBinding.checkArguments(call: FirFunctionCall, session: FirSession,

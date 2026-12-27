@@ -2,6 +2,29 @@ package dev.kjs.query
 
 import java.security.MessageDigest
 
+// The wider Kotlin parameter is confined to these synthetic invocations.
+// Keep the original TS literal domain for the check after K2 inference.
+internal class ScalarInput(val type: TsType, val values: List<TsType>, val numeric: Boolean)
+
+internal fun TsType.scalarInput(): ScalarInput? {
+    val members = if (kind=="union") parts else if (kind=="nullable") listOf(only) else listOf(this)
+    val present = members.filterNot { it.kind=="null" || it.kind=="undefined" }
+    if (present.isEmpty()) return null
+    val numeric = present.all { it.kind=="number" || it.kind=="numeric" }
+    val target = when {
+        numeric -> TsType("kotlin","kotlin.Number")
+        present.all { it.kind=="text" } -> TsType("string")
+        present.all { it.kind=="bool" } -> TsType("boolean")
+        else -> return null
+    }
+    val parameter = when {
+        kind=="nullable" -> copy(parts=listOf(target))
+        present.size!=members.size -> TsType("union", parts=listOf(target)+members.filterNot { it in present })
+        else -> target
+    }
+    return ScalarInput(parameter,present.takeUnless { it.any { v -> v.kind=="number" } }.orEmpty(),numeric)
+}
+
 // The declaration and its module stay in Node. Only a portable callable
 // contract travels with a view. Its implementation is resolved by the
 // consuming environment, never by executing instructions from a KLIB.
@@ -15,6 +38,7 @@ internal data class KotlinBinding(val contract: TsType, private val lowering: Ts
     val generics = contract.parts.firstOrNull { it.kind=="generics" }?.parts.orEmpty()
     val keys = contract.parts.firstOrNull { it.kind=="keys" }?.parts.orEmpty().associate { it.text to it.only.text }
     val parameters = contract.parts.drop(2).dropWhile { it.kind=="keys" || it.kind=="generics" }
+    val scalars by lazy { parameters.mapNotNull { p -> p.only.scalarInput()?.let { p.text to it } }.toMap() }
     val callbacks: Map<String,JsCallbackPolicy>
     val scoped = lowering?.parts?.drop(1)?.any { it[0].text=="context" }==true
 
