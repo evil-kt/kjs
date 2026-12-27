@@ -23,6 +23,14 @@ annotation class JsType(val module: String, val name: String, val valueProperty:
 @Retention(AnnotationRetention.BINARY)
 annotation class JsSignature(val value: String)
 
+/**
+ * Associate a unary projected view with its input. An inverse in the same
+ * family can recover that input's type. This does not alter either JS call.
+ */
+@Target(AnnotationTarget.FUNCTION)
+@Retention(AnnotationRetention.BINARY)
+annotation class JsProjection(val family: String, val restore: Boolean = false)
+
 /** Hide a JS API without changing Kotlin visibility. On a file, opt back
  * in to individual exports with @JsExport. */
 @Target(AnnotationTarget.FILE, AnnotationTarget.CLASS, AnnotationTarget.PROPERTY,

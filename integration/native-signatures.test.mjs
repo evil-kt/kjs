@@ -39,6 +39,22 @@ fun shallowRow() = shallow(State(create()))
 fun cells(): Array<Handle<Int>> = arrayOf(create())
 fun firstCell(items: Array<Handle<Int>>) = items[0]
 fun applyToCell(input: (Handle<Int>)->Int) = input(create())
+class OtherState(val count: Handle<Int>)
+fun restoreView() = unwrap(deep(State(create())))
+fun restoreGeneric(): Handle<Int> {
+    val row = State(create())
+    val view = deep(row)
+    val restored: State = unwrap(keep(view))
+    check(restored === row && unwrap(row) === row)
+    check(unwrap(shallow(row)).count === row.count)
+    val sameShape: OtherState = unwrap(deep(OtherState(create())))
+    val projected: Int = bridge.unrelated(view).count
+    check(sameShape.count.value == projected)
+    val record = dev.kjs.jsObject("count" to row.count)
+    val fromRecord: Handle<Int> = unwrap(deep(record)).count
+    check(fromRecord === row.count)
+    return restored.count
+}
 `)
   const built=await compileProject(app)
   const mod=await import(pathToFileURL(built.js))
@@ -64,9 +80,16 @@ fun applyToCell(input: (Handle<Int>)->Int) = input(create())
   assert.equal(mod.proxyRow().count,1)
   assert.equal(mod.shallowRow().count.value,1)
   assert.equal(mod.rawRow().count.value,1)
+  assert.ok(isRef(mod.restoreView().count))
+  assert.ok(isRef(mod.restoreGeneric()))
   assert.equal(mod.firstCell([first]),first)
   assert.equal(mod.applyToCell(input=>input.value),1)
   const consumer=put("app/use.mts",`import {nested, write, relay, cells, firstCell, readonlyCell, applyToCell, proxyRow, rawRow, shallowRow} from "./dist/${built.js.split(/[\\/]/).pop()}"
+import {restoreView,restoreGeneric} from "./dist/${built.js.split(/[\\/]/).pop()}"
+const original: import("vue").Ref<number> = restoreView().count
+const restored: number = restoreGeneric().value
+// @ts-expect-error the raw field is the original reference
+const badOriginal: number = restoreView().count
 const x = nested()
 const n: number = x.value
 write(x)
@@ -100,12 +123,19 @@ fun wrong(): Handle<Int> = nested().value
 fun twice(): Int = nested().value.value
 fun invalidDeep(): Int = bridge.deep(State(create())).count.value
 fun invalidWrite() { bridge.deep(State(create())).count = 7 }
+fun wrongRaw(): Int = bridge.original(bridge.deep(State(create()))).count
+fun wrongRecord(): Int {
+    val row = dev.kjs.jsObject("count" to create())
+    return bridge.original(bridge.deep(row)).count
+}
 `)
   await assert.rejects(compileProject(app),err=>{
     assert.match(err.message,/Invalid.kt:2:.*(?:mismatch|expected).*Int/)
     assert.match(err.message,/Invalid.kt:3:.*unresolved reference 'value'/i)
     assert.match(err.message,/Invalid.kt:4:.*unresolved reference 'value'/i)
     assert.match(err.message,/Invalid.kt:5:.*(?:reassigned|readonly|immutable)/i)
+    assert.match(err.message,/Invalid.kt:6:.*(?:mismatch|expected).*Int/i)
+    assert.match(err.message,/Invalid.kt:9:.*(?:mismatch|expected).*Int/i)
     return true
   })
 })

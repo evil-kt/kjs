@@ -28,6 +28,7 @@ external interface Cell<T> { var value: T }
 @JsName("ref") external fun <T> create(value: T): Cell<T>
 external fun <T: Any> reactive(target: T): T
 external fun <T: Any> shallowReactive(target: T): T
+@JsName("toRaw") external fun <T> original(input: T): T
 `)
   const src=put("original/Wrap.kt",`package bridge
 import dev.kjs.*
@@ -54,8 +55,13 @@ fun readHandle(input:Int) = ReadHandle(platform.create(input))
 fun <T> wrap(value: T): Handle<T> = Handle(platform.create(value))
 
 @JsSignature("typeof import('vue').reactive")
+@JsProjection("test.proxy")
 fun <T: Any> deep(value: T): T = platform.reactive(value)
 fun <T: Any> shallow(value: T): T = platform.shallowReactive(value)
+@JsProjection("test.proxy", restore = true)
+fun <T> original(value: T): T = platform.original(value)
+@JsProjection("unrelated", restore = true)
+fun <T> unrelated(value: T): T = value
 `)
   const lib=await library("bridge",[api,src],[annotations])
   if (legacy) {
@@ -73,6 +79,7 @@ export const nativeProbe=`import bridge.wrap as wrapCell
 import bridge.Handle
 import bridge.deep
 import bridge.shallow
+import bridge.original as unwrap
 
 class Box<T>(val entry: T)
 class Member(val handle: Handle<Int>) {

@@ -27,6 +27,7 @@ import org.jetbrains.kotlin.fir.expressions.*
 import org.jetbrains.kotlin.fir.expressions.impl.FirResolvedArgumentList
 import org.jetbrains.kotlin.fir.declarations.builder.buildValueParameterCopy
 import org.jetbrains.kotlin.fir.declarations.getAnnotationByClassId
+import org.jetbrains.kotlin.fir.declarations.getBooleanArgument
 import org.jetbrains.kotlin.fir.declarations.getStringArgument
 import org.jetbrains.kotlin.fir.extensions.*
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference
@@ -87,6 +88,20 @@ open class QueryRegistrar() : FirExtensionRegistrar() {
 }
 
 private val signatureId = ClassId.topLevel(FqName("dev.kjs.JsSignature"))
+private val projectionId = ClassId.topLevel(FqName("dev.kjs.JsProjection"))
+
+// Provenance is per expression, never per structural row. Two classes can
+// project to the same fields without having the same original Kotlin type.
+private data class ProjectionSource(val family: String, val original: ConeKotlinType) :
+    ConeAttribute<ProjectionSource>() {
+    override val key get() = ProjectionSource::class
+    override val keepInInferredDeclarationType get() = true
+    override val implementsEquality get() = true
+    override fun union(other: ProjectionSource?) = takeIf { it == other }
+    override fun intersect(other: ProjectionSource?) = takeIf { other == null || it == other }
+    override fun add(other: ProjectionSource?) = other ?: this
+    override fun isSubtypeOf(other: ProjectionSource?) = true
+}
 internal val inferId = ClassId.topLevel(FqName("dev.kjs.jsinfer"))
 
 private fun FirNamedFunctionSymbol.operation(): String? =
@@ -430,6 +445,25 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
         mapping.restore(symbol.fir.returnTypeRef)?.let { restored ->
             return CallReturnType(buildResolvedTypeRef { coneType = restored })
         }
+        var source: ProjectionSource? = null
+        if (symbol.fir.annotations.isNotEmpty() && callInfo.arguments.size == 1 && symbol.valueParameterSymbols.size == 1) {
+            val marker = symbol.resolvedAnnotationsWithArguments.getAnnotationByClassId(projectionId, session)
+            if (marker != null) {
+                val family = with(session) { marker.getStringArgument(Name.identifier("family")) }
+                val arg = callInfo.arguments.single()
+                val input = ((arg as? FirNamedArgumentExpression)?.expression ?: arg).coneTypeOrNull
+                if (!family.isNullOrBlank() && input is ConeClassLikeType && !input.isMarkedNullable && !input.hasError()) {
+                    val previous = input.attributes[ProjectionSource::class]?.takeIf { it.family == family }
+                    if (with(session) { marker.getBooleanArgument(Name.identifier("restore")) } == true) {
+                        // No evidence means ordinary Kotlin inference, including
+                        // the identity operation on an already unwrapped value.
+                        val raw = previous?.original ?: return null
+                        return CallReturnType(buildResolvedTypeRef { coneType = raw })
+                    }
+                    source = previous ?: ProjectionSource(family, input)
+                }
+            }
+        }
         val binding = symbol.binding(session, registrar,callInfo.explicitReceiver?.coneTypeOrNull) ?: return null
         val client = registrar.client(session) ?: return null
         val args = binding.arguments(callInfo.arguments)
@@ -468,7 +502,9 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
             if (input.classId != symbol.resolvedReturnType.classId) return null
         }
         val result = returnType(response.type, args, client.projection) ?: return null
-        return CallReturnType(buildResolvedTypeRef { coneType = result })
+        val view = if (source != null && result !is ConeDynamicType)
+            result.withAttributes(result.attributes.add(source)) else result
+        return CallReturnType(buildResolvedTypeRef { coneType = view })
     }
 
     // Only the candidate owns these specialized parameters. Mutating the
