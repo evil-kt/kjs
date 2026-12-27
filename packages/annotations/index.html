@@ -13,5 +13,12 @@ fun identity(input: dynamic): dynamic = input</pre>
 <p>Excludes a file, class, property, function or constructor from automatic JavaScript export in kjs.
 Kotlin visibility does not change.</p>
 <pre>@JsIgnore fun helper() = 42</pre>
+<h2>KjsInline(boxedInit: Boolean = false)</h2>
+<p>For single-reference wrappers. The kjs linker substitutes the external reference
+and forwards simple accessors. Ordinary Kotlin/JS keeps the class and constructors.
+Annotate the shared abstract carrier too. Use boxedInit only for initialization
+specific to the Kotlin box. Unmarked subclasses keep their boxes.</p>
+<pre>external interface NativeRef&lt;T&gt; { var value: T }
+@KjsInline class Handle&lt;T&gt;(val raw: NativeRef&lt;T&gt;)</pre>
 <p><a href="https://github.com/evil-kt/kjs/tree/master/packages/annotations">Source and usage</a></p>
 </html>

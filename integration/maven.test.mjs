@@ -51,6 +51,9 @@ test("Maven root redirects JS API, runtime and sources to a consumable stock KLI
   const consumer = join(temp(t), "Consumer.kt")
   writeFileSync(consumer, `import dev.kjs.JsSignature
 import dev.kjs.JsIgnore
+import dev.kjs.KjsInline
+external interface NativeRef<T> { var value: T }
+@KjsInline class Handle<T>(val raw: NativeRef<T>)
 @JsSignature("(): { title: string }")
 fun book(): dynamic = js("({title:'KVUE'})")
 @JsIgnore fun title(): String = book().title
