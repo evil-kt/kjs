@@ -107,6 +107,22 @@ class CellHandle<T>(val raw: NativeCell<T>) {
 
 kjs 从解析后的类声明读取模块、导出名和类型实参，记录版本和属性的可写性。`CellHandle<Int>` 的直接 JS 边界使用 `import("sample-lib").Cell<number>`。第三个参数可省略，用于指定一元泛型的载荷属性。映射不继承到普通子类，不给同形对象添加身份，也不提供 JS 构造器。库作者负责提供真实的 npm 类型依赖和匹配的实现。用注解可以跟随 KLIB 传递身份，无需每个消费者另装提供声明映射的插件。
 
+### 外部函数返回的具名引用
+
+如果外部函数直接返回原生引用，或在对象字段中返回这种引用，可以复用同一个类。比如给 Vue 的 `Ref<T>` 声明一个带 `@JsType("vue", "Ref", "value")` 的 `Cell<T>`，然后标记两个桥接函数。
+
+```kotlin
+@dev.kjs.JsSignature("typeof import('vue').toRef", resultType = Cell::class)
+fun propertyRef(row: Any, key: String): dynamic = api.toRef(row, key)
+
+@dev.kjs.JsSignature("typeof import('vue').toRefs", resultType = Cell::class)
+fun propertyRefs(row: Any): dynamic = api.toRefs(row)
+```
+
+`resultType` 用于指向外部函数的 `typeof import` 签名，返回声明为 `dynamic` 或 `jsinfer`。默认模式下，TS 先在当前工程确认导出符号和载荷类型，再由 FIR 恢复对应的一元 Kotlin 类。相同调用在当前环境复用缓存。普通的 `{ value: T }` 不获得引用身份。只读适配器可指定载荷为 `val` 的类，导出 `Readonly<import("vue").Ref<T>>`。此标记只影响类型，库还需在运行时提供相同的访问约束。
+
+若适配器还禁止替换最外层记录的字段，可在指定载荷类的同时使用 `readonlyKeys = true`。字段自身与字段内的载荷分别控制写权限。
+
 ## 可逆的代理视图
 
 对确实能从代理取回原对象的库，可以用同一组名标记一元投影和逆操作。

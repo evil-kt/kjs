@@ -6,6 +6,7 @@ const primitives = new Map([["String", "string"], ["Int", "int"], ["Double", "nu
   ["Boolean", "boolean"], ["Unit", "void"], ["Nothing", "never"], ["Any", "unknown"]])
 
 export function projected([kind, value, fields], rows, owner) {
+  if (kind === "carrier") return [...value, projected(fields, rows, owner)]
   if (kind === "self") return node("shape", owner)
   if (kind === "param") return node("param", value)
   if (kind === "objectBound") return node("object")
@@ -113,7 +114,7 @@ export function checkerCall(compiler, request) {
   }
   const args = request.args.map(t => argument(t, records))
   const target = request.target && argument(request.target,records)
-  const result = compiler.infer(request.name, args, request.signature, request.types?.map(t => argument(t, records)), true,target,request.action)
+  const result = compiler.infer(request.name, args, request.signature, request.types?.map(t => argument(t, records)), true,target,request.action,request.carrier)
   if (result.error) return node("error", result.error, node("path", result.path ?? result.index))
   if (result.sameInput !== undefined) return node("input",String(result.sameInput))
   return projected(result.type, compiler.rows)

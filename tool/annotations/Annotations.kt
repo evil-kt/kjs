@@ -18,10 +18,19 @@ annotation class KjsInline(val boxedInit: Boolean = false)
 @Retention(AnnotationRetention.BINARY)
 annotation class JsType(val module: String, val name: String, val valueProperty: String = "")
 
-/** Inline signatures refine dynamic/jsinfer. A named typeof import contract also opts in typed functions. */
+/**
+ * Inline signatures refine dynamic/jsinfer. A named typeof import contract
+ * also opts in typed functions. For a dynamic result, resultType optionally
+ * supplies the @JsType carrier to use when the TS declaration matches.
+ * A carrier map can additionally forbid replacing its top-level keys.
+ */
 @Target(AnnotationTarget.FUNCTION)
 @Retention(AnnotationRetention.BINARY)
-annotation class JsSignature(val value: String)
+annotation class JsSignature(
+    val value: String,
+    val resultType: kotlin.reflect.KClass<*> = Any::class,
+    val readonlyKeys: Boolean = false
+)
 
 /**
  * Associate a unary projected view with its input. An inverse in the same

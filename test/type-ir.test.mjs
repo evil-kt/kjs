@@ -9,6 +9,24 @@ function snapshot(t, header) {
   t.after(() => checker.dispose())
   return checker
 }
+
+test("native results require the exported declaration and isolate mutable and readonly carriers", t => {
+  const compiler = snapshot(t, "export {}")
+  const row = node("record","",node("var","pages",node("int")))
+  const carrier = (owner,mode) => node("externalType","Ref",node("module","vue"),
+    node("origin",owner,node("v1","value",node(mode))))
+  const writable = carrier("test.Cell","var"), locked = carrier("test.ReadCell","val")
+  const check = (fn,carrier,arg=row) => checkerCall(compiler,{
+    name:"bind",signature:"typeof import('vue')."+fn,carrier:{reference:carrier,readonlyKeys:carrier===locked},
+    args:fn==="toRef"?[arg,node("text","pages")]:[arg],rows:[],types:[]
+  })
+  assert.deepEqual(check("toRef",writable),[...writable,node("int")])
+  assert.deepEqual(check("toRef",locked),[...locked,node("int")])
+  assert.deepEqual(check("toRefs",writable),node("record","",node("var","pages", [...writable,node("int")])))
+  assert.deepEqual(check("toRefs",locked),node("record","",node("val","pages", [...locked,node("int")])))
+  assert.deepEqual(check("reactive",writable,node("record","",node("var","value",node("int")))),
+    node("record","",node("var","value",node("int"))))
+})
 function tags(tree, kind) {
   const [tag, , ...children] = tree
   return [...(tag === kind ? [tree] : []), ...children.flatMap(c => tags(c, kind))]

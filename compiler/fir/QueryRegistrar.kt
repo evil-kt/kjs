@@ -28,6 +28,7 @@ import org.jetbrains.kotlin.fir.expressions.impl.FirResolvedArgumentList
 import org.jetbrains.kotlin.fir.declarations.builder.buildValueParameterCopy
 import org.jetbrains.kotlin.fir.declarations.getAnnotationByClassId
 import org.jetbrains.kotlin.fir.declarations.getBooleanArgument
+import org.jetbrains.kotlin.fir.declarations.getKClassArgument
 import org.jetbrains.kotlin.fir.declarations.getStringArgument
 import org.jetbrains.kotlin.fir.extensions.*
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference
@@ -89,6 +90,16 @@ open class QueryRegistrar() : FirExtensionRegistrar() {
 
 private val signatureId = ClassId.topLevel(FqName("dev.kjs.JsSignature"))
 private val projectionId = ClassId.topLevel(FqName("dev.kjs.JsProjection"))
+
+private fun FirNamedFunctionSymbol.resultCarrier(binding: Binding, session: FirSession): NativeResult? {
+    if (binding.signature?.trimStart()?.startsWith("typeof ") != true ||
+        (resolvedReturnType !is ConeDynamicType && resolvedReturnType.classId != inferId)) return null
+    val marker = resolvedAnnotationsWithArguments.getAnnotationByClassId(signatureId, session) ?: return null
+    val type = with(session) { marker.getKClassArgument(Name.identifier("resultType")) } ?: return null
+    val carrier = type.nativeType(session)?.takeIf { it.property.isNotEmpty() } ?: return null
+    val readonly = with(session) { marker.getBooleanArgument(Name.identifier("readonlyKeys")) } == true
+    return NativeResult(carrier, readonly)
+}
 
 // Provenance is per expression, never per structural row. Two classes can
 // project to the same fields without having the same original Kotlin type.
@@ -351,6 +362,7 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
                 if (args.any { it.coneTypeOrNull?.hasError() == true }) return
                 val client = registrar.client(session) ?: return
                 val response = client.resolve(binding, args,
+                    carrier = symbol.resultCarrier(binding, session),
                     site = expression.source.site(context.containingFile?.path), typeArguments = expression.typeArguments, session=session)
                 when (response) {
                     is Outcome.Invalid -> {
@@ -491,6 +503,7 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
             }
         }
         val response = client.resolve(binding, args, contextual = true,
+            carrier = symbol.resultCarrier(binding, session),
             site = callInfo.callSite.source.site(callInfo.containingFile.sourceFile?.path),
             typeArguments = callInfo.typeArguments, session=session) as? Outcome.Resolved ?: return null
         if (response.type.kind == "context") return contextualize(symbol, response.type, client.projection)
@@ -574,6 +587,7 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
             (call.argumentList as? FirResolvedArgumentList)?.mapping?.replaceAll { _, p -> parameters.getValue(p.name) }
             val client = registrar.client(session)
             val final = client?.resolve(binding, args, site = call.source.site(),
+                carrier = originalSymbol.resultCarrier(binding, session),
                 typeArguments = call.typeArguments, session=session)
             if (final is Outcome.Resolved) {
                 returnType(final.type, args, client.projection)?.let { call.replaceConeTypeOrNull(it) }

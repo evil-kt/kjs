@@ -33,6 +33,7 @@ import bridge.wrap
 import dev.kjs.jsObject
 fun make() = wrap(wrap(2))
 fun record() = jsObject("count" to make())
+fun fields() = bridge.columns(bridge.shallow(jsObject("count" to wrap(2))))
 `)
   await compileProject(relay)
   const binary=join(relay,"dist/relay.klib")
@@ -46,6 +47,7 @@ import bridge.Handle
 import bridge.wrap
 private fun <T> keep(t:T):T = t
 fun expose() = keep(original())
+fun fromField() = keep(provider.fields().count)
 fun delegated():Handle<Int> {
     val handle = record().count
     var n by keep(handle)
@@ -61,7 +63,9 @@ fun delegated():Handle<Int> {
   const built=await compileProject(consumer)
   const api=await import(pathToFileURL(built.js))
   assert.equal(api.expose().value,2)
+  assert.equal(api.fromField().value,2)
   assert.equal(api.delegated().value,3)
   await assert.rejects(compileProject(legacy),/Legacy\.kt:.*nested @JsType.*bridge\.Handle.*bridge\.wrap/)
   assert.match(readFileSync(built.types,"utf8"),/expose\(\): import\("vue"\)\.Ref<number>/)
+  assert.match(readFileSync(built.types,"utf8"),/fromField\(\): import\("vue"\)\.Ref<number>/)
 })

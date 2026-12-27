@@ -414,8 +414,9 @@ internal class Inference(private val endpoint: String?,
         }
     }
     val exactOptional get() = snapshot.exactOptional
-    private val cache = Collections.synchronizedMap(object : LinkedHashMap<TypeCall, Outcome>(128, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TypeCall, Outcome>?) = size > 512
+    private data class RequestKey(val call: TypeCall, val carrier: NativeResult?)
+    private val cache = Collections.synchronizedMap(object : LinkedHashMap<RequestKey, Outcome>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RequestKey, Outcome>?) = size > 512
     })
     private val trace = System.getenv("KJS_INFERENCE_TRACE")?.let(::File)
 
@@ -458,7 +459,7 @@ internal class Inference(private val endpoint: String?,
 
     fun resolve(binding: Binding, args: List<FirExpression>, contextual: Boolean = false,
                 site: CallSite = CallSite(), typeArguments: List<FirTypeProjection> = emptyList(), session: FirSession? = null,
-                pendingReferences: Map<Int,Int> = emptyMap()): Outcome {
+                pendingReferences: Map<Int,Int> = emptyMap(), carrier: NativeResult? = null): Outcome {
         // A method stub retains Kotlin arity but its TS checker receiver is
         // private to the producer. Never query a consumer with that stale ID.
         if (binding.signature == null && projection.isImported(binding.name.substringBefore('.', "")) &&
@@ -474,7 +475,8 @@ internal class Inference(private val endpoint: String?,
                 // the original Kotlin declaration intact for other receivers.
                 val mapped = if (session != null && type != null && !type.isMarkedNullable &&
                     binding.signature?.trimStart()?.startsWith("typeof ") == true)
-                    plainData(type,session,external=true)?.takeIf { it.containsExternal() } else null
+                    plainData(type,session,external=true)?.takeIf { it.containsExternal() ||
+                        (carrier != null && it.kind == "record") } else null
                 val value = mapped ?: projection.argumentType(projection.argument(inner, contextual, binding.signature != null, session))
                 if (arg is FirSpreadArgumentExpression && arg.isSpread && value.isArray &&
                     (binding.dynamicResult || projection.operation(binding.name)!=null)) unary("spread",value[0]) else value
@@ -501,23 +503,28 @@ internal class Inference(private val endpoint: String?,
             try { typed(ref.coneType,session) }
             catch (e: IllegalArgumentException) { return Outcome.Invalid("-1", e.message.orEmpty()) }
         }
-        return resolve(TypeCall(binding, values, types), site)
+        return resolve(TypeCall(binding, values, types), site, carrier)
     }
 
-    fun resolve(call: TypeCall, site: CallSite = CallSite()): Outcome {
+    fun resolve(call: TypeCall, site: CallSite = CallSite(), carrier: NativeResult? = null): Outcome {
         val start = if (trace == null) 0L else System.nanoTime()
         transport.check()
         var route = "cache"
         var why = ""
         val result = try {
-            cache[call] ?: run {
+            val key = RequestKey(call, carrier)
+            cache[key] ?: run {
                 val query = Query(snapshot.environment, call, site)
-                val outcome = if (compare) Outcome.Unsupported("checker comparison") else local(query)
+                val outcome = when {
+                    compare -> Outcome.Unsupported("checker comparison")
+                    carrier != null -> Outcome.Unsupported("native result declaration identity")
+                    else -> local(query)
+                }
                 val answer = if (outcome is Outcome.Unsupported) {
                     route = snapshot.fallback
                     why = outcome.reason
                     when (route) {
-                        "typescript" -> checker(query)
+                        "typescript" -> checker(query, carrier)
                         "dynamic" -> Outcome.Resolved(TsType("dynamic"))
                         else -> Outcome.Invalid(outcome.path, "kjs: " + call.binding.name + " needs TypeScript (" + why +
                             "). typescript.fallback is error")
@@ -530,7 +537,7 @@ internal class Inference(private val endpoint: String?,
                     }
                     outcome
                 }
-                if (answer !is Outcome.Failure) cache[call] = answer
+                if (answer !is Outcome.Failure) cache[key] = answer
                 answer
             }
         } catch (e: InferenceProblem) {
@@ -583,7 +590,7 @@ internal class Inference(private val endpoint: String?,
         return projection.evaluate(query.call,plan,partial,exactOptional)
     }
 
-    private fun checker(query: Query): Outcome {
+    private fun checker(query: Query, carrier: NativeResult?): Outcome {
         val call = query.call
         val operation = projection.operation(call.binding.name)
         if (operation != null && projection.isImported(call.binding.name.substringBefore('.')))
@@ -596,6 +603,10 @@ internal class Inference(private val endpoint: String?,
             val receiver = call.binding.name.substringBefore('.', "")
                 .takeIf { projection.hasDeclaration(it) }?.let { TsType("shape",it) }
             if (receiver != null) append(",\"target\":" + receiver.json())
+            if (carrier != null) {
+                append(",\"carrier\":{\"reference\":" + carrier.carrier.application(emptyList()).json())
+                append(",\"readonlyKeys\":" + carrier.readonlyKeys + "}")
+            }
             if (operation != null) append(",\"action\":" + quote(operation[0].text))
             append(",\"args\":").append(call.arguments.joinToString(",", "[", "]") { it.json() })
             append(",\"types\":").append(call.typeArguments.joinToString(",", "[", "]") { it.json() })
