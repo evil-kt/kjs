@@ -217,7 +217,9 @@ internal fun plainData(type: ConeKotlinType, session: FirSession, external: Bool
         val name = id.asSingleFqName().asString()
         val storage = t.nativeCollectionName(session)
         val native = if (external) t.nativeType(session) else null
-        val result = if (native != null) {
+        val result = if (t.binaryName(session) != null) {
+            return typed(t,session)
+        } else if (native != null) {
             native.application(t.typeArguments.map { arg ->
                 val item = arg.type ?: return null
                 if (item is ConeTypeVariableType || item is ConeTypeParameterType) TsType("unknown")
@@ -336,7 +338,8 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
                 TsType("function", parts = type.typeArguments.map { typed(it.type,session) })
             name?.startsWith("kotlin.Function") == true && name.removePrefix("kotlin.Function").toIntOrNull() != null ->
                 TsType("function", parts = type.typeArguments.map { typed(it.type,session) })
-            session != null && type != null -> plainData(type,session) ?: throw UnmappedType(type)
+            session != null && type != null -> type.binaryName(session)?.let { TsType("binary",it) }
+                ?: plainData(type,session) ?: throw UnmappedType(type)
             else -> throw UnmappedType(type)
         }
     }
@@ -504,7 +507,13 @@ internal class Inference(private val endpoint: String?,
             try { typed(ref.coneType,session) }
             catch (e: IllegalArgumentException) { return Outcome.Invalid("-1", e.message.orEmpty()) }
         }
-        return resolve(TypeCall(binding, values, types), site, carrier)
+        val result = resolve(TypeCall(binding, values, types), site, carrier)
+        if (session != null && result is Outcome.Resolved) {
+            session.tsTypesOrNull()?.missingBinary(result.type,projection)?.let {
+                return Outcome.Invalid("-1","Kotlin declaration for $it requires the DOM platform library")
+            }
+        }
+        return result
     }
 
     fun resolve(call: TypeCall, site: CallSite = CallSite(), carrier: NativeResult? = null): Outcome {

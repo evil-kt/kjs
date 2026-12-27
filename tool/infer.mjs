@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { join } from "node:path"
 import ts from "typescript"
 import { kotlinResolution } from "./typescript.mjs"
-import { containerNames, collectionNames, declarationPlan, nativeCollection, nativeContainer, node, readOnly } from "./type-ir.mjs"
+import { binaryNames, nativeBinary, containerNames, collectionNames, declarationPlan, nativeCollection, nativeContainer, node, readOnly } from "./type-ir.mjs"
 import { ScriptSnapshots } from "./snapshots.mjs"
 import { projected } from "./type-wire.mjs"
 
@@ -65,6 +65,12 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
     return ["self"]
   }
   const flags = t.flags
+  const binary=nativeBinary(t.symbol)
+  if (binary) {
+    if (checker.getTypeArguments(t)[0]?.symbol?.name==="SharedArrayBuffer")
+      throw Error("Kotlin binary views require an ArrayBuffer")
+    return ["binary",binary]
+  }
   if (options.binding) {
     if (flags & ts.TypeFlags.TypeParameter) return ["param", t.symbol.name]
     if (flags & ts.TypeFlags.NonPrimitive) return ["objectBound"]
@@ -431,7 +437,10 @@ function buildCall(name, args, rows, signature, typeArgs = [], receiver, action)
     const { type } = value
     const row = rows.get(type)
     let text
-    if (type === "externalType") {
+    if (type === "binary") {
+      if (!binaryNames.has(value.name)) throw Error("Invalid binary platform type")
+      text = value.name==="ArrayBuffer" ? value.name : value.name+"<ArrayBuffer>"
+    } else if (type === "externalType") {
       if (!identifier.test(value.name) || !/^(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*(?:\/[\w~-][\w.~-]*)*$/.test(value.module))
         throw Error("Invalid external type reference")
       text = "import("+JSON.stringify(value.module)+")."+value.name

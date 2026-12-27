@@ -2,6 +2,30 @@
 
 [同步迭代和 KMP 集合](interop-round.md#同步迭代与-kmp-集合)说明 JS 游标、提前退出、集合实例共享和显式适配。
 
+## 平台二进制类型
+
+浏览器工程中可以把 `org.khronos.webgl.Uint8Array` 直接传给 TS 函数或 `jsObject`。视图、偏移量和底层缓冲区都沿用原始 JS 值。
+
+```kotlin
+fun options(bytes: org.khronos.webgl.Uint8Array) =
+    dev.kjs.jsObject("bytes" to bytes.subarray(1, 4), "buffer" to bytes.buffer)
+```
+
+首批类型包括 `ArrayBuffer`、`DataView`、`Int8Array`、`Uint8Array`、`Uint8ClampedArray`、`Int16Array`、`Uint16Array`、`Int32Array`、`Uint32Array`、`Float32Array` 和 `Float64Array`。Kotlin 侧需要对应的外部库声明，TS 侧识别标准库符号。对外签名将视图的缓冲区限定为 `ArrayBuffer`。没有为 `SharedArrayBuffer`、BigInt 视图或 Node 的 `Buffer` 建立等价关系。
+
+浏览器平台包含 Kotlin DOM 依赖。Node 和只启用 Kotlin + ES 的工程虽可在 TS 中使用这些类型，默认没有相应的 Kotlin 声明。消费缺少声明的返回值时会在调用处报告缺库。见[二进制类型集成测试](../integration/binary-views.test.mjs)。
+
+### 其他平台类型的范围
+
+下表记录 kjs 双向类型映射的范围。已有 Kotlin 库声明或按需 TS 模块投影可以单独使用，两侧的声明身份仍需逐项核验。
+
+| 后续批次 | 类型 | 当前范围 |
+| --- | --- | --- |
+| 浏览器交互 | DOM 事件、Fetch、Headers、RequestInit | 可使用平台声明或 TS 投影。还需统一回调接收者、请求初始化对象和可选字段。 |
+| 浏览器数据 | Blob、File、FormData、URL | 尚无专用双向映射。需区分浏览器对象与 Node 中同名的接口。 |
+| ES 内建对象 | Date、RegExp | Kotlin/JS 已提供 API，kjs 尚未统一 TS 参数、返回值及声明导出。 |
+| Web Crypto | Crypto、SubtleCrypto、CryptoKey | 本轮仅覆盖通用二进制参数，其他接口与算法参数记录仍按原有声明处理。 |
+
 ## 运行时选择
 
 Kotlin 2.5.0 的 ES2015 和 ES2020 ESM 输出统一使用 `@evil-kt/stdlib` 提供的 `kjs-js-collections-v2`。按文件和按模块输出的业务代码使用同一组构造器。Kotlin 2.4.21 和 ES5 继续使用上游实现。没有 `kotlin` 平台时不注入标准库。
