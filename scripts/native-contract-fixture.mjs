@@ -43,6 +43,13 @@ class Handle<T>(val raw: platform.Cell<T>) {
     operator fun setValue(owner: Any?, p: KProperty<*>, input: T) { value = input }
 }
 
+@KjsInline
+@JsType("vue","Ref","value")
+class ReadHandle<T>(val raw: platform.Cell<T>) {
+    val value: T get() = raw.value
+}
+fun readHandle(input:Int) = ReadHandle(platform.create(input))
+
 @JsSignature("typeof import('vue').ref")
 fun <T> wrap(value: T): Handle<T> = Handle(platform.create(value))
 

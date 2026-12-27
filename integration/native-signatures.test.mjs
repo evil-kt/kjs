@@ -30,7 +30,16 @@ test("native signatures keep Kotlin delegates and reuse the existing reference t
   copyFileSync(lib,join(libs,"bridge.klib"))
   for (const pkg of ["vue","@vue"])
     symlinkSync(fileURLToPath(new URL("../node_modules/"+pkg,import.meta.url)),join(app,"node_modules",pkg),"junction")
-  put("app/src/Probe.kt",nativeProbe)
+  put("app/src/Probe.kt",nativeProbe+`
+fun <T> relay(cell: Handle<T>): Handle<T> = cell
+fun readonlyCell() = bridge.readHandle(4)
+fun proxyRow() = deep(State(create()))
+fun rawRow() = State(create())
+fun shallowRow() = shallow(State(create()))
+fun cells(): Array<Handle<Int>> = arrayOf(create())
+fun firstCell(items: Array<Handle<Int>>) = items[0]
+fun applyToCell(input: (Handle<Int>)->Int) = input(create())
+`)
   const built=await compileProject(app)
   const mod=await import(pathToFileURL(built.js))
   assert.equal(mod.once(),1)
@@ -49,10 +58,37 @@ test("native signatures keep Kotlin delegates and reuse the existing reference t
   assert.equal(mod.nested().value,1)
   const dts=readFileSync(built.types,"utf8")
   assert.match(dts,/nested\(\): import\("vue"\)\.Ref<number>/)
-  const consumer=put("app/use.mts",`import {nested, write} from "./dist/${built.js.split(/[\\/]/).pop()}"
+  assert.doesNotMatch(dts,/\/\*\s*(?:Read)?Handle\b|class (?:Read)?Handle\b/)
+  assert.equal(mod.relay(first),first)
+  assert.equal(mod.readonlyCell().value,4)
+  assert.equal(mod.proxyRow().count,1)
+  assert.equal(mod.shallowRow().count.value,1)
+  assert.equal(mod.rawRow().count.value,1)
+  assert.equal(mod.firstCell([first]),first)
+  assert.equal(mod.applyToCell(input=>input.value),1)
+  const consumer=put("app/use.mts",`import {nested, write, relay, cells, firstCell, readonlyCell, applyToCell, proxyRow, rawRow, shallowRow} from "./dist/${built.js.split(/[\\/]/).pop()}"
 const x = nested()
 const n: number = x.value
 write(x)
+const a: number = relay(x).value
+const b: number = firstCell(cells()).value
+const r: number = readonlyCell().value
+const deepRead: number = proxyRow().count
+const direct: number = rawRow().count.value
+const shallowRead: number = shallowRow().count.value
+// @ts-expect-error already unwrapped on a deep proxy
+proxyRow().count.value
+// @ts-expect-error Kotlin val remains read-only
+proxyRow().count = 4
+applyToCell(ref => ref.value + 1)
+// @ts-expect-error read-only payload
+readonlyCell().value = 10
+// @ts-expect-error wrong generic payload
+const wrong: string = relay(x).value
+// @ts-expect-error nested array element
+cells()[0].value = "bad"
+// @ts-expect-error wrong callback parameter
+applyToCell((n: string) => n.length)
 // @ts-expect-error native Ref has only one value layer
 x.value.value
 `)
