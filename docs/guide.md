@@ -32,9 +32,9 @@ npm run preview
 
 [跨包互操作和运行时说明](interop-round.md)涵盖双向引用、文件级导出、结构重载、同步迭代和共享运行时检查。
 
-[0.0.4](https://github.com/evil-kt/kjs/releases/tag/v0.0.4) 提供可独立安装的 IDEA 2026.3（263.*）插件。在仓库运行 `npm run pack:idea:installed` 会生成正式插件 ZIP 与打包书架。
+[GitHub Releases](https://github.com/evil-kt/kjs/releases) 提供可独立安装的 IDEA 2026.3（263.*）插件。在仓库运行 `npm run pack:idea:installed` 会生成正式插件 ZIP 与打包书架。
 
-1. 在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `release/kjs-idea-0.0.4.zip`，按提示重启。
+1. 在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `release/kjs-idea-0.0.5.zip`，按提示重启。
 2. 解压 `release/kvue-idea-starter.tar.gz`，进入 `kvue-idea`，运行 `npm ci`。如果跳过了安装脚本或需要补充工具链缓存，执行 `npm run setup`。
 3. 通过 **File → Open** 打开应用目录。无需预先生成 `.idea`、运行 Vite 或执行 `kjs idea`。只信任你认可的项目，插件会使用项目自己的 Node 程序与 KSP 处理器。
 4. 等待第一次 KSP 生成和 IDEA 索引完成。在 `Shelf.kt` 的 `select(arrayOf("key"))` 回调内输入 `book.`，应只看到 `key`。将参数改为 `arrayOf("key", "title")`，会多出 `title`。访问 `book.author` 应报错，把 `author` 加到所选字段后即可解析。
@@ -159,7 +159,7 @@ kjs 不执行整程序 DCE，使用 Rolldown 连接本地 TS/JS 时也关闭 Tre
 
 ## kotlin.json 工程配置
 
-运行 `npm run test:npm`，把 `release/npm/` 中验证过的压缩包复制到目标项目后执行 `npm install -D ./evil-kt-kjs-0.0.4.tgz`。npm 直接安装到工程时，安装脚本会读取已有配置并预取工具链，首次使用默认写入 `"platform": ["kotlin", "es"]` 和编译器版本。可通过 `KJS_PLATFORM=browser KJS_KOTLIN_VERSION=2.5.0 npm install -D ./evil-kt-kjs-0.0.4.tgz` 指定初始值。安装脚本不覆盖已有文件。禁用安装脚本、使用工作区提升或预取失败时，可显式执行以下命令。
+运行 `npm run test:npm`，把 `release/npm/` 中验证过的压缩包复制到目标项目后执行 `npm install -D ./evil-kt-kjs-0.0.5.tgz`。npm 直接安装到工程时，安装脚本会读取已有配置并预取工具链，首次使用默认写入 `"platform": ["kotlin", "es"]` 和编译器版本。可通过 `KJS_PLATFORM=browser KJS_KOTLIN_VERSION=2.5.0 npm install -D ./evil-kt-kjs-0.0.5.tgz` 指定初始值。安装脚本不覆盖已有文件。禁用安装脚本、使用工作区提升或预取失败时，可显式执行以下命令。
 
 ```sh
 npx kjs init --platform browser --kotlin-version 2.5.0
@@ -390,9 +390,9 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 | `npm run test:fir` | 从同一份 Kotlin 源码独立构建两次，对照常驻 FIR 与常规增量编译，覆盖跨文件调用、类型错误和恢复 |
 | `npm run test:coroutines` | 验证协程与 TS 双向调用、跨包声明、Vite 和可选包的生命周期 |
 | `npm run test:idea:coroutines` | 在真实 IDEA 中验证等待、回调推断、补全和诊断 |
-| `npm run pack:coroutines` | 生成独立的 `release/evil-kt-coroutines-0.0.4-1.10.2.tgz` |
+| `npm run pack:coroutines` | 生成独立的 `release/evil-kt-coroutines-0.0.5-1.10.2.tgz` |
 | `npm run test:idea:installed` | 在独立插件目录安装生产 ZIP，直接打开仓外书架并验证 K2、导航和依赖变化 |
-| `npm run build:idea` | 生成 `release/kjs-idea-0.0.4.zip`。可以从磁盘安装，或使用 `npx kjs idea` 隔离运行 |
+| `npm run build:idea` | 生成 `release/kjs-idea-0.0.5.zip`。可以从磁盘安装，或使用 `npx kjs idea` 隔离运行 |
 | `npm run idea:shelf` | 在隔离 IDEA 中打开书架源码 |
 | `npm run idea:references` | 打开 Kotlin、JS、TS 与 Vue 的属性重构示例 |
 | `npm run test:idea:references` | 在临时项目验证原生导航、查找、重命名、撤销与重做 |
@@ -402,6 +402,6 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 | `npm run pack:references` | 生成可独立安装的 `release/idea-references-starter.tar.gz` |
 | `npm run test:idea:shelf` | 在仓库外安装打包后的 npm 依赖，在禁用 Gradle 的真实 IDEA 中打开清单，执行工程模型、诊断、补全和反向 TS 检查 |
 | `npm run pack:kvue` | 生成 `examples/kvue-vite/vendor/icecreamqaq-kvue-0.0.2.tgz` |
-| `npm run pack:starter` | 生成 `release/evil-kt-kjs-0.0.4.tgz` 和 `release/kvue-vite-starter.tar.gz` |
+| `npm run pack:starter` | 生成 `release/evil-kt-kjs-0.0.5.tgz` 和 `release/kvue-vite-starter.tar.gz` |
 
 [早期实验](../EXPERIMENTS.md)保留了静态转换、CLI FIR 和旧版 IDEA 补全实验。之前的 Gradle 工程仅保留作历史参考。上面的新插件、书架导入、验收和应用构建均可独立运行。

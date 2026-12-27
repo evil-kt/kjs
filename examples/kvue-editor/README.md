@@ -4,10 +4,10 @@
 
 ## 安装
 
-1. 打开 **Settings → Plugins → ⚙ → Install Plugin from Disk**，选择 `kjs-idea-0.0.4.zip`，按 IDEA 提示重启。
+1. 打开 **Settings → Plugins → ⚙ → Install Plugin from Disk**，选择 `kjs-idea-0.0.5.zip`，按 IDEA 提示重启。
 2. 在解压后的书架目录执行 `npm ci`。若安装脚本被禁用或缺少工具链缓存，再运行 `npm run setup`。首次准备可能需要联网。
 3. 在 **File → Open** 选择包含 `kotlin.json` 和 `package.json` 的目录。只信任认可的工程，导入时会执行项目的 Node 插件和 KSP 处理器。
-4. 索引完成后，状态栏显示 `kjs 0.0.4 · shelf`。点击查看项目实际使用的 CLI、Node 和依赖。若出现缺少依赖的提示，在安装完成后可通过 **Tools → Sync kjs Project** 重试。
+4. 索引完成后，状态栏显示 `kjs 0.0.5 · shelf`。点击查看项目实际使用的 CLI、Node 和依赖。若出现缺少依赖的提示，在安装完成后可通过 **Tools → Sync kjs Project** 重试。
 
 `kvue-idea` 候选示例在 `vendor/` 中附带本地 kjs、KVUE 和匹配的标准库，便于公开发版前验证。普通应用仍由 kjs 管理标准库。无需执行 `kjs idea` 或启动 Vite。旧的 `kvue-stock-idea` 示例保留隔离启动命令 `npm run idea`。
 

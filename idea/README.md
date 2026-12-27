@@ -4,7 +4,7 @@
 
 使用 IntelliJ IDEA 2026.3（263 系列）及自带的 Kotlin、Java 插件。TypeScript 编辑体验和项目 Node 解释器选择需要启用 JavaScript 插件。要求本地 Node.js 22.14+。
 
-1. 从 [GitHub Releases](https://github.com/evil-kt/kjs/releases/tag/v0.0.4) 下载 ZIP 和同名的 `.sha256` 校验文件。在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `kjs-idea-0.0.4.zip`，按提示重启。开发者可以在仓库中运行 `npm run build:idea` 生成 ZIP。
+1. 从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 下载 ZIP 和同名的 `.sha256` 校验文件。在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `kjs-idea-0.0.5.zip`，按提示重启。开发者可以在仓库中运行 `npm run build:idea` 生成 ZIP。
 2. 在工程安装依赖。示例可执行 `npm ci`，若跳过安装脚本或没有工具链缓存，再执行 `npm run setup`。
 3. **File → Open** 直接选择包含 `package.json` 和 `kotlin.json` 的目录。仅信任你认可的工程。无需启动 Vite、Gradle 或 `kjs idea`。
 4. 检查状态栏的 `kjs 版本 · 环境`。悬停查看 Kotlin 版本、库和处理器数量。单环境工程点击可看 CLI 安装目录和 Node 路径。重叠环境点击可切换分析环境。
@@ -12,6 +12,42 @@
 插件在工程受信任后解析本地或上层工作区 `node_modules` 中实际安装的 `@evil-kt/kjs`，只使用工程声明的依赖。Node 依次取自显式 `KJS_NODE`、IDEA 配置的本地解释器和 PATH。CLI 负责读取 npm 包、执行配置启用的 KSP 处理器并启动项目的 TypeScript 推断服务。IDEA 索引 KLIB 和生成源码。外部插件可用 `trustedPlugins` 筛选。
 
 ### 版本与兼容性
+
+**同版发布，按兼容性使用。** 发布流程要求 CLI 和插件 ZIP 的版本号一致。工程导入时允许版本号不同。兼容时不弹更新提示，也不会自动安装插件、降级 CLI 或改写工程依赖。
+
+0.0.5 使用桥协议 2。已发布的 0.0.4 插件只接受协议 1，遇到新工程会提示 `Unsupported IDEA bridge ... (protocol 2)`，首次迁移需要更新插件。0.0.5 插件仍可打开协议 1 工程。
+
+| 情况 | IDEA 行为 | 可选操作 |
+| --- | --- | --- |
+| 兼容 | 正常加载项目实现，悬停状态栏可核对插件和 CLI 版本 | 可保留当前插件 |
+| 缺少可选能力 | 显示警告，保留 Kotlin 补全、类型检查和其他已支持功能 | 查看详情、下载配套插件或忽略当前版本的同一组缺失能力 |
+| 低于最低版本、桥协议或语言 ABI、类型 IR 不匹配、缺少必需能力 | 显示错误和具体原因，清除该项目的旧模型。其他项目和独立 CLI 不受影响 | 查看详情、更新插件或更换项目依赖，然后重新同步 |
+
+忽略设置按工程、项目 kjs 版本、宿主版本和缺失能力集合保存。核心错误始终显示。若有可确定的较新稳定版，下载按钮打开对应 GitHub Release 的 ZIP。开发版本或无法判断对应版本时打开发布列表。所有下载均需用户点击，安装仍由用户确认。
+
+#### 协议 2
+
+```json
+{
+  "kjsIdea": {
+    "protocol": 2,
+    "language": 1,
+    "typeIR": "kjs-ts-3",
+    "minPluginVersion": "0.0.5",
+    "capabilities": {
+      "required": [
+        "project-language-runtime"
+      ],
+      "optional": [
+        "live-typescript",
+        "cross-language-rename"
+      ]
+    }
+  }
+}
+```
+
+启动项目代码前先检查最低版本、协议、语言 ABI、类型 IR 和必需能力。宿主把可用能力传给 Node，核对返回的能力交集和完整声明。版本比较按数字分段，例如 0.0.10 高于 0.0.9。未保存的 Kotlin 导出同步到 TS 需要启用 JavaScript 插件。跨语言重命名不可用时，仍可查找引用，存在外部引用的改名会被拦下以避免漏改。
 
 一个 IDEA 实例可以同时打开安装了不同 kjs 版本的项目。选择依据是各项目实际安装的包，`package.json` 里的版本范围只负责依赖解析。IDEA 不会为了打开工程自动下载缺失的版本。插件监听包清单、锁文件及语言 JAR 的变化。若安装器没有触发文件系统事件，可使用 **Tools → Sync kjs Project**。
 
@@ -36,7 +72,7 @@
 
 `npm run test:idea:language` 在隔离实例中同时打开两个真实 npm 工程。测试临时编译一份过滤下划线字段的变体，验证同一 Kotlin 源码的补全、未保存诊断、同版本替换、跨版本替换、损坏及不兼容恢复和项目关闭。测试变体仅用于验证加载路径。还可用 `npm run test:idea:installed` 检查书架、生成声明和导航。
 
-仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.4.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。该示例额外携带匹配的本地标准库，方便离线验证。
+仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.5.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。该示例额外携带匹配的本地标准库，方便离线验证。
 
 仍可运行 `npx kjs idea` 启动隔离实例。此方式默认读取 `~/Applications/IntelliJ IDEA.app/Contents`，可通过 `IDEA_HOME` 指定其他目录。旧参数 `--stock` 仍可用。独立 ZIP 安装无需指定 IDEA 路径。
 
