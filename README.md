@@ -21,7 +21,7 @@ npx kjs --version
 
 支持在 pnpm 和 Bun 的隔离工作区共享运行时。IDEA 可在状态栏切换重叠源码的分析环境，从 Kotlin 导入或调用点跳到 npm 声明或包内映射源码。用 `npx kjs why 'vue#Ref'` 可在终端查看声明位置。详见[工作区](docs/shared-stdlib.md#工作区)和[IDEA 导航](idea/README.md#npm-声明导航)。
 
-[安装与最小项目](docs/npm.md) · [npm 构建和发布](docs/npm-release.md)
+[安装与最小项目](docs/npm.md) · [npm 构建和发布](docs/npm-release.md) · [KMP 注解包](packages/annotations/README.md) · [Maven Central 发布](docs/maven-release.md)
 
 ## 运行示例
 

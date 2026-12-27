@@ -58,6 +58,10 @@ val page: Int = book.info.page
 
 `@JsIgnore` 控制 kjs 编译当前模块时的自动 JS 导出。它不改变 Kotlin 可见性，也不会撤回其他工具已发布的 JS 导出。两个注解均保留 `dev.kjs` 包名和 `BINARY` 保留策略。`jsinfer`、`@JsView`、内部导出标记和运行时函数留在 kjs。
 
+## 构建与发布
+
+`npm run test:maven` 在 Node 下制包并执行本地验收。见[制包、签名和 Central 发布流程](../../docs/maven-release.md)。
+
 ## 验证
 
 在仓库根目录执行 `npm run build:cli && node --test integration/annotations.test.mjs`。[回归用例](../../integration/annotations.test.mjs)用普通 Kotlin/JS 编译器生成无投影索引的上游 KLIB，分别检查内置注解和显式注解依赖、嵌套属性、泛型传递、错键、同名重载、导出声明和执行结果。
