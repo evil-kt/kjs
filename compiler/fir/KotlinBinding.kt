@@ -1,3 +1,4 @@
+@file:OptIn(org.jetbrains.kotlin.fir.symbols.SymbolInternals::class)
 package dev.kjs.query
 
 import org.jetbrains.kotlin.GeneratedDeclarationKey
@@ -10,12 +11,56 @@ import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirNamedFunctionSymbol
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.psi
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 
 internal fun KotlinBinding.classType(name: String) = ClassId.topLevel(FqName(name)).constructClassLikeType(emptyArray(),false)
 
 // Different providers or signatures can have the same erased Kotlin type.
 // Carry the selected lowering through FIR2IR on the synthetic declaration.
 internal data class InvokeKey(val binding: KotlinBinding) : GeneratedDeclarationKey()
+
+// Follow stable value aliases for diagnostics only. Never duplicate evaluation,
+// inspect a delegated getter, or infer identity from a generic signature alone.
+private fun FirExpression.inputOrigin(): FirExpression {
+    var current=this
+    repeat(12) {
+        val expression=current
+        current=when(expression) {
+            is FirNamedArgumentExpression -> expression.expression
+            is FirPropertyAccessExpression -> {
+                val property=expression.propertySymbol()?.fir ?: return expression
+                if (!property.isVal || !property.isLocal || property.delegate!=null) return expression
+                property.initializer ?: return expression
+            }
+            is FirFunctionCall -> {
+                val fn=(expression.calleeReference as? FirResolvedNamedReference)?.resolvedSymbol as? FirNamedFunctionSymbol
+                    ?: return expression
+                if(!fn.fir.origin.fromSource || fn.typeParameterSymbols.size!=1) return expression
+                val parameter=fn.valueParameterSymbols.singleOrNull() ?: return expression
+                val source=fn.fir.source?.psi as? KtNamedFunction
+                if(source!=null) {
+                    // IDE sessions can leave an unrelated declaration's body lazy.
+                    // An exact expression body consisting of its only parameter
+                    // proves identity without resolving the file recursively.
+                    val name=(source.bodyExpression as? KtNameReferenceExpression)?.getReferencedName()
+                        ?: return expression
+                    if(source.hasBlockBody() || source.valueParameters.singleOrNull()?.name!=name) return expression
+                } else {
+                    val body=fn.fir.body ?: return expression
+                    if (body is FirLazyBlock) return expression
+                    val result=(body.statements.singleOrNull() as? FirReturnExpression)?.result
+                    val ref=(result as? FirPropertyAccessExpression)?.calleeReference as? FirResolvedNamedReference
+                    if(ref?.resolvedSymbol!==parameter) return expression
+                }
+                expression.argumentList.arguments.singleOrNull() ?: return expression
+            }
+            else -> return expression
+        }
+    }
+    return current
+}
 
 // Number alone could also be a boxed Long. Check each supplied argument
 // after nested generic calls and integer literals have their final types.
@@ -43,55 +88,81 @@ internal fun KotlinBinding.checkScalars(call: FirFunctionCall, session: FirSessi
         val scalar = scalars[key] ?: continue
         val supplied = (arg as? FirNamedArgumentExpression)?.expression ?: arg
         val box = inputBox?.takeIf { key in boxed }
-        val input = if (box != null && supplied.resolvedType.classId?.asSingleFqName()?.asString()==box.text) {
-            val factory = supplied as? FirFunctionCall
+        val optional = parameters.any { it.text==key && it.kind=="optional" }
+        val origin = if (box==null) supplied else supplied.inputOrigin()
+        if (optional && origin.isUndefined()) continue
+        val classifier = origin.resolvedType.classId?.asSingleFqName()?.asString()
+        if (box!=null && classifier!=null && classifier==box.parts.getOrNull(1)?.text) continue
+        var payload: ConeKotlinType? = null
+        val input = if (box!=null && classifier==box.text) {
+            val factory = origin as? FirFunctionCall
             val fn = (factory?.calleeReference as? FirResolvedNamedReference)?.resolvedSymbol as? FirNamedFunctionSymbol
             val value = factory?.argumentList?.arguments?.singleOrNull()
-            if (fn?.callableId?.asSingleFqName()?.asString()!=box.only.text || value==null) {
-                report(supplied,"Expected an explicit '" + box.only.text + "' for '$key'")
-                continue
+            if (fn?.callableId?.asSingleFqName()?.asString()==box[0].text && value!=null) {
+                value.inputOrigin()
+            } else {
+                val type=origin.resolvedType
+                payload=type.typeArguments.singleOrNull()?.type
+                if(type.isMarkedNullable || payload==null) {
+                    report(supplied,"Cannot determine wrapped value for '$key'")
+                    continue
+                }
+                supplied
             }
-            (value as? FirNamedArgumentExpression)?.expression ?: value
         } else supplied
-        val raw = input.resolvedType
+        // Report at this call even when the evidence came from a different declaration.
+        val location = if (origin===supplied) input else supplied
+        val raw = payload ?: input.resolvedType
         val actual = if (raw is ConeIntegerLiteralType) raw.getApproximatedType() else raw
         if (actual is ConeDynamicType || actual.hasError()) continue
         val domain = scalar.domain
         if (domain != null) {
-            val optional = parameters.any { it.text==key && it.kind=="optional" }
             if (optional && input.isUndefined()) continue
+            if (payload!=null) {
+                val problem=try {
+                    if(client==null) "Missing TS checker" else client.checkWriteType(typed(actual,session),domain)
+                } catch(e:IllegalArgumentException) { e.message ?: "Unknown wrapped value" }
+                if(problem!=null) report(supplied,"TS2345 Invalid '$key': "+problem.removePrefix("TS2322 "))
+                continue
+            }
             // Kotlin approximates "x ?: undefined" as X?. In JS the null
             // branch becomes undefined. Check the original non-null values
             // without allowing explicit null at this call boundary.
             val present = (input as? FirElvisExpression)?.takeIf { optional && it.rhs.isUndefined() }?.lhs
             val expected = if (present == null) domain else unary("nullable",domain)
-            if (client == null) report(input,"Missing TS checker for '$key'")
+            if (client == null) report(location,"Missing TS checker for '$key'")
             else client.checkWrite(present ?: input,expected,session)?.let {
-                report(input,"TS2345 Invalid '$key': " + it.removePrefix("TS2322 "))
+                report(location,"TS2345 Invalid '$key': " + it.removePrefix("TS2322 "))
             }
             continue
         }
         if (box!=null && !scalar.numeric) {
             val expected = parameters.first { it.text==key }.only
             val nullable = expected.parts.any { it.kind=="null" }
-            if (input is FirLiteralExpression && input.value==null && nullable) continue
+            if (optional && input.isUndefined()) continue
+            if (nullable && actual.classId==org.jetbrains.kotlin.name.StandardClassIds.Nothing && actual.isMarkedNullable) continue
             val target = if (scalar.values.firstOrNull()?.kind=="bool") "kotlin.Boolean" else "kotlin.String"
             if (actual.classId?.asSingleFqName()?.asString()!=target || actual.isMarkedNullable && !nullable) {
-                report(input,"TS2345 Expected $target for '$key', got $actual")
+                report(location,"TS2345 Expected $target for '$key', got $actual")
                 continue
             }
+        }
+        if (scalar.numeric && box!=null && actual.isMarkedNullable && !input.isUndefined() &&
+            parameters.first { it.text==key }.only.parts.none { it.kind=="null" }) {
+            report(location,"TS2345 Expected a non-null number for '$key'")
+            continue
         }
         if (scalar.numeric) when (actual.classId?.asSingleFqName()?.asString()) {
             "kotlin.Int","kotlin.Double","kotlin.Nothing" -> Unit
             else -> {
-                report(input,"TS2345 Expected an Int or Double for TS number parameter '$key', got $actual")
+                report(location,"TS2345 Expected an Int or Double for TS number parameter '$key', got $actual")
                 continue
             }
         }
         val value = (input as? FirLiteralExpression)?.value ?: continue
         if (scalar.values.isNotEmpty() && scalar.values.none {
                 if (value is Number) value.toDouble()==it.text.toDoubleOrNull() else value.toString()==it.text
-            }) report(input,"TS2345 Expected '$key' to be one of " + scalar.values.joinToString { it.text })
+            }) report(location,"TS2345 Expected '$key' to be one of " + scalar.values.joinToString { it.text })
     }
 }
 

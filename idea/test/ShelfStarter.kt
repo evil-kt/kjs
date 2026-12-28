@@ -768,6 +768,19 @@ class ShelfStarter : ModernApplicationStarter() {
             val entry=psi.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedDeclaration>().single { it.name=="Badge" }
             check(sync.references.generated(entry).orEmpty().any { it.containingFile.virtualFile.path.endsWith("/sample-controls/index.d.ts") })
         }
+        val badgeDocument = readAction { checkNotNull(PsiDocumentManager.getInstance(project).getDocument(badge)) }
+        val validBadge = badgeDocument.text
+        suspend fun editBadge(source: String) = withContext(Dispatchers.EDT) {
+            WriteCommandAction.runWriteCommandAction(project) { badgeDocument.setText(source) }
+            PsiDocumentManager.getInstance(project).commitDocument(badgeDocument)
+        }
+        try {
+            editBadge(validBadge.replace("present(\"dark\")","present(\"invalid\")"))
+            val rejected = errors(badge)
+            check(rejected.any { "TS2345" in it && "tone" in it }) { rejected }
+        } finally { editBadge(validBadge) }
+        check(errors(badge).isEmpty())
+        println("[bindings] PASS optional input aliases, diagnostics and recovery")
         println("[bindings] PASS virtual DSL, sample-controls and declaration navigation")
         val npmFile = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Npm.kt")))
         val npm = readAction { PsiManager.getInstance(project).findFile(npmFile) as KtFile }

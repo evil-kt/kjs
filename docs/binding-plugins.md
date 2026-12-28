@@ -170,6 +170,12 @@ fun label() = forward(badge)(item = Person("Ada")) { item.name }.done()
 - `adapter`、`writer` 和显式注册的 SAM 工厂由本地插件提供。成员调用在 IR 中传入实际接收者、可选的原始键和参数。`preserveAnnotation` 允许后续编译器插件处理必须保留的内容块。只有直接 Lambda 可以复用 SAM 工厂。
 - `scopes` 模式与 `declarations` 源码模式互斥。虚拟分类器不应作为 JS 构造器或反射类型使用。KLIB 只保留可移植签名，不能用生产端提供的代码选择消费端适配器。
 
+### 可选值的包装与省略
+
+适配器可以提供 `inputBox: { type: "demo.Option", factory: "demo.present", omitted: "demo.Option.Skip" }`。名称都指向已解析的 Kotlin 声明。单例 `omitted` 可省略，只有已登记的单例才代表不传键。框架在构造最终 JS 对象时处理内容拆箱和省略。显式 `kotlin.js.undefined` 保留键，允许传入空值的声明可以接收 `null`。
+
+FIR 对可选标量联合检查原始载荷。局部只读变量与直接返回其参数的泛型函数可以保留字面量证据。无法恢复表达式时检查包装的类型参数。整个过程不执行工厂或属性 getter。
+
 ## 验证
 
 - `npm run test:bindings` 运行[集成测试](../integration/bindings.test.mjs)，涵盖普通 JS 插件、两个同形组件、实际 Vue 渲染、可选参数、乱序求值、K2 反例、增量恢复和独立 KLIB 消费。

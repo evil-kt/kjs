@@ -458,6 +458,10 @@ internal class Inference(private val endpoint: String?,
         if ((expression.coneTypeOrNull is ConeDynamicType && !expression.isUndefined()) || expression.coneTypeOrNull?.hasError() == true) return null
         val actual = try { projection.argument(expression, false, false, session) }
             catch (e: IllegalArgumentException) { return e.message }
+        return checkWriteType(actual,expected)
+    }
+
+    fun checkWriteType(actual: TsType, expected: TsType): String? {
         val accepted = try { projection.operations().assignable(actual, expected) }
             catch (e: NoRule) { return "Cannot verify setter: " + e.reason }
         return if (accepted) null else "TS2322 " + (actual.resizeRisk(expected)
