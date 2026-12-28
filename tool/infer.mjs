@@ -340,6 +340,37 @@ function project(checker, t, rows, origin, options = {}, stack = new Set()) {
 
 // Plugin contracts are portable. Do not allocate a lazy handle into the
 // short-lived Program used to inspect the source module.
+// A single input can be checked after Kotlin overload resolution. Retain
+// the domain here, without claiming a common type for a callback's result.
+export function bindingInput(checker,type) {
+  if (!type.isUnion()) return
+  const nonNull=type.types.filter(t=>!(t.flags & (ts.TypeFlags.Null|ts.TypeFlags.Undefined)))
+  if (nonNull.length<2) return
+  if (nonNull.every(t=>checker.isArrayType(t) && t.symbol.name==="ReadonlyArray")) {
+    const array=node("readonlyArray","",node("unknown"))
+    return nonNull.length===type.types.length?array:
+      node("union","",array,...type.types.filter(t=>!nonNull.includes(t)).map(t=>node(t.flags & ts.TypeFlags.Null?"null":"undefined")))
+  }
+  const members=[]
+  for(const t of type.types) {
+    if (t.isStringLiteral()) members.push(node("text",t.value))
+    else if (t.isNumberLiteral()) members.push(node("numeric",t.value))
+    else if (t.flags & ts.TypeFlags.BooleanLiteral) members.push(node("bool",t.intrinsicName))
+    else if (t.flags & ts.TypeFlags.String) members.push(node("string"))
+    else if (t.flags & ts.TypeFlags.Number) members.push(node("number"))
+    else if (t.flags & ts.TypeFlags.Boolean) members.push(node("boolean"))
+    else if (t.flags & ts.TypeFlags.Null) members.push(node("null"))
+    else if (t.flags & ts.TypeFlags.Undefined) members.push(node("undefined"))
+    else return
+  }
+  if (members.filter(t=>t[0]==="bool").length===2) {
+    const compact=members.filter(t=>t[0]!=="bool")
+    compact.push(node("boolean"))
+    return compact.length===1?compact[0]:node("union","",...compact)
+  }
+  return node("union","",...members)
+}
+
 export function bindingType(checker, type) {
   // Preserve finite scalar domains on the invocation contract. Their
   // underlying Kotlin parameter is selected separately at the call site.

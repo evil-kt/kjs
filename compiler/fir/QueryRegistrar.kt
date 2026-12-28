@@ -84,6 +84,7 @@ open class QueryRegistrar() : FirExtensionRegistrar() {
         +{ session: FirSession -> WriteType(session, this@QueryRegistrar) }
         +{ session:FirSession -> ImportViews(session, this@QueryRegistrar.enabled(session)) }
         +{ session:FirSession -> EditorDeclarations(session,this@QueryRegistrar) }
+        +{ session:FirSession -> DslDeclarations(session,this@QueryRegistrar) }
         +{ session:FirSession -> EditorSupertypes(session,this@QueryRegistrar) }
     }
 }
@@ -144,7 +145,9 @@ private fun FirNamedFunctionSymbol.binding(session: FirSession, registrar: Query
     // Resolve the annotation on the declaration, never the spelling at the use
     // site. In particular, local import aliases must keep the same contract.
     val result = (fir.returnTypeRef as? FirResolvedTypeRef)?.coneType
-    if (fir.annotations.isNotEmpty()) {
+    // In an IDE, forcing the arguments of an unrelated DSL annotation from
+    // IMPLICIT_TYPES_BODY_RESOLVE can recursively enter constant evaluation.
+    if (fir.annotations.getAnnotationByClassId(signatureId,session)!=null) {
         val annotation = resolvedAnnotationsWithArguments.getAnnotationByClassId(signatureId, session)
         if (annotation != null) {
             val contract = with(session) { annotation.getStringArgument(Name.identifier("value")).orEmpty() }
@@ -313,7 +316,7 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
                 if (host != null) {
                     if (host.target == null) reporter.reportOn(expression.source, FirErrors.UNSUPPORTED,
                         "Missing kjs plugin for " + host.operation)
-                    host.checkScalars(expression) { arg,issue -> reporter.reportOn(arg.source,FirErrors.UNSUPPORTED,issue) }
+                    host.checkScalars(expression,session,registrar.client(session)) { arg,issue -> reporter.reportOn(arg.source,FirErrors.UNSUPPORTED,issue) }
                     if (host.generics.isNotEmpty()) {
                         val registry=registrar.client(session)?.projection ?: return
                         host.checkArguments(expression,session,registry) { arg,issue ->
@@ -419,6 +422,16 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
     private val enabled=registrar.enabled(session)
     override fun intercept(callInfo: CallInfo, symbol: FirNamedFunctionSymbol): CallReturnType? {
         if (!enabled) return null
+        // An inherited fluent method returns the same object. Do not replace its
+        // overloads, parameter names, generic constraints or implementation.
+        val owner = symbol.callableId.classId
+        if (owner!=null && callInfo.explicitReceiver!=null) {
+            val receiver = callInfo.explicitReceiver?.coneTypeOrNull
+            val scope = receiver?.classId?.let { registrar.client(session)?.dslScopes?.get(it) }
+            if (scope!=null && symbol.name in scope.returnsSelf && (owner==scope.carrier || owner==scope.id) &&
+                (symbol.fir.returnTypeRef as? FirResolvedTypeRef)?.coneType?.classId==scope.carrier)
+                return CallReturnType(buildResolvedTypeRef { coneType=checkNotNull(receiver) })
+        }
         if (symbol.name.asString()=="await" && symbol.callableId.asSingleFqName().asString() in
             setOf("kotlin.js.await","kotlinx.coroutines.await")) {
             val receiver = callInfo.explicitReceiver?.coneTypeOrNull ?: return null
@@ -469,7 +482,8 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
             return CallReturnType(buildResolvedTypeRef { coneType = restored })
         }
         var source: ProjectionSource? = null
-        if (symbol.fir.annotations.isNotEmpty() && callInfo.arguments.size == 1 && symbol.valueParameterSymbols.size == 1) {
+        if (callInfo.arguments.size == 1 && symbol.valueParameterSymbols.size == 1 &&
+            symbol.fir.annotations.getAnnotationByClassId(projectionId, session)!=null) {
             val marker = symbol.resolvedAnnotationsWithArguments.getAnnotationByClassId(projectionId, session)
             if (marker != null) {
                 val family = with(session) { marker.getStringArgument(Name.identifier("family")) }

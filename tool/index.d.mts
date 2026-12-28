@@ -26,10 +26,62 @@ export interface TsSymbol {
   readonly valueType?: TsType
   readonly metadata?: Readonly<Record<string,unknown>>
 }
+export interface BindingParameter { name: string, type: TsType, optional?: boolean, key?: string }
+/** Optional Kotlin-only surface for a claimed value. No adapter code is accepted from a KLIB.
+ * Declarations share a package with other contributions from this plugin and module.
+ * The trailing parameter always follows ordinary parameters, including optional callbacks. */
+export interface DslMember {
+  name: string
+  returns: TsType
+  /** Leave out for a property. [] denotes a method with no arguments. */
+  parameters?: readonly {name:string, type:TsType}[]
+  /** A missing adapter means an identity view on the same runtime receiver. */
+  adapter?: string
+  key?: string
+}
+export interface DslScope {
+  name: string
+  base: string
+  parameters?: readonly string[]
+  exported?: boolean
+  object?: boolean
+  /** Inherited receiver-preserving members, including all compatible overloads. */
+  returnsSelf?: readonly string[]
+  /** Share a SAM factory across virtual receivers. Keep named blocks for a downstream IR transform. */
+  sam?: {type:string, factory:string, preserveAnnotation?:string}
+  members: readonly DslMember[]
+}
+export interface DslProjection {
+  /** Virtual class, receiver and namespace descriptions. Only base types reach the IR backend. */
+  scopes?: readonly DslScope[]
+  /** Shared l-value adapter, one invocation per supplied two-way binding. */
+  writer?: string
+  /** Shared factories for exact non-generic SAM interfaces owned by the framework. */
+  samFactories?: Readonly<Record<string,string>>
+  /** Source-backed projection for older plugins. Mutually exclusive with scopes. */
+  declarations?: string
+  imports?: readonly string[]
+  adapter: string
+  result: string
+  aliases?: Readonly<Record<string, string>>
+  parameters?: readonly BindingParameter[]
+  trailing?: BindingParameter
+  /** Pass a writable expression to the local adapter parameter of the same name.
+   * Its compiler plugin owns expansion to a read and a callback. */
+  writes?: readonly {name:string, value:string, change:string}[]
+  /** A direct call to a local wrapper factory can also supply optional scalar inputs.
+   * The adapter unwraps the object. FIR checks the original factory argument. */
+  inputBox?: {type:string, factory:string}
+}
+export interface DslContext {
+  packageName: string
+  /** A Kotlin class or SAM type, including nested generic arguments. */
+  kotlin(name:string,...arguments_:TsType[]):TsType
+}
 export interface InvokeSignature {
   operation: string
   generics?: ReadonlyArray<{name:string, bound?:TsType}>
-  parameters: ReadonlyArray<{name: string, type: TsType, optional?: boolean, key?: string}>
+  parameters: readonly BindingParameter[]
 }
 export type KotlinBinding =
   | { invoke: InvokeSignature, overloads?: never }
@@ -51,6 +103,7 @@ export interface BindingContext {
 }
 /** Only valid during synchronous analysis of a requested npm export. */
 export interface NpmBindingContext extends BindingContext {
+  projectInput?(checker: ts.TypeChecker, type: ts.Type): TsType | undefined
   readonly program: ts.Program
   readonly checker: ts.TypeChecker
   readonly symbol: ts.Symbol
@@ -139,6 +192,9 @@ export interface BindingPlugin {
   loadExport?(symbol: TsSymbol, ctx: NpmBindingContext): Pick<TsSymbol,"valueType"|"metadata"> | undefined
   transform?(symbol: TsSymbol, ctx: BindingContext): TsSymbol | undefined
   generate?(symbol: TsSymbol, ctx: BindingContext): KotlinBinding | undefined
+  projectDsl?(symbol:TsSymbol, ctx:DslContext):DslProjection | undefined
+  /** Resolve a projected Kotlin companion import to an actual npm export. */
+  dslOwner?(name:string):string|undefined
   lowerings?: Record<string,{adapter:string, context?:string, result?:string, callbacks?:Record<string,JsCallbackPolicy>}>
   kotlin?: string
 }

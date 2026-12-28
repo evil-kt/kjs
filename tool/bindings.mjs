@@ -4,10 +4,11 @@ import { createRequire } from "node:module"
 import { relative, sep } from "node:path"
 import ts from "typescript"
 import { packageName } from "../lib/bindings.js"
-import { bindingType } from "./infer.mjs"
+import { bindingInput, bindingType } from "./infer.mjs"
 import { node } from "./type-ir.mjs"
 import { pluginSymbol } from "./symbols.mjs"
 import { verifyInvocation } from "./klib.mjs"
+import { projectedName } from "./module-names.mjs"
 
 const require = createRequire(import.meta.url)
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0,24)
@@ -56,18 +57,115 @@ export function resolveBindingSource(p,plugins,specifier,resolved) {
   return matches[0]
 }
 
-function invocation(plugin, request) {
+// Keep source, entry points and plugin policy local to this invocation. A producer
+// only contributes the ordinary portable invoke contract to a KLIB.
+const projections = new WeakMap()
+
+// DSL scopes are data in the local lowering table. Neither the adapters nor
+// their symbols are restored from arbitrary producer KLIBs.
+function virtualScopes(spec,symbol,packageName) {
+  if (!qualified.test(spec.adapter)||spec.writer && !qualified.test(spec.writer) ||
+      spec.declarations!=null || spec.aliases!=null) throw Error("Invalid virtual DSL for "+symbol.export)
+  const scopes=[],names=new Set(), exposed=[]
+  let result
+  for (const scope of spec.scopes) {
+    const {name,base,parameters=[],members=[]}=scope
+    if (!identifier.test(name)||names.has(name)||!qualified.test(base)||
+        parameters.some(p=>!identifier.test(p))||new Set(parameters).size!==parameters.length)
+      throw Error("Invalid DSL scope "+name)
+    names.add(name)
+    const full=(scope.exported?symbol.module:packageName)+"."+name
+    if(scope.exported)exposed.push(name)
+    if(name===spec.result)result=full
+    const seen=new Set()
+    const entries=members.map(({name,returns,parameters,adapter,key})=>{
+      const identity=adapter===undefined
+      if (!identifier.test(name)||seen.has(name)||!Array.isArray(returns) ||
+          (!identity && !qualified.test(adapter)) || identity && (parameters||key!=null) ||
+          key!=null && typeof key!=="string") throw Error("Invalid DSL member "+full+"."+name)
+      seen.add(name)
+      const args=new Set()
+      return node(parameters?"method":"property",name,
+        node("delegate",adapter??"",...key==null?[]:[node("key",key)]),returns,
+        ...(parameters??[]).map(p=>{
+          if(!identifier.test(p.name)||args.has(p.name)||!Array.isArray(p.type))throw Error("Invalid DSL argument "+name)
+          args.add(p.name)
+          return node("required",p.name,p.type)
+        }))
+    })
+    const factories=[]
+    if (scope.sam) {
+      const {type,factory,preserveAnnotation}=scope.sam
+      if(!qualified.test(type)||!qualified.test(factory)||preserveAnnotation && !qualified.test(preserveAnnotation))
+        throw Error("Invalid SAM factory on "+name)
+      factories.push(node("sam",type,node("factory",factory),node("preserve",preserveAnnotation??"")))
+    }
+    scopes.push(node("scope",full,node("base",base,...factories),node("variables","",...parameters.map(p=>node("param",p))),
+      node("value",scope.object?symbol.module+"."+symbol.export:"",
+        ...(scope.returnsSelf??[]).map(name=>{
+          if(!identifier.test(name)) throw Error("Invalid fluent member "+name)
+          return node("self",name)
+        })),...entries))
+  }
+  if(!result)throw Error("Missing result scope for "+symbol.export)
+  return {...spec,packageName,scopes,exposed,result,operations:new Map()}
+}
+function projection(plugin,symbol) {
+  if (!plugin.projectDsl) return
+  const packageName="dev.kjs.dsl.p"+digest([plugin.name,symbol.module])
+  const spec=sync(plugin.projectDsl(symbol,{packageName,kotlin(name,...args) {
+    if(!projectedName(name))throw Error("Invalid Kotlin projection type "+name)
+    return node("kotlin",name,...args)
+  }}),"projectDsl")
+  if (!spec) return
+  if (spec.scopes) return virtualScopes(spec,symbol,packageName)
+  if (!identifier.test(spec.adapter) || !identifier.test(spec.result) || typeof spec.declarations!=="string")
+    throw Error("Invalid DSL projection on "+symbol.export)
+  for (const [name,type] of Object.entries(spec.aliases??{}))
+    if (!identifier.test(name)||!identifier.test(type)) throw Error("Invalid DSL companion "+name)
+  return {...spec,packageName,adapter:packageName+"."+spec.adapter,result:packageName+"."+spec.result,
+    operations:new Map()}
+}
+
+function invocation(plugin, request, dsl) {
   const rule = Object.hasOwn(plugin.lowerings ?? {},request.operation) && plugin.lowerings[request.operation]
   if (!rule) throw Error("Unknown lowering "+plugin.name+"."+request.operation)
   const generics=(request.generics ?? []).map(({name,bound})=>node("generic",name,...(bound?[bound]:[])))
   const keys=[]
-  const params = request.parameters.map(({name,type,optional,key})=>{
+  let operation=plugin.name+":"+request.operation
+  const parameters=[...request.parameters]
+  if(dsl) {
+    operation+="_"+digest([dsl.adapter,dsl.result])
+    parameters.push(...dsl.parameters??[])
+    const writes=[...dsl.scopes??[]]
+    if (dsl.writer) writes.push(node("writer",dsl.writer))
+    for (const [type,factory] of Object.entries(dsl.samFactories??{})) {
+      if (!qualified.test(type)||!qualified.test(factory))throw Error("Invalid shared SAM factory for "+type)
+      writes.push(node("sam",type,node("factory",factory)))
+    }
+    for(const {name,value,change} of dsl.writes??[]) {
+      const prop=parameters.find(p=>p.name===value)
+      const listener=parameters.find(p=>p.name===change)
+      if (!prop?.optional || !listener?.optional || !identifier.test(name))
+        throw Error("Invalid write-back for "+operation+"."+name)
+      parameters.push({name,type:prop.type,optional:true})
+      writes.push(node("write",name,node("value",value),node("change",change)))
+    }
+    if (dsl.inputBox) {
+      const {type,factory}=dsl.inputBox
+      if (!qualified.test(type)||!qualified.test(factory)) throw Error("Invalid DSL input box for "+operation)
+      writes.push(node("box",type,node("factory",factory)))
+    }
+    if (dsl.trailing) parameters.push(dsl.trailing)
+    dsl.operations.set(operation,node("lowering",operation,node("adapter",dsl.adapter,...writes),...callbacks(rule)))
+  }
+  const params = parameters.map(({name,type,optional,key})=>{
     if (key!==undefined && key!==name) keys.push(node("key",name,node("property",key)))
     if (typeof name!=="string" || !identifier.test(name) || !Array.isArray(type)) throw Error("Invalid invoke parameter "+name)
     return node(optional?"optional":"required",name,type)
   })
-  return verifyInvocation(node("invoke",plugin.name+":"+request.operation,
-    node("context",rule.context ?? ""),node("result",rule.result ?? "kotlin.Unit"),
+  return verifyInvocation(node("invoke",operation,
+    node("context",rule.context ?? ""),node("result",dsl?.result ?? rule.result ?? "kotlin.Unit"),
     ...(generics.length ? [node("generics","",...generics)] : []),
     ...(keys.length ? [node("keys","",...keys)] : []),...params))
 }
@@ -93,7 +191,7 @@ function callbacks(rule) {
 
 // A provider recognizes the resolved declaration. Only portable data crosses
 // into the existing transform/generate chain, never a checker or a Symbol.
-export function bindNpmExport(plugins, record, program, symbol, exported, inputs) {
+export function bindNpmExport(plugins, record, program, symbol, exported, inputs, moduleExports) {
   if (!record.value || !plugins.some(p=>p.loadExport)) return record
   const declaration=symbol.valueDeclaration ?? symbol.declarations?.[0]
   if (!declaration) return record
@@ -102,7 +200,7 @@ export function bindNpmExport(plugins, record, program, symbol, exported, inputs
   const ctx={ts,program,checker,declaration,symbol,exported,
     type:checker.getTypeOfSymbolAtLocation(symbol,declaration),
     file:file.fileName,source:file.text,options:program.getCompilerOptions(),
-    project:bindingType,watchFile(path){ inputs.push(realpathSync(path)) }}
+    project:bindingType,projectInput:bindingInput,watchFile(path){ inputs.push(realpathSync(path)) }}
   const hits=[]
   for (const plugin of plugins) {
     const data=sync(plugin.loadExport?.(record,ctx),"loadExport")
@@ -113,7 +211,13 @@ export function bindNpmExport(plugins, record, program, symbol, exported, inputs
     hits.map(hit=>hit.plugin.name).join(", "))
   const data=hits[0].data
   const row=data.valueType ?? bindingType(checker,ctx.type)
-  return bindValue(plugins, record, {valueType:row,metadata:data.metadata}, ctx, record.declarationId)
+  const result=bindValue(plugins, record, {valueType:row,metadata:data.metadata}, ctx, record.declarationId)
+  // Check every real export, even if the consumer requests only the owner.
+  for (const dsl of projections.get(result)??[]) {
+    for (const name of [...dsl.exposed??[], ...Object.keys(dsl.aliases??{})])
+      if (moduleExports?.has(name)) throw Error("Duplicate DSL export "+record.module+"."+name)
+  }
+  return result
 }
 
 function bindValue(plugins,descriptor,loaded,ctx,owner) {
@@ -122,15 +226,19 @@ function bindValue(plugins,descriptor,loaded,ctx,owner) {
   for (const plugin of plugins) symbol = sync(plugin.transform?.(symbol,ctx),"transform") ?? symbol
   const invocations = []
   let exclusive=false
+  const projected=[]
   for (const plugin of plugins) {
     const binding = sync(plugin.generate?.(symbol,ctx),"generate")
-    if (binding?.invoke) {
+    if (!binding) continue
+    const dsl=projection(plugin,symbol)
+    if (dsl) projected.push(dsl)
+    if (binding.invoke) {
       // Legacy providers claim exclusive ownership. Cooperating providers
       // offer candidates for normal K2 overload resolution.
       exclusive=true
-      invocations.push(invocation(plugin,binding.invoke))
+      invocations.push(invocation(plugin,binding.invoke,dsl))
     }
-    for (const request of binding?.overloads ?? []) invocations.push(invocation(plugin,request))
+    for (const request of binding?.overloads ?? []) invocations.push(invocation(plugin,request,dsl))
   }
   if (invocations.length>1 && exclusive) throw Error("Ambiguous invoke for "+origin+": "+invocations.map(i=>i[1]).join(", "))
   const signatures = invocations.map(t=>JSON.stringify(t.slice(4).filter(p=>p[0]!=="keys")))
@@ -142,7 +250,9 @@ function bindValue(plugins,descriptor,loaded,ctx,owner) {
   // Intern by the *contract*, not the original component. The actual
   // receiver is always supplied by the Kotlin call expression.
   const view = "row_"+digest([owner,row,invocations])
-  return {...symbol,...descriptor,view,valueType:row,value:{kind:"plugin",view,containers:[]},bindings:invocations}
+  const result={...symbol,...descriptor,view,valueType:row,value:{kind:"plugin",view,containers:[]},bindings:invocations}
+  if(projected.length) projections.set(result,projected)
+  return result
 }
 
 export function bindModules(p,api,idea) {
@@ -188,7 +298,48 @@ export function bindModules(p,api,idea) {
     api.npm.set(entry.alias,lines.join("\n")+"\n")
   }
   const bound=[...(api.symbols ?? []).filter(s=>s.value?.kind==="plugin"),...symbols]
-  for (const s of bound) views.set(s.view,node("projection",s.view,s.valueType,...s.bindings))
+  const sources=new Map(), operations=new Map(), companions=new Set(), scopes=new Map()
+  function append(pkg,line) {
+    if(!sources.has(pkg)) sources.set(pkg,new Set())
+    sources.get(pkg).add(line)
+  }
+  for (const s of bound) {
+    views.set(s.view,node("projection",s.view,s.valueType,...s.bindings))
+    for (const spec of projections.get(s)??[]) {
+      for (const item of spec.imports??[]) {
+        if (!qualified.test(item)) throw Error("Invalid DSL import "+item)
+        append(spec.packageName,"import "+item)
+      }
+      if (spec.declarations) append(spec.packageName,spec.declarations)
+      for (const scope of spec.scopes??[]) {
+        const key=scope[1],previous=scopes.get(key)
+        if(previous && previous!==digest(scope)) throw Error("Conflicting DSL scopes for "+key)
+        scopes.set(key,digest(scope))
+      }
+      for (const [op,lowering] of spec.operations) {
+        const previous=operations.get(op)
+        if(previous && digest(previous)!==digest(lowering)) throw Error("Conflicting DSL lowering for "+op)
+        operations.set(op,lowering)
+      }
+      for (const name of spec.exposed??[]) {
+        const key=s.module+"."+name
+        if(companions.has(key))
+          throw Error("Duplicate DSL export "+key)
+        companions.add(key)
+        if(idea && !api.completions[s.module]?.includes(name)) api.completions[s.module]?.push(name)
+      }
+      for (const [name,type] of Object.entries(spec.aliases??{})) {
+        const key=s.module+"."+name
+        if (companions.has(key)) throw Error("Duplicate DSL companion "+key)
+        companions.add(key)
+        const pkg=p.imports.entries.find(e=>e.alias===s.alias)?.kotlin
+        if (pkg) append(pkg,"typealias "+packageName(name)+" = "+spec.packageName+"."+type)
+        if (idea && !api.completions[s.module]?.includes(name)) api.completions[s.module]?.push(name)
+      }
+    }
+  }
+  for(const [pkg,lines] of sources) files.push("package "+pkg+"\n\n"+[...lines].sort((a,b)=>Number(b.startsWith("import "))-Number(a.startsWith("import "))).join("\n")+"\n")
+  descriptors.push(...operations.values())
   api.context = {...api.context,bindings:[...descriptors,...views.values()]}
   api.bindingSources = files
   api.symbols = [...(api.symbols ?? []),...symbols]

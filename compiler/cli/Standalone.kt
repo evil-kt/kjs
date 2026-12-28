@@ -28,7 +28,7 @@ private object SourceFiles:PipelinePhase<WebFrontendPipelineArtifact,WebFrontend
             module.copy(fir=module.fir.filterNot { file ->
                 file.declarations.isNotEmpty() && file.declarations.all {
                     val key=(it.origin as? FirDeclarationOrigin.Plugin)?.key
-                    key===EditorKey || key is MemberKey
+                    key===EditorKey || key===DslKey || key is MemberKey
                 }
             })
         }

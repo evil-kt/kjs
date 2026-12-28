@@ -267,6 +267,7 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
                         val type = when {
                             param.text == nativeList -> template.copy(text="ArrayList")
                             fn!=null -> fn.copy(parts=fn.parts.dropLast(1)+TsType("unknown"))
+                            param.text in binding.boxed -> TsType("unknown")
                             else -> binding.scalars[param.text]?.type ?: template
                         }
                         valueParameter(Name.identifier(param.text),{ variables ->
