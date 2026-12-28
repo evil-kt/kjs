@@ -21,6 +21,21 @@ external interface Cell<T> { var value:T }
 private external interface Child { var count:Int }
 private external interface Row { var child:Child }
 private external interface Wrong { var count:String }
+private external interface ForeignNode
+private external interface DifferentNode
+@JsExport fun callbackNodes():dynamic {
+    var calls=0
+    val node=jsObject("name" to "leaf").unsafeCast<ForeignNode>()
+    val render:()->ForeignNode = { calls++; node }
+    val factory=jsObject("render" to render, "label" to "ready",
+        "setup" to { i:Int -> { arrayOf(render()) } })
+    val label:String=factory.label
+    check(label=="ready" && calls==0)
+    val first:ForeignNode=factory.render()
+    val rows:Array<out ForeignNode> = factory.setup(1)()
+    check(first===rows[0] && calls==2)
+    return factory
+}
 @JsSignature("typeof import('typed-cells').wrap")
 private fun <T> wrap(input:T):Cell<T> = js("({value:input})").unsafeCast<Cell<T>>()
 @JsSignature("typeof import('typed-cells').discard")

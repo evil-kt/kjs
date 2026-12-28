@@ -826,6 +826,8 @@ class ShelfStarter : ModernApplicationStarter() {
         val file=readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
         val issues=errors(file)
         check(issues.isEmpty()){issues}
+        verifyEditor(project,file,"factory.label",listOf("factory.<caret>" to listOf("label","render","setup")),
+            "missingSibling",subset=true,nativeCompletion=true)
         verifyEditor(project,file,"view.child.count",listOf("view.child.<caret>" to listOf("count")),
             "invalidField",subset=true,nativeCompletion=true)
         val manager=PsiDocumentManager.getInstance(project)
@@ -838,8 +840,10 @@ class ShelfStarter : ModernApplicationStarter() {
         try {
             edit(source.replace("cell.value=listOf(3,4)","cell.value=listOf(\"bad\")")
                 .replace("view.child=replacement","view.child=replacement.unsafeCast<Wrong>()")
-                .replace("val snapshot=frozen(original)","val snapshot=frozen(original); snapshot.child=replacement"))
+                .replace("val snapshot=frozen(original)","val snapshot=frozen(original); snapshot.child=replacement")
+                .replace("val first:ForeignNode=factory.render()", "val first:DifferentNode=factory.render()"))
             val invalid=errors(file)
+            check(invalid.any { "DifferentNode" in it }) { invalid }
             check(invalid.any { "TS2322" in it || "Wrong" in it } && invalid.any { "REASSIGNMENT" in it } &&
                 invalid.any { "String" in it && "Int" in it }) { invalid }
         } finally { edit(source) }
