@@ -407,6 +407,14 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
     }
 }
 
+private fun FirExpression.hasNestedCallback(): Boolean {
+    val value=(this as? FirWrappedArgumentExpression)?.expression ?: this
+    if(value is FirVarargArgumentsExpression) return value.arguments.any { it.hasNestedCallback() }
+    return value.pairElements()?.lastOrNull()?.let {
+        it is FirAnonymousFunctionExpression || it is FirCallableReferenceAccess
+    } == true
+}
+
 private class CallRefiner(session: FirSession, private val registrar: QueryRegistrar) : FirFunctionCallRefinementExtension(session) {
     private val mapping by lazy { session.tsTypes() }
 
@@ -540,7 +548,15 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
         val response = client.resolve(binding, args, contextual = true,
             carrier = symbol.resultCarrier(binding, session),
             site = callInfo.callSite.source.site(callInfo.containingFile.sourceFile?.path),
-            typeArguments = callInfo.typeArguments, session=session) as? Outcome.Resolved ?: return null
+            typeArguments = callInfo.typeArguments, session=session) as? Outcome.Resolved
+        if (response==null) {
+            // A callback nested in a Pair is postponed by K2 until the vararg
+            // is complete. Keep this factory call eligible for final refinement.
+            if (binding.signature!=null && args.any { it.hasNestedCallback() } &&
+                (symbol.resolvedReturnType.classId==inferId || symbol.resolvedReturnType is ConeDynamicType))
+                return CallReturnType(symbol.resolvedReturnTypeRef)
+            return null
+        }
         if (response.type.kind == "context") return contextualize(symbol, response.type, client.projection)
         if (binding.signature != null && symbol.resolvedReturnType.nativeType(session) != null) {
             // A newly allocated carrier retains Kotlin's own constructor type
@@ -610,7 +626,7 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
             val parameters = originalSymbol.fir.valueParameters.associateBy { it.name }
             (call.argumentList as? FirResolvedArgumentList)?.mapping?.replaceAll { _, p -> parameters.getValue(p.name) }
         }
-        val binding = if (args.any { it is FirAnonymousFunctionExpression || it is FirCallableReferenceAccess ||
+        val binding = if (args.any { it.hasNestedCallback() || it is FirAnonymousFunctionExpression || it is FirCallableReferenceAccess ||
                 suspendCallableName.matches(it.coneTypeOrNull?.classId?.asSingleFqName()?.asString().orEmpty()) })
             originalSymbol.binding(session, registrar,call.dispatchReceiver?.coneTypeOrNull) else null
         if (binding != null) {
@@ -621,11 +637,12 @@ private class CallRefiner(session: FirSession, private val registrar: QueryRegis
             val parameters = originalSymbol.fir.valueParameters.associateBy { it.name }
             (call.argumentList as? FirResolvedArgumentList)?.mapping?.replaceAll { _, p -> parameters.getValue(p.name) }
             val client = registrar.client(session)
-            val final = client?.resolve(binding, args, site = call.source.site(),
+            val resolvedArgs = binding.arguments(args)
+            val final = client?.resolve(binding, resolvedArgs, site = call.source.site(),
                 carrier = originalSymbol.resultCarrier(binding, session),
                 typeArguments = call.typeArguments, session=session)
             if (final is Outcome.Resolved) {
-                returnType(final.type, args, client.projection)?.let { call.replaceConeTypeOrNull(it) }
+                returnType(final.type, resolvedArgs, client.projection)?.let { call.replaceConeTypeOrNull(it) }
             }
         }
         call.replaceCalleeReference(buildResolvedNamedReference {

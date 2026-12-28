@@ -21,7 +21,20 @@ test("Kotlin carriers, widened objects and external records retain checked field
   const src=structuralInputs(put)
   put("src/Test.kt",src)
   await compileProject(root)
-  assert.equal((await import(pathToFileURL(join(root,"dist/cells.mjs")))).checkCells(),25)
+  const app=await import(pathToFileURL(join(root,"dist/cells.mjs")))
+  assert.equal(app.checkCells(),25)
+  const factory=app.callbackNodes()
+  assert.equal(factory.label,"ready")
+  assert.equal(factory.render(),factory.setup(1)()[0])
+  const wrong=src.replace("val first:ForeignNode=factory.render()","val first:DifferentNode=factory.render()")
+    .replace("val label:String=factory.label","val label:String=factory.missing")
+    .replace("factory.setup(1)()", 'factory.setup("bad")()')
+  put("src/Test.kt",wrong)
+  await assert.rejects(compileProject(root),error=>{
+    for(const part of [/DifferentNode/,/unresolved reference 'missing'/i,/expected.*Int|Int.*expected/i])
+      assert.match(error.message,part)
+    return true
+  })
   const cases=[
     ["val cell=wrap(listOf(1,2))","val cell=badBox(listOf(1,2))",/structural|constraint/],
     ["cell.value=listOf(3,4)",'cell.value=listOf("oops")',/mismatch|expected/i],
@@ -31,7 +44,7 @@ test("Kotlin carriers, widened objects and external records retain checked field
     ["val widened=record", "needsId(original); val widened=record",/id|constraint|TS2345/i],
     ["val widened=record", "record(4); val widened=record",/object|TS2345|TS2344/i]
   ]
-  const bad=src+cases.map(([from,to],i)=>"\n"+src.slice(src.indexOf("@JsExport fun")).replace("checkCells","bad"+i).replace(from,to)).join("")
+  const bad=src+cases.map(([from,to],i)=>"\n"+src.slice(src.indexOf("@JsExport fun checkCells")).replace("checkCells","bad"+i).replace(from,to)).join("")
   put("src/Test.kt",bad)
   await assert.rejects(compileProject(root),error=>{
     for(const [,to,pattern] of cases) {

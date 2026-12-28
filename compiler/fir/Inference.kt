@@ -298,7 +298,19 @@ private fun kotlinArray(type:ConeKotlinType, item:ConeTypeProjection, element:Ts
     }
 }
 
-internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
+// A foreign callback may return an opaque interface. Keep the classifier as a
+// local type witness, without inventing members or a TS declaration for it.
+@OptIn(org.jetbrains.kotlin.fir.symbols.SymbolInternals::class)
+private fun opaqueResult(type:ConeKotlinType, session:FirSession): TsType? {
+    val id = type.classId ?: return null
+    if (id.isLocal || id.isNestedClass || type.typeArguments.isNotEmpty()) return null
+    val symbol = session.symbolProvider.getClassLikeSymbolByClassId(id) as? FirRegularClassSymbol ?: return null
+    if (!symbol.fir.status.isExternal ||
+        symbol.fir.classKind != org.jetbrains.kotlin.descriptors.ClassKind.INTERFACE) return null
+    return TsType("kotlin",id.asSingleFqName().asString())
+}
+
+internal fun typed(type: ConeKotlinType?, session: FirSession? = null, callbackResult:Boolean = false): TsType {
     if (type is ConeDynamicType) return TsType("dynamic")
     val id = type?.classId
     val name = id?.asSingleFqName()?.asString()
@@ -315,7 +327,7 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
                 asyncIterableId -> "asyncIterable"
                 else -> iterationTypes.entries.single { it.value==id }.key
             }
-            unary(kind,typed(item,session))
+            unary(kind,typed(item,session,callbackResult))
         }
         "dev.kjs.jsinfer" -> TsType("shape",type.viewKey(session?.tsTypesOrNull()?.projection) ?: throw UnmappedType(type))
         "kotlin.Array", "kotlin.collections.ArrayList", "kotlin.js.collections.JsArray", "kotlin.js.collections.JsReadonlyArray" -> {
@@ -324,9 +336,9 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
             if (item is ConeKotlinTypeProjectionIn) throw IllegalArgumentException("Cannot read an in-projected array as a typed TS array")
             val element = item.type ?: throw IllegalArgumentException("Expected an array with a known element type")
             val tag = type.attributes.get(JsEvidence::class)?.metadata
-            if (name=="kotlin.Array") kotlinArray(type,item,typed(element,session))
+            if (name=="kotlin.Array") kotlinArray(type,item,typed(element,session,callbackResult))
             else TsType(if (item is ConeKotlinTypeProjectionOut || name.endsWith(".JsReadonlyArray")) "readonlyArray" else "array",
-                text=name.substringAfterLast('.'), parts=listOfNotNull(typed(element,session),tag))
+                text=name.substringAfterLast('.'), parts=listOfNotNull(typed(element,session,callbackResult),tag))
         }
         "kotlin.String" -> TsType("string")
         "kotlin.Int" -> TsType("int")
@@ -340,16 +352,18 @@ internal fun typed(type: ConeKotlinType?, session: FirSession? = null): TsType {
             type?.attributes?.get(TsView::class)!=null -> TsType("shape",checkNotNull(type.viewKey()))
             id?.packageFqName?.asString() == LEGACY_PROJECTIONS -> TsType("shape", id.shortClassName.asString())
             name!=null && suspendCallableName.matches(name) -> {
-                val args = type.typeArguments.map { typed(it.type,session) }
+                val args = type.typeArguments.mapIndexed { i,arg -> typed(arg.type,session,i==type.typeArguments.lastIndex) }
                 val result = if (args.last().isPromise) args.last().only else args.last()
                 TsType("function",parts=args.dropLast(1)+unary("promise",result))
             }
-            name!=null && referenceName.matches(name) ->
-                TsType("function", parts = type.typeArguments.map { typed(it.type,session) })
-            name?.startsWith("kotlin.Function") == true && name.removePrefix("kotlin.Function").toIntOrNull() != null ->
-                TsType("function", parts = type.typeArguments.map { typed(it.type,session) })
+            name!=null && (referenceName.matches(name) || name.startsWith("kotlin.Function") &&
+                name.removePrefix("kotlin.Function").toIntOrNull() != null) ->
+                TsType("function", parts = type.typeArguments.mapIndexed { i,arg ->
+                    typed(arg.type,session,i==type.typeArguments.lastIndex)
+                })
             session != null && type != null -> type.binaryName(session)?.let { TsType("binary",it) }
-                ?: plainData(type,session) ?: throw UnmappedType(type)
+                ?: plainData(type,session) ?: (if(callbackResult) opaqueResult(type,session) else null)
+                ?: throw UnmappedType(type)
             else -> throw UnmappedType(type)
         }
     }
