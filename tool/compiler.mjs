@@ -5,19 +5,22 @@ import { compileKotlin, compilePlugin, kotlinVersion } from "../lib/kotlin.js"
 import { cacheRoot } from "../lib/toolchain.js"
 import { withInference } from "./service.mjs"
 import { embedProjections } from "./klib.mjs"
+import { publicValues, linkValues, applyValues } from "./export-values.mjs"
 import { publicModule } from "./declarations.mjs"
 import { linkSharedStdlib } from "./stdlib.mjs"
 import { emitFiles, indexSources } from "./file-modules.mjs"
 
 // Run before the application's own TS check and before committing the output
 // directory. An invalid public contract must not replace a working module.
-export function emitPublicModule(out, name, index, libraries, generateDts = true, moduleKind="es") {
-  if (!index && !libraries?.length) return
+export function emitPublicModule(out, name, index, libraries, generateDts = true, moduleKind="es", values=[]) {
+  if (!index && !libraries?.length && !values.length) return
+  if (values.length && moduleKind!=="es") throw Error("Plugin values require ES modules")
   const jsFile = join(out, name + (moduleKind==="es" ? ".mjs" : ".js"))
   const dtsFile = join(out, name + (moduleKind==="es" ? ".d.mts" : ".d.ts"))
   const js = readFileSync(jsFile, "utf8")
   const types = generateDts && existsSync(dtsFile) ? readFileSync(dtsFile, "utf8") : undefined
   const result = publicModule(js, types, index, libraries, undefined, moduleKind)
+  if (values.length) applyValues(result,linkValues(values,new Map([[jsFile,result.js]])).get(jsFile))
   if (js !== result.js) writeFileSync(jsFile, result.js)
   if (types !== result.types) writeFileSync(dtsFile, result.types)
 }
@@ -61,7 +64,7 @@ export async function compileWithInference(api, sources, name, work, out, extra)
       !extra.discoverOnly && ["application","library"].includes(extra.kind)) {
     const split = join(work,"files")
     const index = await compileModule(api,sources,name,work,split,{...extra,perFile:true})
-    emitFiles({split,out,name,runtime,index,libraries:api.context?.libraries,types:extra.tools.compilerOptions.generateDts,
+    emitFiles({split,out,name,runtime,index,values:publicValues(api,sources),libraries:api.context?.libraries,types:extra.tools.compilerOptions.generateDts,
       api:extra.sidecars?.length ? new Set(extra.sidecars) : undefined})
     indexSources(work,out,api.context.root,sources)
     return
@@ -90,7 +93,7 @@ async function compileModule(api, sources, name, work, out, extra) {
     if (extra.perFile) return data
     const settings = extra.tools.compilerOptions
     if (extra.kind !== "klib")
-      emitPublicModule(out, name, data, libraries, settings.generateDts, settings.moduleKind)
+      emitPublicModule(out, name, data, libraries, settings.generateDts, settings.moduleKind,publicValues(api,sources))
   }
   if (api.js && !extra?.discoverOnly) writeFileSync(join(out, "db.mjs"), api.js)
 }

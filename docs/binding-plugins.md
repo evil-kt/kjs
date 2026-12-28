@@ -197,6 +197,25 @@ FIR 在实参推断后检查可写性、setter 可见性和事件参数能否赋
 
 FIR 对可选标量联合检查原始载荷。局部只读变量与直接返回其参数的泛型函数可以保留字面量证据。无法恢复表达式时检查包装的类型参数。整个过程不执行工厂或属性 getter。
 
+## 公开 JS 值
+
+绑定插件可通过同步的 `projectExports({files,root})` 把一个额外的 ESM 名称挂到已有 Kotlin 声明上。每个文件都提供 `file` 和按需读取源码的 `read()`，包括 KSP 本次生成的文件。应从组件模型或生成器提供的元数据取值。普通类与显式导出保持原名。
+
+```js
+projectExports() {
+  return [{
+    name: "makeCard",
+    origin: "CardView",
+    factory: "cardFactory",
+    type: "<T>(row:T) => {readonly row:T}"
+  }]
+}
+```
+
+`origin` 与 `factory` 是已公开的 JS 名称。工厂须为无参同步函数。模块初始化时调用一次，包入口、再导出与直接导入对应 Kotlin 文件均引用同一个值。工厂可以位于另一个生成文件。已隐藏或缺失的符号、重名和额外的 TS 语句会让构建失败。插件负责返回与运行时一致的单一 TS 类型表达式。只支持 ESM。
+
+IDEA 使用相同的按文件声明。若插件能处理未保存的 Kotlin 声明，`editor.project` 可同时返回 `exports: [{owner: cls.anchor, name, type}]`。更新只替换本插件拥有的条目，空数组删除这些条目，省略字段保留编译器的声明。JS 端的别名可导航至原 Kotlin 符号，保持独立命名。磁盘文件不随编辑写回。
+
 ## 验证
 
 - `npm run test:bindings` 运行[集成测试](../integration/bindings.test.mjs)，涵盖普通 JS 插件、两个同形组件、实际 Vue 渲染、可选参数、乱序求值、K2 反例、增量恢复和独立 KLIB 消费。

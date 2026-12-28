@@ -11,7 +11,8 @@ import { projectApi } from "./api.mjs"
 import { checkTS, compileEnvironment, dependencyProject, fingerprint, exportSources, prepareInputs, publish } from "./compile.mjs"
 import { pluginDir } from "./compiler.mjs"
 import { publicModule } from "./declarations.mjs"
-import { declarationLinks, emitFiles, entryDeclarations, fileModule, indexSources, publicFile } from "./file-modules.mjs"
+import { publicValues, linkValues, applyValues } from "./export-values.mjs"
+import { valueLinks, declarationLinks, emitFiles, entryDeclarations, fileModule, indexSources, publicFile } from "./file-modules.mjs"
 import { splitStdlib, sharedTypes, verifyImports } from "./stdlib.mjs"
 import { componentBridge, componentRevision } from "./hmr.mjs"
 import { ranges, updateText } from "./literals.mjs"
@@ -121,6 +122,7 @@ async function initialize(s, reuse, inference) {
   const runner = await pluginDir(tools, true)
   const plugin = await pluginDir(tools)
   const generated = prepareInputs(p, api, tools, work, reuse, kotlin)
+  s.generated=generated
   s.bridge = tools.hmr ? componentBridge(generated, work, tools.hmr, true, p.perFile) : {entries:[]}
   const files = [...api.files, ...kotlin, ...generated]
   if (s.bridge.source) files.push(s.bridge.source)
@@ -197,7 +199,12 @@ function commitFiles(s, key, revision, stats, timestamp) {
   const { p, work } = s
   const split = join(work, "out")
   const runtime = s.tools.sharedStdlib
-  const previous = s.fileRevision
+  // The source-to-value relation changes on a new factory or signature.
+  // Never republish old links after that change. A literal-only patch does
+  // not change the generated source contract.
+  const values=stats.mode==="text" && s.values ? s.values : publicValues(s.api,[...s.kotlin,...s.generated])
+  const sameValues=JSON.stringify(values)===JSON.stringify(s.values)
+  const previous = sameValues ? s.fileRevision : undefined
   if (previous && revision && (stats.mode === "text" || stats.backend === "resident" || stats.backend === "rebase" && stats.emitted)) {
     const changed = Object.keys(revision.components).filter(name =>
       previous.components[name]?.hash !== revision.components[name].hash)
@@ -229,7 +236,7 @@ function commitFiles(s, key, revision, stats, timestamp) {
             const dest=join(p.output,file)
             if (!existsSync(dest) || read(dest)!==content) pending.set(dest,content)
           })
-          const result=publicFile(path,code,read(join(split,types)),s.exports,s.api.context.libraries,runtime,link)
+          const result=publicFile(path,code,read(join(split,types)),s.exports,s.api.context.libraries,runtime,link,s.valueLinks)
           code=result.js
           const dest=join(p.output,types)
           if (!existsSync(dest) || read(dest)!==result.types) pending.set(dest,result.types)
@@ -295,7 +302,8 @@ function commitFiles(s, key, revision, stats, timestamp) {
     const data = existsSync(index) ? JSON.parse(read(index)) : null
     s.exports = data && {...data,types:data.types.map(tree=>({tree}))}
     s.templates = new Map()
-    s.runtimeNames = emitFiles({split,out:next,name:p.module,runtime,dev:true,templates:s.templates,text:revision?.text,
+    const additions=valueLinks(split,p.module,values)
+    s.runtimeNames = emitFiles({additions,split,out:next,name:p.module,runtime,dev:true,templates:s.templates,text:revision?.text,
       index:s.exports,libraries:s.api.context.libraries})
     const factories = new Map(s.bridge.entries.map(e=>[e.name,e.factory]))
     s.privateFiles = new Set([s.bridge.source,...factories.values()])
@@ -313,6 +321,8 @@ function commitFiles(s, key, revision, stats, timestamp) {
     for (const dir of ["bindings","generated"]) if (existsSync(join(work,dir))) cpSync(join(work,dir),join(next,dir),{recursive:true})
     writeFileSync(join(next,"key"),key)
     publish(next,p.output,rollback)
+    s.values=values
+    s.valueLinks=additions
     s.fileRevision = revision
     s.key = key
     return {changed:true,js:p.js,types:p.types,stats,changedModules:[],graph}
@@ -367,7 +377,9 @@ function commit(s, key, revision, stats, timestamp) {
       }
       const base = rawTypes === s.rawTypes ? s.baseTypes :
         developmentTypes(runtime ? sharedTypes(runtime,rawTypes,false) : rawTypes, raw)
-      const { js: linked, types: declaration } = publicModule(raw, base, s.exports, s.api.context.libraries)
+      const values=publicValues(s.api,[...s.kotlin,...s.generated])
+      const result=publicModule(raw, base, s.exports, s.api.context.libraries)
+      const { js: linked, types: declaration } = applyValues(result,linkValues(values,new Map([[js,raw]]))?.get(js))
       writeFileSync(join(next, js), linked + appended)
       writeFileSync(types, declaration)
       if (s.declaration !== declaration) checkTS(p, s.scripts, types, s.api)

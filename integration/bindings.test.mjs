@@ -127,6 +127,65 @@ test("a DSL projection provides a generic trailing receiver and a chainable resu
   await assert.rejects(compileProject(root),/missing/)
 })
 
+test("plugin public values preserve the original export and cross-file generic factory identity",async t=>{
+  const {root,path,put}=fixture(t)
+  put("package.json",{name:"producer",type:"module",dependencies:{views:"1.0.0"}})
+  put("kotlin.json",{name:"producer",platform:["kotlin","es"],output:{type:"library",dir:"dist"}})
+  put("node_modules/views/package.json",{name:"views",version:"1.0.0",kjs:{format:1,plugins:["./index.mjs"]}})
+  put("node_modules/views/index.mjs",`export default {
+    name:"views",
+    projectExports({files}) {
+      const record=files.find(f=>f.file.endsWith("Maker.kt"))?.read().split("\\n").find(l=>l.startsWith("// value "))
+      return record?[{name:record.slice(9),origin:"Maker",factory:"getBuilder",
+        type:"<T>(row:T, select:(value:T)=>void) => {readonly model:{readonly row:T}}"}]:[]
+    }
+  }`)
+  const source=`// value make
+    class Maker(val id:String)`
+  put("src/Maker.kt",source)
+  put("src/Bridge.kt",`@file:OptIn(kotlin.js.ExperimentalJsExport::class)
+    private val builder:dynamic=js("(function(row, select) { select(row); return {model:{row:row}} })")
+    @JsExport fun getBuilder():dynamic=builder`)
+  await compileProject(root)
+  const producer=await import(pathToFileURL(path("dist/producer.mjs")))
+  assert.equal(producer.make,producer.getBuilder())
+  assert.equal(new producer.Maker("ok").id,"ok")
+  const file=JSON.parse(read(path(".kjs/current/kt-modules.json")))["src/Maker.kt"]
+  const single=await import(pathToFileURL(path("dist/"+file)))
+  assert.equal(single.make,producer.make)
+  put("consumer/node_modules/producer/package.json",{name:"producer",type:"module",exports:{".":"./producer.mjs"}})
+  cpSync(path("dist"),path("consumer/node_modules/producer"),{recursive:true})
+  put("consumer/main.mts",`import {make} from "producer"
+    const result=make({id:1},row=>{
+      row.id.toFixed()
+      // @ts-expect-error payload is inferred
+      row.missing
+    })
+    result.model.row.id.toFixed()
+    // @ts-expect-error no field on the returned row
+    result.model.row.other
+    // @ts-expect-error readonly result
+    result.model.row={id:2}
+    // @ts-expect-error incompatible callback
+    make("a",(n:number)=>{})
+  `)
+  const ts=(await import("typescript")).default
+  const program=ts.createProgram([path("consumer/main.mts")],{module:ts.ModuleKind.NodeNext,target:ts.ScriptTarget.ESNext,
+    strict:true,noEmit:true,types:[]})
+  assert.deepEqual(ts.getPreEmitDiagnostics(program).map(d=>ts.flattenDiagnosticMessageText(d.messageText," ")),[])
+  put("src/Maker.kt",source.replace("value make","value Maker"))
+  await assert.rejects(compileProject(root),/Conflicting public JS export/)
+  assert.match(read(path("dist/"+file.replace(/\.mjs$/,".d.mts"))),/const make: <T>/)
+  put("src/Maker.kt",source.replace("value make","value create"))
+  await compileProject(root)
+  const types=()=>read(path("dist/"+file.replace(/\.mjs$/,".d.mts")))
+  assert.match(types(),/const create: <T>/)
+  assert.doesNotMatch(types(),/const make:/)
+  put("src/Maker.kt","class Maker(val id:String)")
+  await compileProject(root)
+  assert.doesNotMatch(types(),/const (?:make|create):/)
+})
+
 test("FIR-only scopes erase a typed receiver and a chained result to shared non-Vue runtime classes",async t=>{
   const {root,put,path}=fixture(t)
   put("package.json",{name:"plain",type:"module",dependencies:{badges:"1.0.0","sample-controls":"1.0.0"}})

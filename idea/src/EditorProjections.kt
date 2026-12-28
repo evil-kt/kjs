@@ -183,6 +183,17 @@ internal class EditorProjections(private val project:Project,private val scope:C
                     val update=previous?.files?.map { it.info }!=files.map { it.info } || previous.module!=module
                     val bus=project.analysisMessageBus.syncPublisher(KotlinModificationEvent.TOPIC)
                     if (update) bus.onModification(KotlinModuleStateModificationEvent(module,KotlinModuleStateModificationKind.UPDATE))
+                    event.getAsJsonArray("projected")?.let { providers ->
+                        val values=providers.associate { record ->
+                            val provider=record.asJsonObject
+                            provider["plugin"].asString to provider.getAsJsonArray("values").map { v ->
+                                val item=v.asJsonObject
+                                val origin=request.anchors[item["owner"].asInt]
+                                LiveValue(checkNotNull(origin.virtualFile).path,item["name"].asString,item["declaration"].asString)
+                            }
+                        }
+                        project.getService(ProjectSync::class.java).live.projectValues(process,name,values)
+                    }
                     snapshots=snapshots+(name to next)
                     if (update) bus.onModification(KotlinModuleOutOfBlockModificationEvent(module))
                     failure=null

@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { dirname, join, posix, relative, sep } from "node:path"
 import ts from "typescript"
+import { linkValues, applyValues } from "./export-values.mjs"
 import { publicModule } from "./declarations.mjs"
 import { exportedNames, splitStdlib } from "./stdlib.mjs"
 
@@ -190,17 +191,27 @@ export function declarationLinks(split,runtime,save,files) {
   }
 }
 
-export function publicFile(path,js,body,index,libraries,runtime,link) {
+export function publicFile(path,js,body,index,libraries,runtime,link,values) {
   const keys = new Set()
   for (const s of parse(path,js).statements) if (ts.isExportDeclaration(s))
     for (const e of s.exportClause?.elements ?? []) keys.add(e.name.text)
   const selected = index && {...index,symbols:index.symbols.filter(s=>keys.has(s.jsExport?.owner?.split(".")[0] ?? s.jsExport?.name))}
   const result = publicModule(js,body,selected,libraries,runtime?.name ?? specifier(path,splitStdlib))
+  applyValues(result,values?.get(path))
   if (result.types && link) result.types=link(path,result.types)
   return {...result,privateBridge:keys.has("__kjsComponents")}
 }
 
-export function emitFiles({split,out,name,runtime,index,libraries=[],types=true,api,dev=false,text,templates}) {
+export function valueLinks(split,name,values) {
+  if (!values?.length) return
+  const entry=name+".mjs"
+  const files=parse(entry,read(join(split,entry))).statements.filter(ts.isExportDeclaration)
+    .map(s=>s.moduleSpecifier?.text).filter(Boolean).map(p=>posix.normalize(p))
+  return linkValues(values,new Map(files.map(p=>[p,read(join(split,p))])))
+}
+
+export function emitFiles({split,out,name,runtime,index,libraries=[],types=true,api,dev=false,text,templates,
+                           values,additions=valueLinks(split,name,values)}) {
   const names = runtime && exportedNames(runtime)
   const files = readdirSync(split,{recursive:true})
   const save = (relative,content) => {
@@ -223,7 +234,7 @@ export function emitFiles({split,out,name,runtime,index,libraries=[],types=true,
     if (exported.has(path)) {
       const dts = path.slice(0,-4)+".d.mts"
       const body = types && existsSync(join(split,dts)) ? read(join(split,dts)) : undefined
-      const result = publicFile(path,js,body,index,libraries,runtime,link)
+      const result = publicFile(path,js,body,index,libraries,runtime,link,additions)
       js = result.js
       if (body !== undefined && !(dev && result.privateBridge)) {
         save(dts,result.types)

@@ -369,6 +369,33 @@ class ShelfStarter : ModernApplicationStarter() {
                 check("App.export.mjs" in entry.readText() && "App.export.mjs" in adapter.readText())
                 check("function bookshelf(" in implementation.readText())
                 println("[bindings] reverse declarations and App.kt adapter ready")
+                val contract=entry.parentFile.walkTopDown().single { it.name=="Views.export.d.mts" }
+                fun doc(f:File)=checkNotNull(FileDocumentManager.getInstance().getDocument(checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(f))))
+                val draft=readAction { doc(File(root,"src/Views.kt")) }
+                val declaration=readAction { doc(contract) }
+                val saved=draft.text
+                check("const makeCard: <T>" in declaration.text) { declaration.text }
+                suspend fun viewChange(source:String, name:String?) {
+                    withContext(Dispatchers.EDT) {
+                        WriteCommandAction.runWriteCommandAction(project) { draft.setText(source) }
+                        PsiDocumentManager.getInstance(project).commitDocument(draft)
+                    }
+                    withTimeout(20_000) {
+                        while (true) {
+                            check(sync.projections.failure==null) { sync.projections.failure.orEmpty() }
+                            val content=declaration.text
+                            if (("const makeCard:" in content)==(name=="makeCard") &&
+                                ("const newCard:" in content)==(name=="newCard")) break
+                            delay(100)
+                        }
+                    }
+                    check("const newCard:" !in contract.readText())
+                    check("class CardView" in declaration.text)
+                }
+                viewChange(saved.replace("makeCard","newCard"),"newCard")
+                viewChange(saved.replace("@View(\"makeCard\") ",""),null)
+                viewChange(saved,"makeCard")
+                println("[bindings] PASS unsaved public view add, change and delete")
                 withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
                 File(root, ".kjs/verified").writeText("OK")
                 println("[bindings] PASS")

@@ -1,3 +1,4 @@
+import {publicSignature} from "./export-values.mjs"
 import {spawn} from "node:child_process"
 import {basename,delimiter} from "node:path"
 import {createInterface} from "node:readline"
@@ -73,6 +74,7 @@ export function editorPlugins(project,tools,classpath) {
   return {
     config:{annotations:[...annotations],callAnnotations:[...calls],plugins:plugins.map(p=>p.name)},
     async project(snapshot,signal) {
+      const projected=[],names=new Set()
       const files=[],diagnostics=[],links=[],owners=new Map(),anchors=new Set()
       for (const owner of snapshot.classes) for (const cls of [owner,...(owner.nested ?? [])]) {
         anchors.add(cls.anchor)
@@ -98,6 +100,15 @@ export function editorPlugins(project,tools,classpath) {
           if(signal.aborted || !project.bindingOrigins?.has(plugin.name))throw error
           throw Error("Editor provider "+providerOrigin(plugin.name)+" failed: "+error.message,{cause:error})
         }
+        if (result?.exports!==undefined) {
+          const values=result.exports.map(({owner,name,type})=>{
+            const source=snapshot.classes.find(c=>c.anchor===owner)
+            if (!source || names.has(name)) throw Error("Invalid projected export "+name+" from "+plugin.name)
+            names.add(name)
+            return {owner,name,declaration:publicSignature(plugin.name,name,source.name,type)}
+          })
+          projected.push({plugin:plugin.name,values})
+        }
         for (const file of result?.files ?? []) {
           const owner=snapshot.classes.find(c=>c.anchor===file.owner)
           const names=xs=>Array.isArray(xs) && xs.every(n=>typeof n==="string" && n && !/[.\\/<>\0]/.test(n))
@@ -121,7 +132,7 @@ export function editorPlugins(project,tools,classpath) {
           diagnostics.push({...item,plugin:plugin.name})
         }
       }
-      return {files,diagnostics,links}
+      return {files,diagnostics,links,...projected.length?{projected}:{}}
     },
     close:()=>worker.close()
   }

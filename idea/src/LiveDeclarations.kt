@@ -27,12 +27,14 @@ import java.security.MessageDigest
 internal class LiveDeclarations(
     private val project: Project, private val scope: CoroutineScope, private val references: SourceReferences
 ) {
-    private data class Work(val child:Process, val revision:Long, val dirty:Set<String>, val modules:List<LiveModule>)
+    private data class Work(val child:Process, val revision:Long, val dirty:Set<String>, val modules:List<LiveModule>,
+                            val projected:Map<String,LiveValues>)
     private val log = logger<LiveDeclarations>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val pending = linkedSetOf<String>()
     @Volatile private var tracked = emptySet<String>()
     private val modules = linkedMapOf<String,LiveModule>()
+    private val projected = mutableMapOf<String,LiveValues>()
     private val views = linkedMapOf<String,LiveView>()
     @Volatile private var owner:Process? = null
     @Volatile private var revision = 0L
@@ -96,7 +98,7 @@ internal class LiveDeclarations(
                 val work = synchronized(this@LiveDeclarations) {
                     val process = owner
                     if (process==null || pending.isEmpty()) null
-                    else Work(process,revision,pending.toSet(),modules.values.toList())
+                    else Work(process,revision,pending.toSet(),modules.values.toList(),projected.toMap())
                 } ?: continue
                 val slow = launch {
                     delay(550)
@@ -135,10 +137,20 @@ internal class LiveDeclarations(
         tracked = participants
         revision++
         modules.clear()
+        projected.clear()
         pending.clear()
         completed = revision
         report(null)
         wake.trySend(Unit)
+    }
+
+    @Synchronized fun projectValues(child:Process,module:String,next:LiveValues) {
+        if (owner!==child || next==projected[module]) return
+        val old=projected.put(module,next)
+        if (module !in modules) return
+        for (value in (old.orEmpty().values+next.values).flatten()) edited(value.source)
+        if (old==null) for (unit in modules.getValue(module).units)
+            if (unit.ranges.any { it.plugin!=null }) unit.kotlin?.let(::edited)
     }
 
     @Synchronized fun edited(path:String) {
@@ -204,7 +216,7 @@ internal class LiveDeclarations(
             }
             LiveUnit(path.path,source,raw,data.getAsJsonArray("ranges").map {
                 val range = it.asJsonObject
-                LiveRange(LiveKey(range["kind"].asString,range["name"].asString),range["start"].asInt,range["end"].asInt)
+                LiveRange(LiveKey(range["kind"].asString,range["name"].asString),range["start"].asInt,range["end"].asInt,range["plugin"]?.asString)
             })
         }
         if (units.isEmpty()) return
@@ -221,6 +233,7 @@ internal class LiveDeclarations(
         synchronized(this) {
             if (owner!==child) return
             modules[model.name] = module
+            if (model.name in projected) for (path in inputs) edited(path)
             for (path in dirty) edited(path)
         }
     }
@@ -255,7 +268,9 @@ internal class LiveDeclarations(
             }
         }
         if (!isCurrent(work)) return
-        val drafts = results.values.flatMap { it.declarations.entries }.associate { it.toPair() }
+        val drafts = results.flatMap { (module,result) ->
+            module.declarations(result,work.projected[module.name]).entries
+        }.associate { it.toPair() }
         val touched = mutableListOf<LiveView>()
         withContext(Dispatchers.EDT) {
             if (!isCurrent(work) || !TrustedProjects.isProjectTrusted(project)) return@withContext

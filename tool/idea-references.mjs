@@ -22,7 +22,11 @@ function exportRanges(src) {
       ts.isVariableStatement(decl) && decl.declarationList.declarations.length===1 ? "property" : null
     if (!kind) continue
     const name = kind==="property" ? decl.declarationList.declarations[0].name : decl.name
-    if (name && ts.isIdentifier(name)) ranges.push({kind,name:name.text,start:decl.getStart(src),end:decl.end})
+    if (!name || !ts.isIdentifier(name)) continue
+    const tag=ts.getJSDocTags(decl).find(t=>t.tagName.text==="kjsView")
+    const plugin=typeof tag?.comment==="string" ? tag.comment.trim() : undefined
+    ranges.push({kind,name:name.text,start:plugin?tag.parent.getStart(src):decl.getStart(src),end:decl.end,
+      ...plugin?{plugin}:{}})
   }
   return ranges
 }
@@ -186,6 +190,19 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
             if (propertyDeclaration(prop)) register(prop,declaration.name.text,"property")
           }
         } else if (ts.isFunctionDeclaration(declaration)) register(declaration,"","function")
+      }
+      // Public view identifiers navigate to a local declaration. Renaming
+      // the Kotlin class must not silently rename the plugin's JS API.
+      for (const declaration of file.statements) if (ts.isVariableStatement(declaration)) {
+        const origin=ts.getJSDocTags(declaration).find(t=>t.tagName.text==="kjsOrigin")?.comment
+        if (typeof origin!=="string") continue
+        const owner=file.statements.find(s=>(ts.isClassDeclaration(s)||ts.isFunctionDeclaration(s)) && s.name?.text===origin.trim())
+        const target=owner && targets.get(checker.getSymbolAtLocation(owner.name))
+        const name=declaration.declarationList.declarations[0]?.name
+        const key=name && checker.getSymbolAtLocation(name)
+        if (!target || !key) continue
+        names.add(name.text)
+        targets.set(key,target)
       }
     }
 
