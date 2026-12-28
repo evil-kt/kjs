@@ -189,6 +189,8 @@ content: {
 
 FIR 在实参推断后检查可写性、setter 可见性和事件参数能否赋给目标，随后把左值交给本地适配器。适配器负责读写及回调注册。宿主不会先调用 getter 或执行回调。
 
+若框架对特定写回目标有转换约定，可在某一条 `writes` 上添加 `coerce: {target:"kotlin.String", writer:"demo.normalize"}`。本例中只有非空的 `String` 左值使用这个适配器。初始读取、setter 和参数互斥仍按原规则检查。可空目标、泛型实例和其他绑定不会继承此转换。
+
 ### 可选值的包装与省略
 
 适配器可以提供 `inputBox: { type: "demo.Option", factory: "demo.present", omitted: "demo.Option.Skip" }`。名称都指向已解析的 Kotlin 声明。单例 `omitted` 可省略，只有已登记的单例才代表不传键。框架在构造最终 JS 对象时处理内容拆箱和省略。显式 `kotlin.js.undefined` 保留键，允许传入空值的声明可以接收 `null`。

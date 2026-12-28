@@ -95,7 +95,9 @@ internal class LowerJsMembers : IrGenerationExtension {
                             if (writer!=null) {
                                 // Give the existing framework transform the l-value itself.
                                 // A property receiver with effects must be captured only once.
-                                +irCall(adapter(writer)).apply {
+                                val exact = (value.type as? IrSimpleType)?.takeIf { !it.isNullable() && it.arguments.isEmpty() }
+                                    ?.classFqName?.asString()
+                                +irCall(adapter(binding.conversion(write,exact) ?: writer)).apply {
                                     typeArguments[0] = value.type
                                     arguments[0] = irGet(props)
                                     arguments[1] = irString(binding.keys[write[0].text] ?: write[0].text)

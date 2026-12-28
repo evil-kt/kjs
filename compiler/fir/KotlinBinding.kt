@@ -85,7 +85,7 @@ internal fun KotlinBinding.checkScalars(call: FirFunctionCall, context: CheckerC
             val name = p.name.asString()
             val rule = writes[name] ?: continue
             val input = (arg as? FirNamedArgumentExpression)?.expression ?: arg
-            if (!paired.add(rule[0].text) || rule.parts.any { it.text in supplied })
+            if (!paired.add(rule[0].text) || rule.parts.take(2).any { it.text in supplied })
                 report(input,"Conflicting binding for '" + rule[0].text + "'")
             val ref = (input as? FirPropertyAccessExpression)?.calleeReference as? FirResolvedNamedReference
             val property = ref?.resolvedSymbol as? FirPropertySymbol
@@ -103,6 +103,9 @@ internal fun KotlinBinding.checkScalars(call: FirFunctionCall, context: CheckerC
             }
             // K2 already checks the read direction. Independently check the
             // event's payload against the actual l-value after substitution.
+            val exact = input.resolvedType.takeIf { !it.isMarkedNullable && it.typeArguments.isEmpty() }
+                ?.classId?.asSingleFqName()?.asString()
+            if (conversion(rule,exact)!=null) continue
             val event = parameters.first { it.text==rule[1].text }.only
             val payload = (if (event.kind=="nullable") event.only else event)[0]
             val inferred = call.typeArguments.map { ((it as? FirTypeProjectionWithVariance)?.typeRef as? FirResolvedTypeRef)?.coneType }
