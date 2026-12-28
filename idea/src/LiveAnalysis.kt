@@ -65,6 +65,30 @@ internal class LiveModule(
 
     // This function is safe to restart after a cancelled read action. Only
     // commit a completed result after checking the document generation.
+    // Keep independent Kotlin edits and the framework's latest complete set.
+    // Work from the compiler baseline so a removed projection cannot linger.
+    fun declarations(analysis:LiveAnalysis, providers:LiveValues?):Map<String,String> {
+        if (providers.isNullOrEmpty()) return analysis.declarations
+        val drafts=analysis.declarations.toMutableMap()
+        val grouped=providers.values.flatten().groupBy { destinations[it.source] }
+        for (unit in units) {
+            val previous=unit.ranges.filter { it.plugin in providers.keys }
+            val current=grouped[unit.path].orEmpty()
+            if (previous.isEmpty() && current.isEmpty()) continue
+            val edits=linkedMapOf<LiveKey,String?>()
+            for ((path,group) in analysis.changes) if (destinations[path]==unit.path) edits.putAll(group)
+            for (r in previous) edits[r.key]=null
+            for (v in current) {
+                val key=LiveKey("property",v.name)
+                if (unit.ranges.any { it.key.name==v.name && it.plugin !in providers.keys } || edits[key]!=null)
+                    throw PendingExport("Conflicting JS export "+v.name)
+                edits[key]=v.declaration
+            }
+            drafts[unit.path]=unit.render(edits)
+        }
+        return drafts
+    }
+
     fun refresh(project:Project, dirty: Set<String>): LiveAnalysis {
         val next = current.sources.toMutableMap()
         val psi = PsiManager.getInstance(project)

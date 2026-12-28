@@ -3,7 +3,9 @@ package dev.kjs.query
 // Plain values survive a read action. Never hold a FIR session, PSI element
 // or a TS Program in an export snapshot.
 internal data class LiveKey(val kind: String, val name: String)
-internal data class LiveRange(val key: LiveKey, val start: Int, val end: Int)
+internal data class LiveRange(val key: LiveKey, val start: Int, val end: Int, val plugin:String? = null)
+internal data class LiveValue(val source:String,val name:String,val declaration:String)
+internal typealias LiveValues = Map<String,List<LiveValue>>
 internal data class LiveUnit(
     val path: String, val kotlin: String?, val original: String, val ranges: List<LiveRange>
 ) {
