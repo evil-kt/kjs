@@ -143,7 +143,7 @@ function invocation(plugin, request, dsl) {
       if (!qualified.test(type)||!qualified.test(factory))throw Error("Invalid shared SAM factory for "+type)
       writes.push(node("sam",type,node("factory",factory)))
     }
-    for(const {name,value,change} of dsl.writes??[]) {
+    for(const {name,value,change,coerce} of dsl.writes??[]) {
       const prop=parameters.find(p=>p.name===value)
       const listener=parameters.find(p=>p.name===change)
       const event=listener?.type?.[0]==="nullable"?listener.type[2]:listener?.type
@@ -151,7 +151,10 @@ function invocation(plugin, request, dsl) {
           !identifier.test(name) || parameters.some(p=>p.name===name))
         throw Error("Invalid write-back for "+operation+"."+name)
       parameters.push({name,type:prop.type,optional:true})
-      writes.push(node("write",name,node("value",value),node("change",change)))
+      if (coerce && (!dsl.writer || !qualified.test(coerce.target) || !qualified.test(coerce.writer)))
+        throw Error("Invalid write-back conversion for "+operation+"."+name)
+      writes.push(node("write",name,node("value",value),node("change",change),
+        ...coerce?[node("coerce",coerce.target,node("writer",coerce.writer))]:[]))
     }
     if (dsl.inputBox) {
       const {type,factory,omitted}=dsl.inputBox

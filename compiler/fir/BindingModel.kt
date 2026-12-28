@@ -46,6 +46,8 @@ internal data class KotlinBinding(val contract: TsType, private val lowering: Ts
     val keys = contract.parts.firstOrNull { it.kind=="keys" }?.parts.orEmpty().associate { it.text to it.only.text }
     val parameters = contract.parts.drop(2).dropWhile { it.kind=="keys" || it.kind=="generics" }
     val alternatives = writes.values.groupBy({ it[0].text }, { it.text })
+    fun conversion(rule: TsType, target: String?) =
+        rule.parts.getOrNull(2)?.takeIf { it.kind=="coerce" && it.text==target }?.only?.text
     val content = lowering?.get(0)?.parts?.singleOrNull { it.kind=="content" }
     val contentInputs = content?.parts.orEmpty().mapNotNullTo(mutableSetOf()) { it.text.takeIf(String::isNotEmpty) }
     fun hasDefault(p: TsType) = p.kind=="optional" || p.text in alternatives || p.text in contentInputs
@@ -53,7 +55,7 @@ internal data class KotlinBinding(val contract: TsType, private val lowering: Ts
         val pair = writes[name]
         if (pair!=null) return pair.parts.any { it.text in supplied } ||
             alternatives.getValue(pair[0].text).any { it in supplied }
-        return supplied.any { writes[it]?.parts?.any { field -> field.text==name } == true }
+        return supplied.any { writes[it]?.parts?.take(2)?.any { field -> field.text==name } == true }
     }
     val scalars by lazy { parameters.mapNotNull { p -> p.only.scalarInput()?.let { p.text to it } }.toMap() }
     val boxed by lazy {

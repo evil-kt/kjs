@@ -76,7 +76,12 @@ export interface DslProjection {
    * Its compiler plugin owns expansion to a read and a callback. Multiple names
    * may represent the same pair. A binding satisfies a required value and
    * excludes both the explicit value and its unary change handler. */
-  writes?: readonly {name:string, value:string, change:string}[]
+  writes?: readonly {
+    name:string, value:string, change:string
+    /** Override the local writer only for this exact non-null, non-generic target.
+     * The writer owns conversion of the update event, never of the initial read. */
+    coerce?: {target:string, writer:string}
+  }[]
   /** A direct call to a local wrapper factory can also supply optional scalar inputs.
    * The adapter unwraps the object. FIR checks the original factory argument. */
   inputBox?: {type:string, factory:string, omitted?:string}
