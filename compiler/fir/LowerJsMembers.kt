@@ -64,7 +64,7 @@ internal class LowerJsMembers : IrGenerationExtension {
                 val offset = if (context) 2 else 1
                 check(call.arguments.size == offset + binding.parameters.size)
                 val writer = Inference.cli.writer(binding.operation)
-                val result = dsl[org.jetbrains.kotlin.name.ClassId.topLevel(FqName(binding.result))]
+                val result = dsl[org.jetbrains.kotlin.name.ClassId.topLevel(dslName(binding.result))]
                     ?.carrier?.asSingleFqName()?.asString() ?: binding.result
                 val params = target.owner.parameters
                 val base = offset + (if (binding.scoped) 2 else 1)
@@ -246,7 +246,10 @@ internal class LowerJsMembers : IrGenerationExtension {
                 val property = fn.correspondingPropertySymbol?.owner
                 val scope=dsl[owner?.classId]
                 if (scope!=null) {
-                    val rule=scope.members[property?.name ?: fn.name]?.get(0)
+                    val member=scope.members[property?.name ?: fn.name]
+                    val rule=if (member!=null && property?.setter===fn)
+                        member[0].copy(text=member.parts.single { it.kind=="setter" }.text)
+                    else member?.get(0)
                     if (rule!=null) {
                         val receiver=checkNotNull(expression.arguments[0])
                         if (rule.text.isEmpty()) return receiver

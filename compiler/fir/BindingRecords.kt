@@ -21,7 +21,7 @@ internal fun FirTsTypes.bindingType(t: TsType, registry: TypeProjection, session
         "param" -> parameter(t.text)
         // Kotlin SAMs carry the DSL receiver. Retain K2's type variables all the
         // way down (Content<Scope<Row>>), including the native-list overload.
-        "kotlin" -> ClassId.topLevel(FqName(t.text)).constructClassLikeType(t.parts.map(::resolve).toTypedArray(),false)
+        "kotlin" -> (nestedDslId(t.text) ?: ClassId.topLevel(dslName(t.text))).constructClassLikeType(t.parts.map(::resolve).toTypedArray(),false)
         "keys" -> session.builtinTypes.stringType.coneType
         "function" -> ClassId.topLevel(FqName("kotlin.Function"+(t.parts.size-1)))
             .constructClassLikeType(t.parts.map(::resolve).toTypedArray(),false)

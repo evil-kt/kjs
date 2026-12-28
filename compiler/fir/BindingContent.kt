@@ -33,7 +33,7 @@ internal fun KotlinBinding.checkContent(call: FirFunctionCall, report: (FirExpre
         val target = (fn?.calleeReference as? FirResolvedNamedReference)?.resolvedSymbol as? FirNamedFunctionSymbol
         val id = target?.callableId
         val field = if (id==null) null else members.singleOrNull {
-            it[0].text==id.classId?.asSingleFqName()?.asString() && it[1].text==id.callableName.asString()
+            dslName(it[0].text)==id.classId?.asSingleFqName() && it[1].text==id.callableName.asString()
         }
         if (field!=null && fn!=null) {
             var receiver = fn.dispatchReceiver

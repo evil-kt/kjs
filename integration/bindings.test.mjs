@@ -209,6 +209,27 @@ test("FIR-only scopes erase a typed receiver and a chained result to shared non-
   assert.equal(badge.models(),"@Ada@Kol@Kol@Ada")
   assert.equal(badge.badgeCells(),"$Ada$k")
   put("src/Demo.kt",program+`
+    private fun wrongRows() {
+        val selected=forward(rows(row=Person("Ada"),detail={it.name}))
+        selected.observe { it.other }
+        selected.attach(RowsView.ref<String>())
+        RowsView.bounded<Person>()
+        val ref=RowsView.ref<Person>()
+        ref.value="wrong"
+        ref.original=Person("no")
+        ref.original.name
+        rows("ok",detail={it}).observe { it.name }
+    }`)
+  await assert.rejects(compileProject(root),e=>{
+    assert.match(e.message,/unresolved reference 'other'/i)
+    assert.match(e.message,/argument type mismatch.*Ref/i)
+    assert.match(e.message,/bound/i)
+    assert.match(e.message,/assignment type mismatch/i)
+    assert.match(e.message,/cannot be reassigned/i)
+    assert.match(e.message,/unresolved reference 'name'/i)
+    return true
+  })
+  put("src/Demo.kt",program+`
     private fun invalidCells(flag:Boolean) {
         rows("x")
         rows("x") { if(flag) slots.cell { it } }
@@ -252,6 +273,17 @@ test("FIR-only scopes erase a typed receiver and a chained result to shared non-
   await assert.rejects(compileProject(root),/TS2345.*level/)
   put("src/Demo.kt",program.replace("item.name","item.missing"))
   await assert.rejects(compileProject(root),/missing/)
+  for(const side of ["left","right"])put("src/"+side+"/Rows.js","export default {prefix:'$'}")
+  const pair=`import \`left/Rows.js\`.RowsView as Left
+import \`right/Rows.js\`.RowsView as Right
+import \`left/Rows.js\`.default as table
+private fun pair(ref:Left.Ref<String>)=table(row="a",detail={it}).attach(ref).done()
+fun isolated()=pair(Left.ref<String>())
+private fun right(ref:Right.Ref<String>)=ref`
+  put("src/Demo.kt",pair)
+  await compileProject(root)
+  put("src/Demo.kt",pair.replace("pair(Left.ref", "pair(Right.ref"))
+  await assert.rejects(compileProject(root),/argument type mismatch.*Ref/i)
 })
 
 test("real SFC and KVUE retain identity, context, event payload, omitted arguments and evaluation order",async t=>{

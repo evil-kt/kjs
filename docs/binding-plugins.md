@@ -170,6 +170,14 @@ fun label() = forward(badge)(item = Person("Ada")) { item.name }.done()
 - `adapter`、`writer` 和显式注册的 SAM 工厂由本地插件提供。成员调用在 IR 中传入实际接收者、可选的原始键和参数。`preserveAnnotation` 允许后续编译器插件处理必须保留的内容块。只有直接 Lambda 可以复用 SAM 工厂。
 - `scopes` 模式与 `declarations` 源码模式互斥。虚拟分类器不应作为 JS 构造器或反射类型使用。KLIB 只保留可移植签名，不能用生产端提供的代码选择消费端适配器。
 
+### 保留调用类型参数
+
+结果作用域的 `parameters` 按名称引用调用的泛型参数。例如 `Table<T>` 的 `observe((T) -> Unit)` 和返回的 `Table<T>` 共享本次调用推断出的 T。方法可通过 `generics` 单独声明泛型，两处均接受名称或带具体上界的 `{name,bound}`。未声明的类型变量在装载插件时报告。
+
+按父级在前的顺序声明 `nestedIn`。例如公开对象 `RowsView` 下声明 `Slots`，再给 `cell` 指定 `nestedIn: "RowsView.Slots"`。调用者可以直接引用 `RowsView.Slots.cell<Person>`。成员属性默认只读。可写属性通过 `setter` 指向一个额外的运行时函数，依次接收实际接收者、可选的键和值。
+
+`dslOwner(name, {module,exports})` 也适用于文件模块。可将伴生符号关联到该模块的 `default`，无需额外生成 JS 导出。两个目录中同名的模块各自拥有分类器，不能混用它们的引用。
+
 ### 内容块中的必填项
 
 在 `projectDsl` 的返回值里，`content` 将尾随块里的虚拟成员与参数关联。下例中，调用者可以提供 `detail`，也可以在当前内容块里调用 `slots.cell { ... }`。

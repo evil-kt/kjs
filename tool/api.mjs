@@ -364,7 +364,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     const requests=entry.exports ?? [...moduleExports]
     const selected=imported && projection && entry.exports ? requests.map(name=>{
       if(moduleExports.has(name)) return name
-      const owners=new Set(plugins.map(p=>p.dslOwner?.(name)).filter(n=>n && moduleExports.has(n)))
+      const owners=new Set(plugins.map(p=>p.dslOwner?.(name,{module:imported.pkg,exports:moduleExports})).filter(n=>n && moduleExports.has(n)))
       if(owners.size>1) throw Error("Ambiguous DSL companion "+name)
       return [...owners][0]??name
     }):requests

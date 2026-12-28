@@ -63,22 +63,47 @@ const projections = new WeakMap()
 
 // DSL scopes are data in the local lowering table. Neither the adapters nor
 // their symbols are restored from arbitrary producer KLIBs.
+function checkVariables(type,variables) {
+  if (!Array.isArray(type)) throw Error("Invalid DSL type")
+  if (type[0]==="param" && !variables.some(v=>v[1]===type[1]))
+    throw Error("Unbound DSL type variable "+type[1])
+  for (const part of type.slice(2)) checkVariables(part,variables)
+}
+function typeParameters(items,owner=[]) {
+  const used=new Set(owner.map(p=>p[1]))
+  return items.map(item=>{
+    const {name,bound}=typeof item==="string"?{name:item}:item
+    if (typeof name!=="string" || !identifier.test(name) || used.has(name) || bound && !Array.isArray(bound))
+      throw Error("Invalid DSL type variable "+name)
+    if(bound)checkVariables(bound,[])
+    used.add(name)
+    return node("param",name,...bound?[bound]:[])
+  })
+}
 function virtualScopes(spec,symbol,packageName) {
   if (!qualified.test(spec.adapter)||spec.writer && !qualified.test(spec.writer) ||
       spec.declarations!=null || spec.aliases!=null) throw Error("Invalid virtual DSL for "+symbol.export)
   const scopes=[],names=new Set(), exposed=[]
   let result
   for (const scope of spec.scopes) {
-    const {name,base,parameters=[],members=[]}=scope
-    if (!identifier.test(name)||names.has(name)||!qualified.test(base)||
-        parameters.some(p=>!identifier.test(p))||new Set(parameters).size!==parameters.length)
-      throw Error("Invalid DSL scope "+name)
-    names.add(name)
-    const full=(scope.exported?symbol.module:packageName)+"."+name
+    const {name,base,parameters=[],members=[],nestedIn=""}=scope
+    const path=nestedIn?nestedIn+"."+name:name
+    const variables=typeParameters(parameters)
+    if (!identifier.test(name)||names.has(path)||!qualified.test(base)||
+        (nestedIn && (!names.has(nestedIn) || scope.exported)) || scope.object && parameters.length)
+      throw Error("Invalid DSL scope "+path)
+    names.add(path)
+    const root=path.split(".")[0]
     if(scope.exported)exposed.push(name)
-    if(name===spec.result)result=full
+    const full=(exposed.includes(root)?symbol.module:packageName)+"."+path
+    if(!nestedIn && name===spec.result)result=full
     const seen=new Set()
-    const entries=members.map(({name,returns,parameters,adapter,key})=>{
+    const entries=members.map(({name,returns,parameters,adapter,setter,key,generics=[]})=>{
+      const methodVars=typeParameters(generics,variables)
+      if (!parameters && methodVars.length) throw Error("Generic DSL property "+name)
+      if (setter!==undefined && (!adapter || parameters || !qualified.test(setter))) throw Error("Invalid DSL setter "+name)
+      const available=[...variables,...methodVars]
+      checkVariables(returns,available)
       const identity=adapter===undefined
       if (!identifier.test(name)||seen.has(name)||!Array.isArray(returns) ||
           (!identity && !qualified.test(adapter)) || identity && (parameters||key!=null) ||
@@ -87,9 +112,12 @@ function virtualScopes(spec,symbol,packageName) {
       const args=new Set()
       return node(parameters?"method":"property",name,
         node("delegate",adapter??"",...key==null?[]:[node("key",key)]),returns,
+        ...setter?[node("setter",setter)]:[],
+        ...methodVars.length?[node("generics","",...methodVars)]:[],
         ...(parameters??[]).map(p=>{
           if(!identifier.test(p.name)||args.has(p.name)||!Array.isArray(p.type))throw Error("Invalid DSL argument "+name)
           args.add(p.name)
+          checkVariables(p.type,available)
           return node("required",p.name,p.type)
         }))
     })
@@ -100,7 +128,7 @@ function virtualScopes(spec,symbol,packageName) {
         throw Error("Invalid SAM factory on "+name)
       factories.push(node("sam",type,node("factory",factory),node("preserve",preserveAnnotation??"")))
     }
-    scopes.push(node("scope",full,node("base",base,...factories),node("variables","",...parameters.map(p=>node("param",p))),
+    scopes.push(node("scope",full,node("base",base,...factories),node("variables",nestedIn,...variables),
       node("value",scope.object?symbol.module+"."+symbol.export:"",
         ...(scope.returnsSelf??[]).map(name=>{
           if(!identifier.test(name)) throw Error("Invalid fluent member "+name)
@@ -136,6 +164,9 @@ function invocation(plugin, request, dsl) {
   const parameters=[...request.parameters]
   if(dsl) {
     operation+="_"+digest([dsl.adapter,dsl.result])
+    const result=dsl.scopes?.find(s=>s[1]===dsl.result)
+    if (result?.[3].slice(2).some(p=>!generics.some(g=>g[1]===p[1])))
+      throw Error("Unbound DSL result variable for "+operation)
     parameters.push(...dsl.parameters??[])
     const writes=[...dsl.scopes??[]]
     if (dsl.writer) writes.push(node("writer",dsl.writer))
@@ -295,14 +326,22 @@ export function bindModules(p,api,idea) {
   for (const entry of entries) {
     if (!entry.loader) continue
     const file = entry.source
-    const ctx = {file,ts,source:readFileSync(file,"utf8"),options:api.context.options,project:bindingType,
+    const ctx = {file,ts,source:(idea?p.bindingBuffers?.get(file):undefined)??readFileSync(file,"utf8"),options:api.context.options,project:bindingType,
       watchFile(path) { api.inputs.push(realpathSync(path)) }}
     const loaded = sync(entry.loader.load(ctx),"load")
     if (!loaded?.exports || typeof loaded.exports!=="object") throw Error("Missing binding exports for "+file)
     const exports = Object.keys(loaded.exports)
-    if (idea) api.completions[entry.pkg] = exports
+    if (idea) api.completions[entry.pkg] = [...exports]
     const lines = ["@file:JsModule("+JSON.stringify(entry.module)+")","package "+entry.kotlin,""]
+    const available=new Set(exports)
+    const requested=new Set()
     for (const name of entry.exports ?? exports) {
+      if (available.has(name)) { requested.add(name); continue }
+      const owners=new Set(plugins.map(p=>p.dslOwner?.(name,{module:entry.pkg,exports:available})).filter(n=>available.has(n)))
+      if(owners.size>1) throw Error("Ambiguous DSL companion "+name)
+      requested.add([...owners][0]??name)
+    }
+    for (const name of requested) {
       if (!identifier.test(name) || !Object.hasOwn(loaded.exports,name)) {
         if (idea) continue
         const site = entry.sites.get(name)
@@ -312,6 +351,8 @@ export function bindModules(p,api,idea) {
       const origin = relative(p.root,file).split(sep).join("/")+"#"+name
       const descriptor = pluginSymbol(entry,name,origin,p.manifestData.name ?? p.module)
       const symbol=bindValue(plugins,descriptor,loaded.exports[name],ctx,p.module)
+      for (const spec of projections.get(symbol)??[]) for (const field of spec.exposed??[])
+        if (available.has(field)) throw Error("Duplicate DSL export "+entry.pkg+"."+field)
       symbols.push(symbol)
       const {view}=symbol
       lines.push("external val "+packageName(name)+': @dev.kjs.JsView("'+view+'") dev.kjs.jsinfer')

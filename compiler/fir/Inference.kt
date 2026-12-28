@@ -427,6 +427,9 @@ internal class Inference(private val endpoint: String?,
             .flatMap { it[0].parts.asSequence() }.filter { it.kind=="scope" }
             .map(::DslScope).associateBy { it.id }
     }
+    internal val nestedDslIds by lazy {
+        dslScopes.values.filter { it.id.isNestedClass }.associate { it.spec.text to it.id }
+    }
     internal val samFactories by lazy {
         if (endpoint==null) emptyMap() else buildMap<String,String> {
             for (decl in snapshot.lowerings.values) for (rule in decl[0].parts) if (rule.kind=="sam") {

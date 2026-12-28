@@ -249,8 +249,12 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
         if (name == invokeName && invocation != null) {
             for ((index,variant) in invocation.withIndex()) processor(functions.computeIfAbsent(name to index) {
                 val (binding,nativeList) = variant
-                val result = binding.classType(binding.result)
-                types.createMemberFunction(owner,InvokeKey(binding),name,result) {
+                types.createMemberFunction(owner,InvokeKey(binding),name,{ variables ->
+                    val args=binding.resultVariables.map { variable ->
+                        variables[binding.generics.indexOfFirst { it.text==variable }].symbol.constructType(emptyArray(),false)
+                    }
+                    ClassId.topLevel(dslName(binding.result)).constructClassLikeType(args.toTypedArray(),false)
+                }) {
                     modality = Modality.ABSTRACT
                     status { isOperator = true }
                     binding.context?.let { contextReceiver(binding.classType(it)) }

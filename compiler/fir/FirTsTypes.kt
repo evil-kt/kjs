@@ -64,6 +64,7 @@ internal fun FirSession.tsTypes() = extensionService.declarationGenerators.filte
 // Fields and methods are created only when the receiver scope is queried.
 internal class FirTsTypes(session: FirSession, private val registrar: QueryRegistrar) : FirDeclarationGenerationExtension(session) {
     val projection get() = registrar.client(session)?.projection
+    fun nestedDslId(name: String) = registrar.client(session)?.nestedDslIds?.get(name)
     private val binaryLibrary by lazy { binaryClass("ArrayBuffer",session) != null }
 
     // ES types exist in Node too, but their Kotlin declarations are supplied
