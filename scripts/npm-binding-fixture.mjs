@@ -69,9 +69,12 @@ export function npmDslFixture(put) {
   put("node_modules/sample-controls/index.js",'export const Badge={prefix:"@"}, Rows={prefix:"$"}')
   put("node_modules/badges/index.mjs",`export default {
       name:"badges",
+      dslOwner(name,ctx){if(name==="RowsView") return ctx.exports.has("Rows")?"Rows":"default"},
+      resolveId({specifier,roots}) { if (specifier.endsWith("/Rows.js")) return roots[0]+"/"+specifier },
+      load(){ return {exports:{default:{valueType:["record",""],metadata:{rows:true}}}} },
       loadExport(record) { if(record.runtime==="sample-controls" && ["Badge","Rows"].includes(record.export)) return {valueType:["record",""]} },
-      generate(symbol) { if(symbol.runtime!=="sample-controls") return
-        if (symbol.export==="Rows") return {invoke:{operation:"render",generics:[{name:"T"}],parameters:[
+      generate(symbol) { if(symbol.runtime!=="sample-controls"&&!symbol.metadata?.rows) return
+        if (symbol.export==="Rows" || symbol.metadata?.rows) return {invoke:{operation:"render",generics:[{name:"T"}],parameters:[
           {name:"row",type:["param","T"]},{name:"detail",type:["function","",["param","T"],["string",""]]},
           {name:"fallback",optional:true,type:["string",""]}]}}
         return {invoke:{operation:"render",generics:[{name:"T"}],parameters:[
@@ -87,9 +90,24 @@ export function npmDslFixture(put) {
         {name:"after",optional:true,type:["function","",["void",""]]}]}} },
       lowerings:{render:{adapter:"badge.make",result:"badge.Box"}},
       projectDsl(value,{packageName,kotlin}) {
-        if(value.export==="Rows")return {result:"Table",adapter:"badge.table",
+        if(value.export==="Rows" || value.metadata?.rows)return {result:"Table",adapter:"badge.table",
           scopes:[
-            {name:"Table",base:"badge.Box",members:[{name:"done",parameters:[],returns:["string",""],adapter:"badge.finish"}]},
+            {name:"RowsView",exported:true,object:true,base:"dev.kjs.jsinfer",members:[
+              {name:"ref",generics:["R"],parameters:[],returns:kotlin(value.module+".RowsView.Ref",["param","R"]),adapter:"badge.reference"},
+              {name:"bounded",generics:[{name:"R",bound:["string",""]}],parameters:[],
+                returns:kotlin(value.module+".RowsView.Ref",["param","R"]),adapter:"badge.reference"}]},
+            {name:"Slots",nestedIn:"RowsView",base:"badge.Base",members:[]},
+            {name:"cell",nestedIn:"RowsView.Slots",base:"badge.Base",parameters:["R"],members:[
+              {name:"row",returns:["param","R"],adapter:"badge.item"}]},
+            {name:"Ref",nestedIn:"RowsView",base:"badge.Base",parameters:["R"],members:[
+              {name:"value",returns:["param","R"],adapter:"badge.item",setter:"badge.update"},
+              {name:"original",returns:["unknown",""],adapter:"badge.item"}]},
+            {name:"Table",base:"badge.Box",parameters:["T"],members:[
+              {name:"done",parameters:[],returns:["string",""],adapter:"badge.finish"},
+              {name:"observe",parameters:[{name:"fn",type:["function","",["param","T"],["void",""]]}],
+                returns:kotlin(packageName+".Table",["param","T"]),adapter:"badge.observe"},
+              {name:"attach",parameters:[{name:"ref",type:kotlin(value.module+".RowsView.Ref",["param","T"])}],
+                returns:kotlin(packageName+".Table",["param","T"]),adapter:"badge.attach"}]},
             {name:"Cells",base:"badge.Base",parameters:["T"],members:[
               {name:"cell",parameters:[{name:"content",type:["function","",["param","T"],["string",""]]}],
                returns:["void",""],adapter:"badge.accept"}]},
@@ -112,8 +130,12 @@ export function npmDslFixture(put) {
         "package badge",
         "sealed interface Option<out T> { object Skip:Option<Nothing>; class Value<T>(val item:T):Option<T> }",
         "fun <T> present(x:T):Option<T> = Option.Value(x)",
-        "open class Box(val value:String)",
-        "open class Base(val payload:Any?) { var cell:((Any)->String)?=null }",
+        "open class Box(val value:String,val row:Any?=null)",
+        "internal fun observe(box:Box,fn:(Any?)->Unit):Box=box.also { fn(it.row) }",
+        "internal fun reference(source:dev.kjs.jsinfer):Base=Base(source)",
+        "internal fun attach(box:Box,ref:Base):Box=box",
+        "internal fun update(base:Base,value:Any?) { base.payload=value }",
+        "open class Base(var payload:Any?) { var cell:((Any)->String)?=null }",
         "fun interface Content<S:Base> { fun S.draw() }",
         "internal fun accept(scope:Base, fn:(Any)->String) { scope.cell=fn }",
         "internal fun table(value:dev.kjs.jsinfer,props:dynamic):Box {",
@@ -121,7 +143,7 @@ export function npmDslFixture(put) {
         "  val f=props.body.unsafeCast<Content<Base>?>()",
         "  if(f!=null) with(f) { base.draw() }",
         "  val cb=base.cell ?: props.detail.unsafeCast<(Any)->String>()",
-        "  return Box(value.asDynamic().prefix + cb(props.row))",
+        "  return Box(value.asDynamic().prefix + cb(props.row),props.row)",
         "}",
         "fun interface Block<S:Base> { fun S.draw():String }",
         "internal fun item(scope:Base):dynamic=scope.payload",
@@ -142,19 +164,28 @@ export function npmDslFixture(put) {
   return `@file:OptIn(kotlin.js.ExperimentalJsExport::class)
     import npm.\`sample-controls\`.Badge as badge
     import npm.\`sample-controls\`.Rows as rows
+    import npm.\`sample-controls\`.RowsView
     import badge.Option
     import badge.present
     class Person(val name:String)
     private fun <T> forward(x:T)=x
     @JsExport fun runBadge():String = forward(badge)(item=Person("Ada")) { item.name }.done()
+    private fun showCell(cell:RowsView.Slots.cell<Person>):String=cell.row.name
     @JsExport fun badgeCells():String {
         val table=forward(rows)
         var trace=""
-        val a=table(row=Person("Ada")) {
+        val ref=RowsView.ref<Person>()
+        ref.value=Person("Lin")
+        check(ref.value.name=="Lin")
+        val node=table(row=Person("Ada")) {
             slots.cell { person -> trace+="C"; person.name }
             trace+="B"
-        }.done()
-        val b=table(row="K", detail={ it.lowercase() }).done()
+        }
+        val chained=forward(node).attach(ref).observe { selected -> check(selected.name=="Ada") }
+        check(node===chained)
+        val a=chained.done()
+        val b=table(row="K", detail={ it.lowercase() }).attach(RowsView.bounded<String>())
+            .observe { check(it.lowercase()=="k") }.done()
         check(table(row="other",fallback="x") { slots.cell { it } }.done()=="$"+"other")
         check(trace=="BC")
         return a+b

@@ -787,6 +787,8 @@ class ShelfStarter : ModernApplicationStarter() {
         check(issues.isEmpty()) { issues }
         verifyEditor(project,badge,"item.name",listOf("item.<caret>" to listOf("name")),
             "missing",subset=true,nativeCompletion=true)
+        verifyEditor(project,badge,"selected.name",listOf("selected.<caret>" to listOf("name")),
+            subset=true,nativeCompletion=true)
         verifyEditor(project,badge,"person.name",listOf("person.<caret>" to listOf("name")),
             subset=true,nativeCompletion=true)
         verifyEditor(project,badge,".done()",listOf(".<caret>" to listOf("done")),subset=true,nativeCompletion=true)
@@ -814,6 +816,9 @@ class ShelfStarter : ModernApplicationStarter() {
             editBadge(validBadge.replace("person.name", "person.missing"))
             val member = errors(badge)
             check(member.any { it.contains("missing") && it.contains("UNRESOLVED_REFERENCE") }) { member }
+            editBadge(validBadge.replace("RowsView.ref<Person>()","RowsView.ref<String>()"))
+            val incompatible = errors(badge)
+            check(incompatible.any { "ARGUMENT_TYPE_MISMATCH" in it && "Ref" in it }) { incompatible }
             editBadge(validBadge.replace("badge(model=label)", "badge(model=shelf.title)"))
             val setter = errors(badge)
             check(setter.any { it.contains("inaccessible setter",ignoreCase=true) }) { setter }
