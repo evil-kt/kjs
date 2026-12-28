@@ -19,7 +19,8 @@ internal data class LiveAnalysis(
 )
 
 internal class LiveModule(
-    val name: String, val baseline: LiveAnalysis, val units: List<LiveUnit>, val consumers: Set<String>
+    val name: String, val baseline: LiveAnalysis, val units: List<LiveUnit>, val consumers: Set<String>,
+    private val projectionAnnotations:Set<String> = emptySet()
 ) {
     private val single = units.singleOrNull()?.takeIf { it.kotlin==null }
     private val destinations = if (single!=null) baseline.sources.keys.associateWith { single.path }
@@ -57,7 +58,7 @@ internal class LiveModule(
             val document = FileDocumentManager.getInstance().getCachedDocument(vf)
             if (document!=null && FileDocumentManager.getInstance().isDocumentUnsaved(document)) continue
             val file = PsiManager.getInstance(project).findFile(vf) as? KtFile ?: continue
-            if (file.liveSource()!=baseline.sources[path]) continue
+            if (file.liveSource(projectionAnnotations)!=baseline.sources[path]) continue
             val signatures = FirExports(unit,destinations).read(file,keys,mutableMapOf())
             normalized.merge(path,signatures) { old,fresh -> old + fresh }
         }
@@ -101,7 +102,7 @@ internal class LiveModule(
             if (doc!=null && !manager.isCommitted(doc)) throw PendingExport("Waiting for Kotlin PSI")
             psi.findFile(file) as? KtFile ?: throw PendingExport("Kotlin PSI is unavailable")
         }
-        for (path in dirty) next[path] = source(path).liveSource()
+        for (path in dirty) next[path] = source(path).liveSource(projectionAnnotations)
         if (next==baseline.sources) return baseline
         val impacted = lookups.affectedExports(current.sources,next,dirty).toMutableMap()
         for ((path,problems) in current.incomplete)

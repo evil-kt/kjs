@@ -221,11 +221,13 @@ internal class LiveDeclarations(
         }
         if (units.isEmpty()) return
         val saved = inputs.associateWith { File(it).readText().replace("\r\n","\n").replace('\r','\n') }
+        val projectionAnnotations = event.getAsJsonArray("projectionAnnotations")
+            ?.mapTo(mutableSetOf()) { it.asString }.orEmpty()
         val baseline = readAction {
             val psi = KtPsiFactory(project,false)
-            LiveAnalysis(saved.mapValues { (path,text) -> psi.createFile(File(path).name,text).liveSource() })
+            LiveAnalysis(saved.mapValues { (path,text) -> psi.createFile(File(path).name,text).liveSource(projectionAnnotations) })
         }
-        val module = LiveModule(model.name,baseline,units,consumers)
+        val module = LiveModule(model.name,baseline,units,consumers,projectionAnnotations)
         val dirty = readAction {
             val manager = FileDocumentManager.getInstance()
             manager.unsavedDocuments.mapNotNull { manager.getFile(it)?.path }.filter { it in inputs }

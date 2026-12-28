@@ -214,7 +214,7 @@ export async function openIdeaProject(root, send, additions, messages) {
               layout = provider.layout
               available = true
             }
-            send({ event: "types", module: p.name, path, layout })
+            send({ event: "types", module: p.name, path, layout, projectionAnnotations:editor?.config.projectionAnnotations })
           }
         })
       }
