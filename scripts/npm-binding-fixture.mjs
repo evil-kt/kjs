@@ -98,5 +98,5 @@ export function npmDslFixture(put) {
     import npm.\`sample-controls\`.Badge as badge
     class Person(val name:String)
     private fun <T> forward(x:T)=x
-    @JsExport fun run():String = forward(badge)(item=Person("Ada")) { item.name }.done()`
+    @JsExport fun runBadge():String = forward(badge)(item=Person("Ada")) { item.name }.done()`
 }

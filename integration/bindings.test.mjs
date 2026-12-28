@@ -145,7 +145,7 @@ test("FIR-only scopes erase a typed receiver and a chained result to shared non-
   assert.equal(model.bindings[0].bindings[0][3][1],"npm.sample-controls.BadgeNode")
   assert.equal(model.bindings[0].source.file,path("node_modules/sample-controls/index.d.ts"))
   await compileProject(root)
-  assert.equal((await import(pathToFileURL(path("dist/plain.mjs")))).run(),"@Ada")
+  assert.equal((await import(pathToFileURL(path("dist/plain.mjs")))).runBadge(),"@Ada")
   assert.equal(existsSync(path(".kjs/current/bindings/Plugin_2.kt")),false)
   put("src/Demo.kt",program.replace("item.name","item.missing"))
   await assert.rejects(compileProject(root),/missing/)
