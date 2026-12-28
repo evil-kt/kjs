@@ -2,17 +2,24 @@
 
 一次发版包含三个 npm 包、GitHub Release 上的 IDEA 插件 ZIP 和 [Maven Central 注解库](maven-release.md)。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
 
-| npm 包 | 0.0.6 版本 | 内容 |
+| npm 包 | 0.0.7 版本 | 内容 |
 | --- | --- | --- |
-| `@evil-kt/stdlib` | `0.0.6-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
-| `@evil-kt/coroutines` | `0.0.6-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
-| `@evil-kt/kjs` | `0.0.6` | CLI、Vite 插件、IDEA 支持和两个运行时包的版本及校验清单 |
+| `@evil-kt/stdlib` | `0.0.7-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
+| `@evil-kt/coroutines` | `0.0.7-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
+| `@evil-kt/kjs` | `0.0.7` | CLI、Vite 插件、IDEA 支持和两个运行时包的版本及校验清单 |
 
 [制包脚本](../scripts/runtime-release.mjs)按 `kjs 版本-上游版本` 生成实际的 npm 版本。库版本在 SemVer 中属于预发布版本，发布时显式指定 `--tag latest`。CLI 使用精确版本，不依赖标签和范围解析。每个库的 tarball SHA-512 和文件 SHA-256 都写入 CLI 的 `lib/runtime.lock.json`。发布后如需更换任一库的内容，需要重新确定版本并生成对应的 CLI。
 
+## 0.0.7 组件互操作
+
+- [绑定插件](binding-plugins.md)可提供 FIR 作用域、嵌套类型和带泛型的链式调用。必填输入可由显式值、可写绑定或约定的内容块提供。
+- 通过 `projectExports` 为真实 JS 值声明公开名称和泛型类型。按文件导入和包入口共享同一实例。
+- IDEA 最低兼容版本升至 0.0.7，支持未保存的组件输入与公开值更新。旧插件需要从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 升级。
+- 可通过 `npm run test:bindings` 和 `npm run test:idea:bindings` 检查通用投影，通过 [KVUE 四向往返示例](https://github.com/IceCream-QAQ/KVUE/tree/master/kjs/demo/exports) 验证实际组件。
+
 ## 0.0.6 双栈候选验收
 
-[验证工作流](https://github.com/evil-kt/kjs/actions/runs/52104216069)在 `b27791b` 上以 `publish=false` 运行。三个构件任务均成功，npm 上传、GitHub Release、Central 提交与轮询均跳过。这个记录只证明候选构件通过检查。公开安装仍须等正式发版后另行验证。
+[验证工作流](https://github.com/evil-kt/kjs/actions/runs/52104216069)在 `b27791b` 上以 `publish=false` 运行。三个构件任务均成功，npm 上传、GitHub Release、Central 提交与轮询均跳过。随后在 [0.0.6 发布运行](https://github.com/evil-kt/kjs/actions/runs/52118327982)中完成正式交付。
 
 | 入口 | 本轮结果 |
 | --- | --- |
@@ -22,7 +29,7 @@
 | `npm run test:idea:jso` 与 `npm run test:idea:live` | 隔离 IDEA 工程通过 Kotlin 诊断、真实 TS 补全、未保存导航、深浅代理、只读和撤销验证。需要 0.0.6 或更高版本的插件 |
 | [KVUE 独立消费者](../TODO.md#当前双栈验证) | 同批 Maven 与 npm 构件，比较 KSP 输出和运行结果。KMP 保留包装，kjs 保留 Vue 原生引用。用 Vite 验证组件热更新与失败恢复 |
 
-正式发版时，按下方的工作流顺序先检查运行时和 CLI，再核对同一提交的插件 ZIP 与 Maven 注解。在新目录重新验证 `@evil-kt/kjs@0.0.6`、`com.evil-kt.kjs:kjs-annotations:0.0.6` 和 JS 变体，移除本地仓库覆盖。KVUE 侧的最终交付见 [KVUE #11](https://github.com/IceCream-QAQ/KVUE/issues/11)。
+发布新版本后，在新目录验证对应的 CLI、Maven 注解和 JS 变体，移除本地仓库覆盖。KVUE 侧的最终交付见 [KVUE #11](https://github.com/IceCream-QAQ/KVUE/issues/11)。
 
 ## 本地准备
 
@@ -97,7 +104,7 @@ KJS_TEST_PACKAGE_MANAGERS=npm,pnpm,yarn,bun,deno npm run test:registry
 发布后检查 GitHub 标签提交与 Actions 的提交一致，从 Release 下载两个附件，执行以下命令。
 
 ```sh
-shasum -a 256 -c kjs-idea-0.0.6.zip.sha256
+shasum -a 256 -c kjs-idea-0.0.7.zip.sha256
 ```
 
 发布后，在三个包的 npm 版本页核对来源仓库、工作流、提交和运行记录。可在临时项目安装三个精确版本后执行 `npm audit signatures`，并将从 npm 取回的归档与该次运行的 SHA-256 清单逐一比较。

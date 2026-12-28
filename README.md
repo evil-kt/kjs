@@ -4,6 +4,8 @@
 
 项目目前处于实验阶段，支持 TypeScript 6 和 Kotlin 2.5.0、2.4.21。
 
+0.0.7 支持[插件提供的 FIR 作用域和泛型 JS 导出](docs/binding-plugins.md)。组件库可以保留链式事件、作用域插槽和实例引用的类型。**升级到 0.0.7 时，请同步更新 [IDEA 插件](idea/README.md)至 0.0.7 或更高的兼容版本。**
+
 Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引用 `@evil-kt/stdlib`，最终由 Vite、Bun 或其他打包器进行 Tree Shaking。旧工程请移除 `output.stdlib`。详见[输出规则和书架实测](benchmarks/kvue-esm/README.md)。
 
 从 0.0.4 起，CLI、Vite 和标准库制包使用[原版 Kotlin 编译器](docs/stock-compiler.md)。IDEA 2026.3（263 系列）可[从磁盘安装独立插件](idea/README.md#安装和使用)，直接打开包含 `package.json` 和 `kotlin.json` 的工程目录。从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 下载插件 ZIP 和 SHA-256 校验文件。CLI 与插件同版发布，已兼容的插件可继续使用。项目从 0.0.4 升至 0.0.5 时需要先升级一次插件以支持协议 2。也可运行 `npm run pack:idea:installed` 在本地生成插件和配套的 KVUE 书架。
