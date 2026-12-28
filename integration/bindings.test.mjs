@@ -148,6 +148,24 @@ test("FIR-only scopes erase a typed receiver and a chained result to shared non-
   const badge=await import(pathToFileURL(path("dist/plain.mjs")))
   assert.equal(badge.runBadge(),"@Ada")
   assert.equal(badge.models(),"@Ada@Kol@Kol@Ada")
+  assert.equal(badge.badgeCells(),"$Ada$k")
+  put("src/Demo.kt",program+`
+    private fun invalidCells(flag:Boolean) {
+        rows("x")
+        rows("x") { if(flag) slots.cell { it } }
+        rows("x") { rows("nested") { slots.cell { it } } }
+        rows("x",detail={it}) { slots.cell { it } }
+        rows("x") { slots.cell { it }; slots.cell { it } }
+        rows("x",fallback="x") { slots.cell { it }; println("duplicate") }
+        rows(Person("Ada")) { slots.cell { it.missing } }
+    }`)
+  await assert.rejects(compileProject(root),e=>{
+    assert.equal(e.message.match(/missing required input 'detail'/gi)?.length,3,e.message)
+    assert.equal(e.message.match(/duplicate content for 'detail'/gi)?.length,2,e.message)
+    assert.match(e.message,/duplicate content for 'fallback'/i)
+    assert.match(e.message,/unresolved reference 'missing'/i)
+    return true
+  })
   put("src/Demo.kt",program+`
     private fun failures(s:Shelf, frozen:String) {
         var v="a"

@@ -70,6 +70,7 @@ private fun FirExpression.inputOrigin(): FirExpression {
 internal fun KotlinBinding.checkScalars(call: FirFunctionCall, context: CheckerContext, client: Inference?,
                                         report: (FirExpression,String) -> Unit) {
     val session = context.session
+    if (content!=null) checkContent(call,report)
     if (scalars.isEmpty() && writes.isEmpty()) return
     val arguments = (call.argumentList as? FirResolvedArgumentList)?.mapping ?: return
     if (writes.isNotEmpty()) {

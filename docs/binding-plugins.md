@@ -170,6 +170,19 @@ fun label() = forward(badge)(item = Person("Ada")) { item.name }.done()
 - `adapter`、`writer` 和显式注册的 SAM 工厂由本地插件提供。成员调用在 IR 中传入实际接收者、可选的原始键和参数。`preserveAnnotation` 允许后续编译器插件处理必须保留的内容块。只有直接 Lambda 可以复用 SAM 工厂。
 - `scopes` 模式与 `declarations` 源码模式互斥。虚拟分类器不应作为 JS 构造器或反射类型使用。KLIB 只保留可移植签名，不能用生产端提供的代码选择消费端适配器。
 
+### 内容块中的必填项
+
+在 `projectDsl` 的返回值里，`content` 将尾随块里的虚拟成员与参数关联。下例中，调用者可以提供 `detail`，也可以在当前内容块里调用 `slots.cell { ... }`。
+
+```js
+content: {
+  members: [{ scope: "Cells", method: "cell", parameter: "detail" }],
+  body: "fallback"
+}
+```
+
+`scope` 指向本次投影声明的作用域。`body` 可省略，指定后其余正文对应这个输入。只统计当前接收者上直接解析成功的调用。条件语句、其他组件的内层块及任意帮助函数均不能保证提供该输入。声明重复、显式参数和成员冲突，以及缺少必填项都会收到诊断。宿主只读 FIR，声明的执行和内容的惰性仍由适配器决定。
+
 ### 双向绑定
 
 `writes: [{name:"model",value:"item",change:"onItem"}]` 将可写目标关联到输入和单参数更新事件。同一对可以声明多个别名。必填的 `item` 可通过显式值或一个绑定提供。显式值仍可搭配回调，绑定不能同时搭配显式值、回调或另一个别名。

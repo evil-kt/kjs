@@ -159,6 +159,20 @@ function invocation(plugin, request, dsl) {
         throw Error("Invalid DSL input box for "+operation)
       writes.push(node("box",type,node("factory",factory),...(omitted?[node("omitted",omitted)]:[])))
     }
+    if (dsl.content) {
+      const {members=[],body}=dsl.content
+      const inputs=new Set(parameters.map(p=>p.name)), seen=new Set()
+      if (!dsl.trailing || body!==undefined && !inputs.has(body)) throw Error("Invalid content input for "+operation)
+      const provisions=members.map(({scope,method,parameter})=>{
+        const owner=dsl.scopes?.find(s=>s[1].split(".").at(-1)===scope)
+        const member=owner?.slice(5).find(m=>m[0]==="method"&&m[1]===method)
+        const key=scope+"."+method
+        if (!member || seen.has(key) || !inputs.has(parameter)) throw Error("Invalid content member "+key+" for "+operation)
+        seen.add(key)
+        return node("provides",parameter,node("scope",owner[1]),node("method",method))
+      })
+      writes.push(node("content",dsl.trailing.name,node("body",body??""),...provisions))
+    }
     if (dsl.trailing) parameters.push(dsl.trailing)
     dsl.operations.set(operation,node("lowering",operation,node("adapter",dsl.adapter,...writes),...callbacks(rule)))
   }
