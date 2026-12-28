@@ -170,6 +170,14 @@ private fun TypeProjection.argument(arg: FirExpression, contextual: Boolean, ann
         arg.storageEvidence(session) ?: arg.coneTypeOrNull else arg.coneTypeOrNull
     val type = if (original is ConeIntegerLiteralType) original.getApproximatedType() else original
     if (arg.isUndefined()) return TsType("undefined")
+    // An explicit widening of an existing JS object does not change its
+    // runtime representation. Only the standard identity cast proves this.
+    if (annotated && type?.classId==org.jetbrains.kotlin.name.StandardClassIds.Any && arg is FirFunctionCall) {
+        val fn=(arg.calleeReference as? FirResolvedNamedReference)?.resolvedSymbol as? FirNamedFunctionSymbol
+        val source=arg.explicitReceiver?.coneTypeOrNull
+        if (fn?.callableId?.asSingleFqName()?.asString()=="kotlin.js.unsafeCast" && source!=null &&
+            !source.isMarkedNullable && source.viewKey(this)!=null) return typed(source,session)
+    }
     if (type?.isMarkedNullable == true) member(arg)?.let { return it.readType() }
     if (arg is FirLiteralExpression) {
         when (val v = arg.value) {
@@ -243,8 +251,10 @@ internal fun plainData(type: ConeKotlinType, session: FirSession, external: Bool
                 val symbol = session.symbolProvider.getClassLikeSymbolByClassId(id) as? FirRegularClassSymbol ?: return null
                 val declaration = symbol.fir
                 val status = declaration.status
-                if (!declaration.origin.fromSource || status.isExternal || status.isInline ||
-                    declaration.classKind != org.jetbrains.kotlin.descriptors.ClassKind.CLASS) return null
+                val nativeInterface = status.isExternal &&
+                    declaration.classKind == org.jetbrains.kotlin.descriptors.ClassKind.INTERFACE
+                if (!declaration.origin.fromSource || status.isInline || !nativeInterface &&
+                    (status.isExternal || declaration.classKind != org.jetbrains.kotlin.descriptors.ClassKind.CLASS)) return null
                 // Never trigger a declaration generator during call resolution.
                 if (declaration.superTypeRefs.any {
                     val parent=(it as? FirResolvedTypeRef)?.coneType?.classId
@@ -266,7 +276,7 @@ internal fun plainData(type: ConeKotlinType, session: FirSession, external: Bool
                 active.remove(id)
                 if (fields.isEmpty()) return null
                 val row = TsType("record",parts=fields)
-                if (external) row else TsType("kotlin", name, listOf(row))
+                if (external || nativeInterface) row else TsType("kotlin", name, listOf(row))
             }
         }
         // The caller of plainData applies the outer nullability once.

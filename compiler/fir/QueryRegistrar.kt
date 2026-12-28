@@ -212,11 +212,20 @@ private class WriteType(session: FirSession, private val registrar: QueryRegistr
         if (left.propertySymbol()==null) return null
         val registry = registrar.client(session)?.projection ?: return null
         val field = registry.member(left,session) ?: return null
-        val setter = field.parts.getOrNull(1) ?: return null
-        left.replaceConeTypeOrNull(if (setter.kind == "union") ConeDynamicType.create(session) else mapping.type(setter, registry))
+        val setter = field.writeType(registry.plan.exactOptional)
+        when {
+            // Match an external interface structurally at this assignment only.
+            // The paired assignment checker verifies every such RHS, including non-null ones.
+            setter.kind=="union" || setter.structuralWrite(registry) ->
+                left.replaceConeTypeOrNull(ConeDynamicType.create(session))
+            field.parts.size>1 -> left.replaceConeTypeOrNull(mapping.type(setter,registry))
+        }
         return null
     }
 }
+
+private fun TsType.structuralWrite(registry:TypeProjection) =
+    kind=="shape" && !registry.named.knows(text) && registry.invocation(text)==null
 
 private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAdditionalCheckersExtension(session) {
     override val declarationCheckers = NativeNameChecks
@@ -283,7 +292,8 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
                 if (!property.writable) return
                 val write = property.writeType(client.exactOptional)
                 if (write.kind in setOf("dynamic", "unknown")) return
-                if (write.kind == "union" || rhs.coneTypeOrNull?.isMarkedNullable == true || rhs.isUndefined()) {
+                if (write.kind == "union" || write.structuralWrite(client.projection) ||
+                    rhs.coneTypeOrNull?.isMarkedNullable == true || rhs.isUndefined()) {
                     val message = client.checkWrite(rhs, write, session)
                     if (message != null) reporter.reportOn(rhs.source, FirErrors.UNSUPPORTED, message.atJsSource(expression.source,true))
                 }
