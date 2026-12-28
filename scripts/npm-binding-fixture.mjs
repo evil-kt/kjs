@@ -65,12 +65,16 @@ fun run():String {
 export function npmDslFixture(put) {
   put("node_modules/badges/package.json",{name:"badges",version:"1.0.0",kjs:{format:1,plugins:["./index.mjs"]}})
   put("node_modules/sample-controls/package.json",{name:"sample-controls",version:"1.0.0",type:"module",main:"index.js",types:"index.d.ts"})
-  put("node_modules/sample-controls/index.d.ts","export declare const Badge: {readonly prefix:string}")
-  put("node_modules/sample-controls/index.js",'export const Badge={prefix:"@"}')
+  put("node_modules/sample-controls/index.d.ts","export declare const Badge: {readonly prefix:string}\nexport declare const Rows: {readonly prefix:string}")
+  put("node_modules/sample-controls/index.js",'export const Badge={prefix:"@"}, Rows={prefix:"$"}')
   put("node_modules/badges/index.mjs",`export default {
       name:"badges",
-      loadExport(record) { if(record.runtime==="sample-controls" && record.export==="Badge") return {valueType:["record",""]} },
-      generate(symbol) { if(symbol.runtime!=="sample-controls") return; return {invoke:{operation:"render",generics:[{name:"T"}],parameters:[
+      loadExport(record) { if(record.runtime==="sample-controls" && ["Badge","Rows"].includes(record.export)) return {valueType:["record",""]} },
+      generate(symbol) { if(symbol.runtime!=="sample-controls") return
+        if (symbol.export==="Rows") return {invoke:{operation:"render",generics:[{name:"T"}],parameters:[
+          {name:"row",type:["param","T"]},{name:"detail",type:["function","",["param","T"],["string",""]]},
+          {name:"fallback",optional:true,type:["string",""]}]}}
+        return {invoke:{operation:"render",generics:[{name:"T"}],parameters:[
         {name:"item",type:["param","T"]},
         {name:"onItem",optional:true,type:["function","",["param","T"],["void",""]]},
         {name:"caption",optional:true,type:["string",""]},
@@ -81,6 +85,16 @@ export function npmDslFixture(put) {
         {name:"after",optional:true,type:["function","",["void",""]]}]}} },
       lowerings:{render:{adapter:"badge.make",result:"badge.Box"}},
       projectDsl(value,{packageName,kotlin}) {
+        if(value.export==="Rows")return {result:"Table",adapter:"badge.table",
+          scopes:[
+            {name:"Table",base:"badge.Box",members:[{name:"done",parameters:[],returns:["string",""],adapter:"badge.finish"}]},
+            {name:"Cells",base:"badge.Base",parameters:["T"],members:[
+              {name:"cell",parameters:[{name:"content",type:["function","",["param","T"],["string",""]]}],
+               returns:["void",""],adapter:"badge.accept"}]},
+            {name:"Content",base:"badge.Base",parameters:["T"],members:[
+              {name:"slots",returns:kotlin(packageName+".Cells",["param","T"])}]}],
+          trailing:{name:"body",optional:true,type:kotlin("badge.Content",kotlin(packageName+".Content",["param","T"]))},
+          content:{members:[{parameter:"detail",scope:"Cells",method:"cell"}],body:"fallback"}}
         return {result:"BadgeNode",adapter:"badge.make",writer:"badge.write",writes:[
           {name:"bindItem",value:"item",change:"onItem"},{name:"model",value:"item",change:"onItem"},
           {name:"bindCaption",value:"caption",change:"onCaption"}],
@@ -96,7 +110,16 @@ export function npmDslFixture(put) {
         "sealed interface Option<out T> { object Skip:Option<Nothing>; class Value<T>(val item:T):Option<T> }",
         "fun <T> present(x:T):Option<T> = Option.Value(x)",
         "open class Box(val value:String)",
-        "open class Base(val payload:Any?)",
+        "open class Base(val payload:Any?) { var cell:((Any)->String)?=null }",
+        "fun interface Content<S:Base> { fun S.draw() }",
+        "internal fun accept(scope:Base, fn:(Any)->String) { scope.cell=fn }",
+        "internal fun table(value:dev.kjs.jsinfer,props:dynamic):Box {",
+        "  val base=Base(props.row)",
+        "  val f=props.body.unsafeCast<Content<Base>?>()",
+        "  if(f!=null) with(f) { base.draw() }",
+        "  val cb=base.cell ?: props.detail.unsafeCast<(Any)->String>()",
+        "  return Box(value.asDynamic().prefix + cb(props.row))",
+        "}",
         "fun interface Block<S:Base> { fun S.draw():String }",
         "internal fun item(scope:Base):dynamic=scope.payload",
         "internal fun finish(node:Box):String=node.value",
@@ -113,11 +136,24 @@ export function npmDslFixture(put) {
     }`)
   return `@file:OptIn(kotlin.js.ExperimentalJsExport::class)
     import npm.\`sample-controls\`.Badge as badge
+    import npm.\`sample-controls\`.Rows as rows
     import badge.Option
     import badge.present
     class Person(val name:String)
     private fun <T> forward(x:T)=x
     @JsExport fun runBadge():String = forward(badge)(item=Person("Ada")) { item.name }.done()
+    @JsExport fun badgeCells():String {
+        val table=forward(rows)
+        var trace=""
+        val a=table(row=Person("Ada")) {
+            slots.cell { person -> trace+="C"; person.name }
+            trace+="B"
+        }.done()
+        val b=table(row="K", detail={ it.lowercase() }).done()
+        check(table(row="other",fallback="x") { slots.cell { it } }.done()=="$"+"other")
+        check(trace=="BC")
+        return a+b
+    }
     private class Shelf {
         var title="Ada"
             private set

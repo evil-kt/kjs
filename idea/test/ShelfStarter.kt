@@ -760,6 +760,8 @@ class ShelfStarter : ModernApplicationStarter() {
         check(issues.isEmpty()) { issues }
         verifyEditor(project,badge,"item.name",listOf("item.<caret>" to listOf("name")),
             "missing",subset=true,nativeCompletion=true)
+        verifyEditor(project,badge,"person.name",listOf("person.<caret>" to listOf("name")),
+            subset=true,nativeCompletion=true)
         verifyEditor(project,badge,".done()",listOf(".<caret>" to listOf("done")),subset=true,nativeCompletion=true)
         readAction {
             val bindings=File(root,".kjs-idea/kotlin/bindings").listFiles()!!
@@ -779,6 +781,12 @@ class ShelfStarter : ModernApplicationStarter() {
             editBadge(validBadge.replace("present(\"dark\")","present(\"invalid\")"))
             val rejected = errors(badge)
             check(rejected.any { "TS2345" in it && "tone" in it }) { rejected }
+            editBadge(validBadge.replace("slots.cell { person -> trace+=\"C\"; person.name }", ""))
+            val missing = errors(badge)
+            check(missing.any { it.contains("missing required input 'detail'",ignoreCase=true) }) { missing }
+            editBadge(validBadge.replace("person.name", "person.missing"))
+            val member = errors(badge)
+            check(member.any { it.contains("missing") && it.contains("UNRESOLVED_REFERENCE") }) { member }
             editBadge(validBadge.replace("badge(model=label)", "badge(model=shelf.title)"))
             val setter = errors(badge)
             check(setter.any { it.contains("inaccessible setter",ignoreCase=true) }) { setter }
