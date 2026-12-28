@@ -11,6 +11,9 @@ import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirNamedFunctionSymbol
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.psi
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 
 internal fun KotlinBinding.classType(name: String) = ClassId.topLevel(FqName(name)).constructClassLikeType(emptyArray(),false)
 
@@ -36,9 +39,21 @@ private fun FirExpression.inputOrigin(): FirExpression {
                     ?: return expression
                 if(!fn.fir.origin.fromSource || fn.typeParameterSymbols.size!=1) return expression
                 val parameter=fn.valueParameterSymbols.singleOrNull() ?: return expression
-                val result=(fn.fir.body?.statements?.singleOrNull() as? FirReturnExpression)?.result
-                val ref=(result as? FirPropertyAccessExpression)?.calleeReference as? FirResolvedNamedReference
-                if(ref?.resolvedSymbol!==parameter) return expression
+                val source=fn.fir.source?.psi as? KtNamedFunction
+                if(source!=null) {
+                    // IDE sessions can leave an unrelated declaration's body lazy.
+                    // An exact expression body consisting of its only parameter
+                    // proves identity without resolving the file recursively.
+                    val name=(source.bodyExpression as? KtNameReferenceExpression)?.getReferencedName()
+                        ?: return expression
+                    if(source.hasBlockBody() || source.valueParameters.singleOrNull()?.name!=name) return expression
+                } else {
+                    val body=fn.fir.body ?: return expression
+                    if (body is FirLazyBlock) return expression
+                    val result=(body.statements.singleOrNull() as? FirReturnExpression)?.result
+                    val ref=(result as? FirPropertyAccessExpression)?.calleeReference as? FirResolvedNamedReference
+                    if(ref?.resolvedSymbol!==parameter) return expression
+                }
                 expression.argumentList.arguments.singleOrNull() ?: return expression
             }
             else -> return expression
@@ -95,6 +110,8 @@ internal fun KotlinBinding.checkScalars(call: FirFunctionCall, session: FirSessi
                 supplied
             }
         } else supplied
+        // Report at this call even when the evidence came from a different declaration.
+        val location = if (origin===supplied) input else supplied
         val raw = payload ?: input.resolvedType
         val actual = if (raw is ConeIntegerLiteralType) raw.getApproximatedType() else raw
         if (actual is ConeDynamicType || actual.hasError()) continue
@@ -113,9 +130,9 @@ internal fun KotlinBinding.checkScalars(call: FirFunctionCall, session: FirSessi
             // without allowing explicit null at this call boundary.
             val present = (input as? FirElvisExpression)?.takeIf { optional && it.rhs.isUndefined() }?.lhs
             val expected = if (present == null) domain else unary("nullable",domain)
-            if (client == null) report(input,"Missing TS checker for '$key'")
+            if (client == null) report(location,"Missing TS checker for '$key'")
             else client.checkWrite(present ?: input,expected,session)?.let {
-                report(input,"TS2345 Invalid '$key': " + it.removePrefix("TS2322 "))
+                report(location,"TS2345 Invalid '$key': " + it.removePrefix("TS2322 "))
             }
             continue
         }
@@ -126,21 +143,21 @@ internal fun KotlinBinding.checkScalars(call: FirFunctionCall, session: FirSessi
             if (nullable && actual.classId==org.jetbrains.kotlin.name.StandardClassIds.Nothing && actual.isMarkedNullable) continue
             val target = if (scalar.values.firstOrNull()?.kind=="bool") "kotlin.Boolean" else "kotlin.String"
             if (actual.classId?.asSingleFqName()?.asString()!=target || actual.isMarkedNullable && !nullable) {
-                report(input,"TS2345 Expected $target for '$key', got $actual")
+                report(location,"TS2345 Expected $target for '$key', got $actual")
                 continue
             }
         }
         if (scalar.numeric) when (actual.classId?.asSingleFqName()?.asString()) {
             "kotlin.Int","kotlin.Double","kotlin.Nothing" -> Unit
             else -> {
-                report(input,"TS2345 Expected an Int or Double for TS number parameter '$key', got $actual")
+                report(location,"TS2345 Expected an Int or Double for TS number parameter '$key', got $actual")
                 continue
             }
         }
         val value = (input as? FirLiteralExpression)?.value ?: continue
         if (scalar.values.isNotEmpty() && scalar.values.none {
                 if (value is Number) value.toDouble()==it.text.toDoubleOrNull() else value.toString()==it.text
-            }) report(input,"TS2345 Expected '$key' to be one of " + scalar.values.joinToString { it.text })
+            }) report(location,"TS2345 Expected '$key' to be one of " + scalar.values.joinToString { it.text })
     }
 }
 
