@@ -19,6 +19,16 @@ internal fun TypePlan.acceptsOpaqueInput(carrier: TsType): Boolean {
     var fuel = 48
     val guards = mutableSetOf<String>()
     val wrappers = mutableSetOf<String>()
+    // The read transform must have an identity branch for the same input.
+    // A constant alias (e.g. Read<T> = number) is not evidence of forwarding.
+    fun retainsInput(t:TsType):Boolean {
+        if (--fuel<0) return false
+        return when(t.kind) {
+            "ref" -> t.parts==listOf(input) && retainsInput(body(t))
+            "if" -> t[0]==input && (t[2]==input || t[3]==input || retainsInput(t[3]))
+            else -> false
+        }
+    }
     fun forwards(t: TsType, guard: String?): Boolean {
         if (--fuel < 0) return false
         return when (t.kind) {
@@ -34,7 +44,11 @@ internal fun TypePlan.acceptsOpaqueInput(carrier: TsType): Boolean {
                 valid
             }
             "if" -> {
-                val key = if (t[0] == input && t[1].kind == "ref") t[1].text else guard
+                // [T] extends [Carrier] is the non-distributive form of this guard.
+                val tuple = t[0].kind=="tuple" && t[0].parts.size==1 && t[1].kind=="tuple" && t[1].parts.size==1
+                val left = if (tuple) t[0].only else t[0]
+                val right = if (tuple) t[1].only else t[1]
+                val key = if (left == input && right.kind == "ref") right.text else guard
                 forwards(t[2], key) && forwards(t[3], guard)
             }
             "intersection" -> t.parts.filterNot {
@@ -42,8 +56,15 @@ internal fun TypePlan.acceptsOpaqueInput(carrier: TsType): Boolean {
             }.singleOrNull()?.let { forwards(it, guard) } == true
             "tagged" -> forwards(t[0], guard)
             "record" -> t.parts.any { p ->
-                p.text == field.text && p.kind in setOf("val","var") && p[0] == input &&
-                    (field[0].kind != "var" || p.kind == "var" && (p.parts.getOrNull(1) ?: p[0]) == input)
+                if (p.text!=field.text || p.kind !in setOf("val","var")) return@any false
+                val read=p[0]
+                val write=p.parts.getOrNull(1) ?: read
+                if (read==input) return@any field[0].kind!="var" || p.kind=="var" && write==input
+                // A wrapper can compute its read view while explicitly accepting
+                // both the original T and that view on write. Keep K2's declared
+                // carrier for opaque payloads. Do not infer a structural TS row.
+                p.kind=="var" && read.kind=="ref" && read.parts==listOf(input) &&
+                    write.kind=="union" && write.parts.toSet()==setOf(input,read) && retainsInput(read)
             }
             else -> false
         }
