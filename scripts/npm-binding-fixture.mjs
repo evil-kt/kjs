@@ -72,6 +72,7 @@ export function npmDslFixture(put) {
       loadExport(record) { if(record.runtime==="sample-controls" && record.export==="Badge") return {valueType:["record",""]} },
       generate(symbol) { if(symbol.runtime!=="sample-controls") return; return {invoke:{operation:"render",generics:[{name:"T"}],parameters:[
         {name:"item",type:["param","T"]},
+        {name:"level",optional:true,type:["union","",["numeric","0"],["numeric","1"]]},
         {name:"tone",optional:true,type:["union","",["text","light"],["text","dark"],["null",""]]},
         {name:"mixed",optional:true,type:["union","",["string",""],["number",""],["boolean",""]]},
         {name:"after",optional:true,type:["function","",["void",""]]}]}} },

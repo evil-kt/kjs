@@ -147,6 +147,11 @@ internal fun KotlinBinding.checkScalars(call: FirFunctionCall, session: FirSessi
                 continue
             }
         }
+        if (scalar.numeric && box!=null && actual.isMarkedNullable && !input.isUndefined() &&
+            parameters.first { it.text==key }.only.parts.none { it.kind=="null" }) {
+            report(location,"TS2345 Expected a non-null number for '$key'")
+            continue
+        }
         if (scalar.numeric) when (actual.classId?.asSingleFqName()?.asString()) {
             "kotlin.Int","kotlin.Double","kotlin.Nothing" -> Unit
             else -> {

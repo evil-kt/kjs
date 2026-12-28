@@ -151,6 +151,8 @@ test("FIR-only scopes erase a typed receiver and a chained result to shared non-
   assert.equal(existsSync(path(".kjs/current/bindings/Plugin_2.kt")),false)
   put("src/Demo.kt",program.replace('present("dark")','present("invalid")'))
   await assert.rejects(compileProject(root),/TS2345.*tone/)
+  put("src/Demo.kt",program.replace('tone=present(null)','level=present(null)'))
+  await assert.rejects(compileProject(root),/TS2345.*level/)
   put("src/Demo.kt",program.replace("item.name","item.missing"))
   await assert.rejects(compileProject(root),/missing/)
 })
