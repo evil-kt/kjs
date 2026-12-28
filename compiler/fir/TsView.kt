@@ -274,7 +274,7 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
                             types.bindingType(type, registry, session) { variable ->
                                 variables[binding.generics.indexOfFirst { it.text==variable }].symbol.constructType(emptyArray(),false)
                             }
-                        },hasDefaultValue = param.kind == "optional" && param.text != nativeList)
+                        },hasDefaultValue = binding.hasDefault(param) && param.text != nativeList)
                     }
                 }.symbol
             })

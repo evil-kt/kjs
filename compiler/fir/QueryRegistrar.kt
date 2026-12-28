@@ -326,7 +326,7 @@ private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAd
                 if (host != null) {
                     if (host.target == null) reporter.reportOn(expression.source, FirErrors.UNSUPPORTED,
                         "Missing kjs plugin for " + host.operation)
-                    host.checkScalars(expression,session,registrar.client(session)) { arg,issue -> reporter.reportOn(arg.source,FirErrors.UNSUPPORTED,issue) }
+                    host.checkScalars(expression,context,registrar.client(session)) { arg,issue -> reporter.reportOn(arg.source,FirErrors.UNSUPPORTED,issue) }
                     if (host.generics.isNotEmpty()) {
                         val registry=registrar.client(session)?.projection ?: return
                         host.checkArguments(expression,session,registry) { arg,issue ->

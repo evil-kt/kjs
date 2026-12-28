@@ -3,6 +3,9 @@ package dev.kjs.query
 
 import org.jetbrains.kotlin.GeneratedDeclarationKey
 import org.jetbrains.kotlin.fir.FirSession
+import org.jetbrains.kotlin.fir.visibilityChecker
+import org.jetbrains.kotlin.fir.isVisible
+import org.jetbrains.kotlin.fir.analysis.checkers.context.CheckerContext
 import org.jetbrains.kotlin.fir.expressions.*
 import org.jetbrains.kotlin.fir.expressions.impl.FirResolvedArgumentList
 import org.jetbrains.kotlin.fir.types.*
@@ -64,12 +67,18 @@ private fun FirExpression.inputOrigin(): FirExpression {
 
 // Number alone could also be a boxed Long. Check each supplied argument
 // after nested generic calls and integer literals have their final types.
-internal fun KotlinBinding.checkScalars(call: FirFunctionCall, session: FirSession, client: Inference?,
+internal fun KotlinBinding.checkScalars(call: FirFunctionCall, context: CheckerContext, client: Inference?,
                                         report: (FirExpression,String) -> Unit) {
+    val session = context.session
     if (scalars.isEmpty() && writes.isEmpty()) return
     val arguments = (call.argumentList as? FirResolvedArgumentList)?.mapping ?: return
     if (writes.isNotEmpty()) {
         val supplied = arguments.values.map { it.name.asString() }.toSet()
+        for (p in parameters) {
+            val choices = alternatives[p.text] ?: continue
+            if (p.kind=="required" && p.text !in supplied && choices.none { it in supplied })
+                report(call,"Missing required input '${p.text}' or a binding: " + choices.joinToString())
+        }
         val paired = mutableSetOf<String>()
         for ((arg,p) in arguments) {
             val name = p.name.asString()
@@ -79,8 +88,30 @@ internal fun KotlinBinding.checkScalars(call: FirFunctionCall, session: FirSessi
                 report(input,"Conflicting binding for '" + rule[0].text + "'")
             val ref = (input as? FirPropertyAccessExpression)?.calleeReference as? FirResolvedNamedReference
             val property = ref?.resolvedSymbol as? FirPropertySymbol
-            if (property?.isVar != true && !input.resolvedType.hasError())
+            if (input.resolvedType.hasError()) continue
+            if (property?.isVar != true) {
                 report(input,"Expected a writable property for '$name'")
+                continue
+            }
+            val setter = property.setterSymbol
+            val file = context.containingFileSymbol
+            if (setter!=null && file!=null && !session.visibilityChecker.isVisible(setter,session,file,
+                    context.containingDeclarations,input.dispatchReceiver)) {
+                report(input,"Inaccessible setter for '$name'")
+                continue
+            }
+            // K2 already checks the read direction. Independently check the
+            // event's payload against the actual l-value after substitution.
+            val event = parameters.first { it.text==rule[1].text }.only
+            val payload = (if (event.kind=="nullable") event.only else event)[0]
+            val inferred = call.typeArguments.map { ((it as? FirTypeProjectionWithVariance)?.typeRef as? FirResolvedTypeRef)?.coneType }
+            val registry = client?.projection ?: continue
+            if (generics.indices.any { inferred.getOrNull(it)==null && payload.parameter(generics[it].text) }) continue
+            val incoming = session.tsTypes().bindingType(payload,registry,session) { variable ->
+                checkNotNull(inferred[generics.indexOfFirst { it.text==variable }])
+            }
+            if (!incoming.isSubtypeOf(input.resolvedType,session))
+                report(input,"Cannot write $incoming to '${name}' of type ${input.resolvedType}")
         }
     }
     for ((arg,p) in arguments) {

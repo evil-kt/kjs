@@ -85,7 +85,8 @@ class ProjectCompletion : CompletionContributor() {
                 val provided = call.valueArguments.mapIndexedNotNull { i,arg ->
                     if (arg === argument) null else arg.getArgumentName()?.asName?.asString() ?: binding.parameters.getOrNull(i)?.text
                 }
-                binding.parameters.filter { it.text !in provided && variants.prefixMatcher.prefixMatches(it.text) }
+                binding.parameters.filter { it.text !in provided && !binding.excludes(it.text,provided) &&
+                    variants.prefixMatcher.prefixMatches(it.text) }
             }.distinct()
             if (remaining.isEmpty()) return
             for (p in remaining) {
@@ -143,7 +144,7 @@ class ProjectCompletion : CompletionContributor() {
             registry.invocation(id)?.let { candidates ->
                 val signature = candidates.joinToString(" | ") { binding ->
                     binding.parameters.joinToString(", ", "(", ")") {
-                        it.text + (if (it.kind=="optional") "?" else "") + ": " + parameterLabel(it.only)
+                        it.text + (if (binding.hasDefault(it)) "?" else "") + ": " + parameterLabel(it.only)
                     }
                 }
                 return@analyze outline(row.parts) + ("invoke" to signature)
