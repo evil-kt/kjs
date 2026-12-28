@@ -274,6 +274,9 @@ fun invalid() = choose(false)
         }
         const {source}=npmBindingFixture(put)
         put("src/Badge.kt",npmDslFixture(put))
+        const {structuralInputs}=await import("../scripts/structural-input-fixture.mjs")
+        put("src/Cells.kt",structuralInputs(put))
+        sample.dependencies["typed-cells"]="1"
         Object.assign(sample.dependencies,{widgets:"1",format:"1",legacy:"1",badges:"1","sample-controls":"1"})
         writeFileSync(join(project,"package.json"),JSON.stringify(sample,null,2))
         writeFileSync(join(project,"src/Npm.kt"),"package widgetsTest\n"+source)

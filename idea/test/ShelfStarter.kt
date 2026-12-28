@@ -753,6 +753,7 @@ class ShelfStarter : ModernApplicationStarter() {
     }
 
     private suspend fun verifyBindingExports(project: Project, root: File, sync: ProjectSync) {
+        verifyStructuralInputs(project,root)
         val vf=checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Badge.kt")))
         val badge=readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
         val issues=errors(badge)
@@ -818,6 +819,32 @@ class ShelfStarter : ModernApplicationStarter() {
             "cell.previous?.<caret> ?: \"none\"" to listOf("id","isbn")
         ),"price",subset=true,nativeCompletion=true,absent=setOf("price","title"))
         check(errors(grid).isEmpty())
+    }
+
+    private suspend fun verifyStructuralInputs(project:Project,root:File) {
+        val vf=checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Cells.kt")))
+        val file=readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
+        val issues=errors(file)
+        check(issues.isEmpty()){issues}
+        verifyEditor(project,file,"view.child.count",listOf("view.child.<caret>" to listOf("count")),
+            "invalidField",subset=true,nativeCompletion=true)
+        val manager=PsiDocumentManager.getInstance(project)
+        val doc=readAction { checkNotNull(manager.getDocument(file)) }
+        val source=doc.text
+        suspend fun edit(text:String)=withContext(Dispatchers.EDT) {
+            WriteCommandAction.runWriteCommandAction(project){doc.setText(text)}
+            manager.commitDocument(doc)
+        }
+        try {
+            edit(source.replace("cell.value=listOf(3,4)","cell.value=listOf(\"bad\")")
+                .replace("view.child=replacement","view.child=replacement.unsafeCast<Wrong>()")
+                .replace("val snapshot=frozen(original)","val snapshot=frozen(original); snapshot.child=replacement"))
+            val invalid=errors(file)
+            check(invalid.any { "TS2322" in it || "Wrong" in it } && invalid.any { "REASSIGNMENT" in it } &&
+                invalid.any { "String" in it && "Int" in it }) { invalid }
+        } finally { edit(source) }
+        check(errors(file).isEmpty())
+        println("[bindings] PASS external records, readonly writes and typed cells")
     }
 
     private suspend fun verifyStore(project:Project,root:File,sync:ProjectSync) {
