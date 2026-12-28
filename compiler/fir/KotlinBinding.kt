@@ -5,6 +5,9 @@ import org.jetbrains.kotlin.fir.FirSession
 import org.jetbrains.kotlin.fir.expressions.*
 import org.jetbrains.kotlin.fir.expressions.impl.FirResolvedArgumentList
 import org.jetbrains.kotlin.fir.types.*
+import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference
+import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol
+import org.jetbrains.kotlin.fir.symbols.impl.FirNamedFunctionSymbol
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
 
@@ -16,16 +19,68 @@ internal data class InvokeKey(val binding: KotlinBinding) : GeneratedDeclaration
 
 // Number alone could also be a boxed Long. Check each supplied argument
 // after nested generic calls and integer literals have their final types.
-internal fun KotlinBinding.checkScalars(call: FirFunctionCall, report: (FirExpression,String) -> Unit) {
-    if (scalars.isEmpty()) return
+internal fun KotlinBinding.checkScalars(call: FirFunctionCall, session: FirSession, client: Inference?,
+                                        report: (FirExpression,String) -> Unit) {
+    if (scalars.isEmpty() && writes.isEmpty()) return
     val arguments = (call.argumentList as? FirResolvedArgumentList)?.mapping ?: return
+    if (writes.isNotEmpty()) {
+        val supplied = arguments.values.map { it.name.asString() }.toSet()
+        val paired = mutableSetOf<String>()
+        for ((arg,p) in arguments) {
+            val name = p.name.asString()
+            val rule = writes[name] ?: continue
+            val input = (arg as? FirNamedArgumentExpression)?.expression ?: arg
+            if (!paired.add(rule[0].text) || rule.parts.any { it.text in supplied })
+                report(input,"Conflicting binding for '" + rule[0].text + "'")
+            val ref = (input as? FirPropertyAccessExpression)?.calleeReference as? FirResolvedNamedReference
+            val property = ref?.resolvedSymbol as? FirPropertySymbol
+            if (property?.isVar != true && !input.resolvedType.hasError())
+                report(input,"Expected a writable property for '$name'")
+        }
+    }
     for ((arg,p) in arguments) {
         val key = p.name.asString()
         val scalar = scalars[key] ?: continue
-        val input = (arg as? FirNamedArgumentExpression)?.expression ?: arg
+        val supplied = (arg as? FirNamedArgumentExpression)?.expression ?: arg
+        val box = inputBox?.takeIf { key in boxed }
+        val input = if (box != null && supplied.resolvedType.classId?.asSingleFqName()?.asString()==box.text) {
+            val factory = supplied as? FirFunctionCall
+            val fn = (factory?.calleeReference as? FirResolvedNamedReference)?.resolvedSymbol as? FirNamedFunctionSymbol
+            val value = factory?.argumentList?.arguments?.singleOrNull()
+            if (fn?.callableId?.asSingleFqName()?.asString()!=box.only.text || value==null) {
+                report(supplied,"Expected an explicit '" + box.only.text + "' for '$key'")
+                continue
+            }
+            (value as? FirNamedArgumentExpression)?.expression ?: value
+        } else supplied
         val raw = input.resolvedType
         val actual = if (raw is ConeIntegerLiteralType) raw.getApproximatedType() else raw
         if (actual is ConeDynamicType || actual.hasError()) continue
+        val domain = scalar.domain
+        if (domain != null) {
+            val optional = parameters.any { it.text==key && it.kind=="optional" }
+            if (optional && input.isUndefined()) continue
+            // Kotlin approximates "x ?: undefined" as X?. In JS the null
+            // branch becomes undefined. Check the original non-null values
+            // without allowing explicit null at this call boundary.
+            val present = (input as? FirElvisExpression)?.takeIf { optional && it.rhs.isUndefined() }?.lhs
+            val expected = if (present == null) domain else unary("nullable",domain)
+            if (client == null) report(input,"Missing TS checker for '$key'")
+            else client.checkWrite(present ?: input,expected,session)?.let {
+                report(input,"TS2345 Invalid '$key': " + it.removePrefix("TS2322 "))
+            }
+            continue
+        }
+        if (box!=null && !scalar.numeric) {
+            val expected = parameters.first { it.text==key }.only
+            val nullable = expected.parts.any { it.kind=="null" }
+            if (input is FirLiteralExpression && input.value==null && nullable) continue
+            val target = if (scalar.values.firstOrNull()?.kind=="bool") "kotlin.Boolean" else "kotlin.String"
+            if (actual.classId?.asSingleFqName()?.asString()!=target || actual.isMarkedNullable && !nullable) {
+                report(input,"TS2345 Expected $target for '$key', got $actual")
+                continue
+            }
+        }
         if (scalar.numeric) when (actual.classId?.asSingleFqName()?.asString()) {
             "kotlin.Int","kotlin.Double","kotlin.Nothing" -> Unit
             else -> {

@@ -358,7 +358,17 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
       importLabels[imported.pkg] = Object.fromEntries(members.filter(visible).map(s=>[s.name,symbolLabel(checker,s)]))
     }
     const records = []
-    const lines = (entry.exports ?? members.map(m => m.name)).map(name => {
+    // A plugin can provide companion declarations next to a real export.
+    // A real npm name always wins. Never invent a JS import for a companion.
+    const moduleExports=new Set(members.map(m=>m.name))
+    const requests=entry.exports ?? [...moduleExports]
+    const selected=imported && projection && entry.exports ? requests.map(name=>{
+      if(moduleExports.has(name)) return name
+      const owners=new Set(plugins.map(p=>p.dslOwner?.(name)).filter(n=>n && moduleExports.has(n)))
+      if(owners.size>1) throw Error("Ambiguous DSL companion "+name)
+      return [...owners][0]??name
+    }):requests
+    const lines = [...new Set(selected)].map(name => {
       const symbol = members.find(s => s.name === name)
       if (imported && (!symbol || !visible(symbol))) {
         // Preserve the rest of the IDE model. K2 reports the unresolved
@@ -383,7 +393,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
       try {
         record = tsSymbol(checker,route,symbol,context.root,owner)
         if (imported?.pkg.startsWith("npm.") && plugins.length)
-          record=bindNpmExport(plugins,record,program,symbolSpaces(checker,symbol).symbol,symbol,inputs)
+          record=bindNpmExport(plugins,record,program,symbolSpaces(checker,symbol).symbol,symbol,inputs,moduleExports)
       }
       catch (error) {
         if (!imported) throw error

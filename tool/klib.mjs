@@ -2,6 +2,7 @@
 // linkdata. The resource adds the TS facts lost by projection to Kotlin types.
 // Never resolve producer paths or evaluate producer JS when reading it.
 import { createHash } from "node:crypto"
+import { projectedName } from "./module-names.mjs"
 import { readFileSync, writeFileSync } from "node:fs"
 import { unzipSync, zipSync } from "fflate"
 import { inspectLibrary, libraryProjection, projectionEntry, projectionLimit } from "../lib/packages.js"
@@ -44,7 +45,7 @@ export function verifyInvocation(call) {
   const names = new Set()
   if (kind!=="invoke" || !/^[\w.-]+:[a-zA-Z_]\w*$/.test(op) ||
       context?.[0]!=="context" || context.length!==2 || context[1]!=="" && !qualified.test(context[1]) ||
-      result?.[0]!=="result" || result.length!==2 || !qualified.test(result[1])) throw Error("Invalid kjs invoke contract")
+      result?.[0]!=="result" || result.length!==2 || !projectedName(result[1])) throw Error("Invalid kjs invoke contract")
   const generics=new Set()
   if (args[0]?.[0]==="generics") for(const [kind,name,...bounds] of args.shift().slice(2)) {
     if(kind!=="generic" || !/^[A-Za-z_]\w*$/.test(name) || generics.has(name) || bounds.length>1)
@@ -66,7 +67,10 @@ export function verifyInvocation(call) {
         throw Error("Nonportable invoke parameter for "+op)
     })
   }
+  // A renamed input may free its Kotlin name for another wire property
+  // (e.g. contentProp -> content and content -> dsl:content).
   const destinations=new Set(names)
+  for (const [,name] of keys) destinations.delete(name)
   for(const [kind,name,target] of keys) {
     if(kind!=="key" || !names.has(name) || target?.[0]!=="property" || !/^[A-Za-z_][\w:.-]*$/.test(target[1]) ||
         destinations.has(target[1]) || !names.delete(name)) throw Error("Invalid invoke property for "+op)

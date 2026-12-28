@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.backend.common.IrElementTransformerVoidWithContext
 import org.jetbrains.kotlin.backend.common.lower.DeclarationIrBuilder
+import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.builders.*
 import org.jetbrains.kotlin.fir.declarations.FirDeclarationOrigin
 import org.jetbrains.kotlin.fir.lazy.Fir2IrLazySimpleFunction
@@ -39,6 +40,7 @@ internal class LowerJsMembers : IrGenerationExtension {
                 .filter { it.isExternal }.associateBy { it.fqNameWhenAvailable?.asString() }
         }
         val registry by lazy { Inference.cli.projection }
+        val dsl by lazy { Inference.cli.dslScopes }
         fun constructor(id: String): IrSimpleFunction {
             val name=checkNotNull(registry.named.constructor(id,null)
                 ?: registry.plan.named[id]?.get(0)?.parts?.firstOrNull { it.kind=="valueImport" }?.text)
@@ -61,12 +63,18 @@ internal class LowerJsMembers : IrGenerationExtension {
                 val context = binding.context != null
                 val offset = if (context) 2 else 1
                 check(call.arguments.size == offset + binding.parameters.size)
+                val writer = Inference.cli.writer(binding.operation)
+                val result = dsl[org.jetbrains.kotlin.name.ClassId.topLevel(FqName(binding.result))]
+                    ?.carrier?.asSingleFqName()?.asString() ?: binding.result
                 val params = target.owner.parameters
-                check(params.size == offset + (if (binding.scoped) 2 else 1) &&
+                val base = offset + (if (binding.scoped) 2 else 1)
+                val direct = params.drop(base).associateBy { it.name.asString() }
+                check((params.size == base || binding.writes.isNotEmpty() &&
+                    binding.writes.keys.all { it in direct } && direct.values.all { it.defaultValue!=null }) &&
                     params[0].type.classFqName == inferId.asSingleFqName() &&
                     (!context || params[1].type.classFqName?.asString() == binding.context) &&
-                    params.drop(offset).all { it.type is IrDynamicType } &&
-                    target.owner.returnType.classFqName?.asString() == binding.result) {
+                    params.subList(offset,base).all { it.type is IrDynamicType } &&
+                    target.owner.returnType.classFqName?.asString() == result) {
                     "Invalid adapter ${binding.target} for ${binding.operation}"
                 }
                 val builder = DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,start,end)
@@ -82,6 +90,21 @@ internal class LowerJsMembers : IrGenerationExtension {
                     val modes = if (binding.scoped) irTemporary(irCall(adapter("dev.kjs.bindings.newProps"))) else null
                     for ((i,param) in binding.parameters.withIndex()) {
                         val value = call.arguments[offset+i] ?: continue
+                        val write = binding.writes[param.text]
+                        if (write != null) {
+                            if (writer!=null) {
+                                // Give the existing framework transform the l-value itself.
+                                // A property receiver with effects must be captured only once.
+                                +irCall(adapter(writer)).apply {
+                                    typeArguments[0] = value.type
+                                    arguments[0] = irGet(props)
+                                    arguments[1] = irString(binding.keys[write[0].text] ?: write[0].text)
+                                    arguments[2] = irString(binding.keys[write[1].text] ?: write[1].text)
+                                    arguments[3] = value
+                                }
+                            }
+                            continue
+                        }
                         if (modes!=null && binding.callbacks[param.text]?.scope=="context") {
                             val suspended = suspendCallableName.matches(value.type.classFqName?.asString().orEmpty()) ||
                                 (value as? IrFunctionExpression)?.function?.isSuspend==true
@@ -107,16 +130,82 @@ internal class LowerJsMembers : IrGenerationExtension {
                         if (context) arguments[1] = checkNotNull(call.arguments[1])
                         arguments[offset] = irGet(props)
                         if (modes!=null) arguments[offset+1] = irGet(modes)
+                        // Keep writable expressions intact for the active adapter's
+                        // compiler plugin. In particular, never wrap a getter in props.
+                        val groups = binding.writes.values.map { it[0].text }.distinct()
+                        // The adapter may opt in to a type parameter per value/change pair.
+                        // Its binder can then check the actual target's setter type.
+                        if (typeArguments.isNotEmpty()) {
+                            require(typeArguments.size == groups.size)
+                            for (index in groups.indices) typeArguments[index] = pluginContext.irBuiltIns.anyNType
+                        }
+                        for ((i,p) in binding.parameters.withIndex()) if (writer==null && p.text in binding.writes) {
+                            val parameter = direct.getValue(p.text)
+                            val targetValue = call.arguments[offset+i] ?: continue
+                            if (typeArguments.isNotEmpty()) {
+                                val group = binding.writes.getValue(p.text)[0].text
+                                typeArguments[groups.indexOf(group)] = targetValue.type
+                            }
+                            arguments[parameter.indexInParameters] = targetValue
+                        }
                     }
                 }
             }
             override fun visitGetObjectValue(expression: IrGetObjectValue): IrExpression {
-                val id = expression.symbol.owner.classId?.editorRow() ?: return expression
+                val cls=expression.symbol.owner.classId
+                val origin=dsl[cls]?.value
+                if (origin!=null) {
+                    val fqn=FqName(origin)
+                    val property=CallableId(fqn.parent(),fqn.shortName())
+                    val getter=localImports[origin]?.getter ?: pluginContext.referenceProperties(property)
+                        .singleOrNull()?.owner?.getter ?: error("Missing DSL value $origin")
+                    return DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,expression.startOffset,expression.endOffset)
+                        .irCall(getter.symbol)
+                }
+                val id = cls?.editorRow() ?: return expression
                 return DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,expression.startOffset,expression.endOffset)
                     .irCall(constructor(id).symbol)
             }
+            private fun retained(block: IrExpression, marker: String): Boolean {
+                if(marker.isEmpty()) return false
+                val annotation=FqName(marker)
+                var found=false
+                block.acceptChildrenVoid(object : IrVisitorVoid() {
+                    override fun visitElement(element: IrElement) {
+                        if(!found) element.acceptChildrenVoid(this)
+                    }
+                    override fun visitCall(expression: IrCall) {
+                        if (expression.symbol.owner.hasAnnotation(annotation)) found=true
+                        else visitElement(expression)
+                    }
+                })
+                return found
+            }
+
             override fun visitTypeOperator(expression: IrTypeOperatorCall): IrExpression {
                 super.visitTypeOperator(expression)
+                // Collapse only direct SAM conversions on a virtual receiver.
+                // An annotated child call may need the original SAM in a later IR plugin.
+                if (expression.operator==IrTypeOperator.SAM_CONVERSION && expression.argument is IrFunctionExpression) {
+                    val type=expression.typeOperand as? IrSimpleType ?: return expression
+                    if (type.arguments.isEmpty()) {
+                        val name=type.classFqName?.asString() ?: return expression
+                        val shared=Inference.cli.samFactories[name] ?: return expression
+                        val target=adapter(shared)
+                        check(target.owner.returnType.classFqName==type.classFqName && target.owner.parameters.size==1)
+                        return DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,expression.startOffset,expression.endOffset)
+                            .irCall(target,expression.type).apply { arguments[0]=expression.argument }
+                    }
+                    val id=type.arguments.singleOrNull()?.typeOrNull?.classOrNull?.owner?.classId
+                    val factory=dsl[id]?.spec?.get(0)?.parts?.singleOrNull()
+                    if (factory?.kind=="sam" && factory.text==type.classFqName?.asString() &&
+                        !retained(expression.argument, factory[1].text)) {
+                        val target=adapter(factory[0].text)
+                        check(target.owner.returnType.classFqName==type.classFqName && target.owner.parameters.size==1)
+                        return DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,expression.startOffset,expression.endOffset)
+                            .irCall(target,expression.type).apply { arguments[0]=expression.argument }
+                    }
+                }
                 if (expression.operator != IrTypeOperator.INSTANCEOF && expression.operator != IrTypeOperator.NOT_INSTANCEOF) return expression
                 val id=expression.typeOperand.classOrNull?.owner?.classId?.editorRow() ?: return expression
                 val start = expression.startOffset
@@ -153,6 +242,42 @@ internal class LowerJsMembers : IrGenerationExtension {
                 }
                 val owner = fn.parent as? IrClass
                 val property = fn.correspondingPropertySymbol?.owner
+                val scope=dsl[owner?.classId]
+                if (scope!=null) {
+                    val rule=scope.members[property?.name ?: fn.name]?.get(0)
+                    if (rule!=null) {
+                        val receiver=checkNotNull(expression.arguments[0])
+                        if (rule.text.isEmpty()) return receiver
+                        val builder=DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,
+                            expression.startOffset,expression.endOffset)
+                        val target=adapter(rule.text)
+                        return builder.irCall(target,expression.type).apply {
+                            arguments[0]=receiver
+                            if(rule.parts.isNotEmpty()) arguments[1]=builder.irString(rule.only.text)
+                            val rest=target.owner.parameters.lastOrNull()?.varargElementType
+                            if (rest==null) {
+                                require(arguments.size==expression.arguments.size+rule.parts.size) { "Incompatible DSL member adapter ${rule.text}" }
+                                for (i in 1 until expression.arguments.size)
+                                    arguments[i+rule.parts.size]=expression.arguments[i]
+                            } else {
+                                check(arguments.size==2+rule.parts.size)
+                                val packed=IrVarargImpl(expression.startOffset,expression.endOffset,target.owner.parameters.last().type,rest)
+                                expression.arguments.drop(1).forEach { packed.elements.add(checkNotNull(it)) }
+                                arguments[arguments.size-1]=packed
+                            }
+                        }
+                    }
+                    // Generic Kotlin extensions may return the projected receiver.
+                    // Resolve inherited real methods against the runtime base class.
+                    if(fn.isFakeOverride) {
+                        val target=fn.resolveFakeOverride()
+                        if(target!=null) return DeclarationIrBuilder(pluginContext,currentScope!!.scope.scopeOwnerSymbol,
+                            expression.startOffset,expression.endOffset).irCall(target.symbol,expression.type).apply {
+                            for(i in expression.arguments.indices) arguments[i]=expression.arguments[i]
+                            for(i in expression.typeArguments.indices) typeArguments[i]=expression.typeArguments[i]
+                        }
+                    }
+                }
                 if (owner?.fqNameWhenAvailable?.asString() != "dev.kjs.jsinfer" &&
                     !owner?.classId.projected() &&
                     (property?.origin as? IrDeclarationOrigin.GeneratedByPlugin)?.pluginKey !is MemberKey) return expression

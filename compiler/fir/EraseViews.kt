@@ -24,8 +24,10 @@ internal fun ClassId?.projected() = this != null && (editorRow()!=null ||
 internal class EraseViews : IrGenerationExtension {
     override fun generate(moduleFragment:IrModuleFragment,pluginContext:IrPluginContext) {
         val registry by lazy { Inference.cli.projection }
+        val scopes by lazy { Inference.cli.dslScopes }
         val base by lazy { checkNotNull(pluginContext.referenceClass(inferId)).owner.defaultType }
         fun erase(type:ConeKotlinType):ConeKotlinType {
+            scopes[type.classId]?.let { return it.carrier.constructClassLikeType(emptyArray(),type.isMarkedNullable) }
             if (type.classId.projected()) {
                 val key=checkNotNull(type.viewKey(registry))
                 return inferId.constructClassLikeType(emptyArray(),type.isMarkedNullable)
@@ -61,7 +63,7 @@ internal class EraseViews : IrGenerationExtension {
             val source=(file.metadata as? FirMetadataSource)?.fir as? FirFile
             if (file.declarations.isNotEmpty() && file.declarations.all {
                 val key=(it.origin as? IrDeclarationOrigin.GeneratedByPlugin)?.pluginKey
-                key is MemberKey || key===EditorKey
+                key is MemberKey || key===EditorKey || key===DslKey
             }) {
                 file.declarations.clear()
                 source?.replaceDeclarations(emptyList())
@@ -82,7 +84,12 @@ internal class EraseViews : IrGenerationExtension {
             override fun leaveScope() {}
             override fun remapType(type:IrType):IrType {
                 if(type !is IrSimpleType) return type
-                if(type.classOrNull?.owner?.classId.projected()) return if(type.isMarkedNullable()) base.makeNullable() else base
+                val id=type.classOrNull?.owner?.classId
+                scopes[id]?.let { scope ->
+                    val runtime=checkNotNull(pluginContext.referenceClass(scope.carrier)).owner.defaultType
+                    return if(type.isMarkedNullable()) runtime.makeNullable() else runtime
+                }
+                if(id.projected()) return if(type.isMarkedNullable()) base.makeNullable() else base
                 if(type.arguments.isEmpty()) return type
                 val args=type.arguments.map { arg ->
                     if (arg !is IrTypeProjection) return@map arg

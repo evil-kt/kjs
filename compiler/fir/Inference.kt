@@ -398,6 +398,22 @@ internal class Inference(private val endpoint: String?,
         }
         return request(query, "member", ",\"member\":" + quote(key) + witness)
     }
+    internal val dslScopes by lazy {
+        if (endpoint==null) emptyMap() else snapshot.lowerings.values.asSequence()
+            .flatMap { it[0].parts.asSequence() }.filter { it.kind=="scope" }
+            .map(::DslScope).associateBy { it.id }
+    }
+    internal val samFactories by lazy {
+        if (endpoint==null) emptyMap() else buildMap<String,String> {
+            for (decl in snapshot.lowerings.values) for (rule in decl[0].parts) if (rule.kind=="sam") {
+                val old=put(rule.text,rule.only.text)
+                require(old==null || old==rule.only.text) { "Ambiguous SAM adapter for " + rule.text }
+            }
+        }
+    }
+    internal fun writer(operation:String) = if(endpoint==null) null else
+        snapshot.lowerings[operation]?.get(0)?.parts?.firstOrNull { it.kind=="writer" }?.text
+
     private val snapshot by lazy { TypeSnapshot(endpoint ?: throw IOException("No TS inference service")) }
     // The same source package / declaration identity is used by FIR and by
     // the IDE's contextual completion. Kotlin aliases never enter the TS key.

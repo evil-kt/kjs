@@ -266,13 +266,15 @@ fun invalid() = choose(false)
       writeFileSync(join(project, "package.json"), JSON.stringify(sample, null, 2))
       invoke("npm", ["install", "--no-fund", "--no-audit", "--ignore-scripts", "--package-lock=false"], {cwd:project})
       if (bindings) {
-        const {npmBindingFixture}=await import("../scripts/npm-binding-fixture.mjs")
-        const {source}=npmBindingFixture((name,data)=>{
+        const {npmBindingFixture,npmDslFixture}=await import("../scripts/npm-binding-fixture.mjs")
+        const put=(name,data)=>{
           const dest=join(project,name)
           mkdirSync(dirname(dest),{recursive:true})
           writeFileSync(dest,typeof data==="string"?data:JSON.stringify(data))
-        })
-        Object.assign(sample.dependencies,{widgets:"1",format:"1",legacy:"1"})
+        }
+        const {source}=npmBindingFixture(put)
+        put("src/Badge.kt",npmDslFixture(put))
+        Object.assign(sample.dependencies,{widgets:"1",format:"1",legacy:"1",badges:"1","sample-controls":"1"})
         writeFileSync(join(project,"package.json"),JSON.stringify(sample,null,2))
         writeFileSync(join(project,"src/Npm.kt"),"package widgetsTest\n"+source)
       }

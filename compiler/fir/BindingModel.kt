@@ -4,7 +4,8 @@ import java.security.MessageDigest
 
 // The wider Kotlin parameter is confined to these synthetic invocations.
 // Keep the original TS literal domain for the check after K2 inference.
-internal class ScalarInput(val type: TsType, val values: List<TsType>, val numeric: Boolean)
+internal class ScalarInput(val type: TsType, val values: List<TsType>, val numeric: Boolean,
+                           val domain: TsType? = null)
 
 internal fun TsType.scalarInput(): ScalarInput? {
     val members = if (kind=="union") parts else if (kind=="nullable") listOf(only) else listOf(this)
@@ -15,6 +16,9 @@ internal fun TsType.scalarInput(): ScalarInput? {
         numeric -> TsType("kotlin","kotlin.Number")
         present.all { it.kind=="text" } -> TsType("string")
         present.all { it.kind=="bool" } -> TsType("boolean")
+        kind=="union" && present.size>1 && present.all {
+            it.kind in setOf("text","string","bool","boolean","number","numeric")
+        } -> return ScalarInput(TsType("unknown"),emptyList(),false,this)
         else -> return null
     }
     val parameter = when {
@@ -32,6 +36,9 @@ internal data class JsCallbackPolicy(val type: TsType, val scope: String, val wa
 
 internal data class KotlinBinding(val contract: TsType, private val lowering: TsType?) {
     val target = lowering?.get(0)?.text
+    // Local adapter ABI. Never restore executable adapter choices from a KLIB.
+    val writes = lowering?.get(0)?.parts.orEmpty().filter { it.kind=="write" }.associateBy { it.text }
+    val inputBox = lowering?.get(0)?.parts?.firstOrNull { it.kind=="box" }
     val operation = contract.text
     val context = contract[0].text.takeIf { it.isNotEmpty() }
     val result = contract[1].text
@@ -39,6 +46,11 @@ internal data class KotlinBinding(val contract: TsType, private val lowering: Ts
     val keys = contract.parts.firstOrNull { it.kind=="keys" }?.parts.orEmpty().associate { it.text to it.only.text }
     val parameters = contract.parts.drop(2).dropWhile { it.kind=="keys" || it.kind=="generics" }
     val scalars by lazy { parameters.mapNotNull { p -> p.only.scalarInput()?.let { p.text to it } }.toMap() }
+    val boxed by lazy {
+        if (inputBox==null) emptySet() else parameters.filter {
+            it.kind=="optional" && it.text !in writes && it.only.kind=="union" && it.text in scalars
+        }.map { it.text }.toSet()
+    }
     val callbacks: Map<String,JsCallbackPolicy>
     val scoped = lowering?.parts?.drop(1)?.any { it[0].text=="context" }==true
 

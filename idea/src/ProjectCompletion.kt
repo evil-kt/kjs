@@ -177,6 +177,8 @@ class ProjectCompletion : CompletionContributor() {
         "null","undefined" -> t.kind
         "number" -> if (scalar) "Int | Double" else "Double"
         "keys" -> "keyof " + parameterLabel(t.only)
+        "kotlin" -> t.text.substringAfterLast('.') + if (t.parts.isEmpty()) "" else
+            t.parts.joinToString(", ", "<", ">") { parameterLabel(it,false) }
         "record" -> t.describe()
         "param" -> t.text
         "array","readonlyArray" -> "Array<"+parameterLabel(t.only,false)+">"
