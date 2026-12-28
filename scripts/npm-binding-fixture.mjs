@@ -93,7 +93,7 @@ export function npmDslFixture(put) {
         if(value.export==="Rows" || value.metadata?.rows)return {result:"Table",adapter:"badge.table",
           scopes:[
             {name:"RowsView",exported:true,object:true,base:"dev.kjs.jsinfer",members:[
-              {name:"ref",generics:["R"],parameters:[],returns:kotlin(value.module+".RowsView.Ref",["param","R"]),adapter:"badge.reference"},
+              {name:"ref",generics:[{name:"R",bound:["record",""]}],parameters:[],returns:kotlin(value.module+".RowsView.Ref",["param","R"]),adapter:"badge.reference"},
               {name:"bounded",generics:[{name:"R",bound:["string",""]}],parameters:[],
                 returns:kotlin(value.module+".RowsView.Ref",["param","R"]),adapter:"badge.reference"}]},
             {name:"Slots",nestedIn:"RowsView",base:"badge.Base",members:[]},

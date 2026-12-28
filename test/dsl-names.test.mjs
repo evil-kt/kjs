@@ -11,7 +11,9 @@ test("npm packages, virtual classifiers and portable signatures share segment ru
     assert.ok(projectedName(name))
     assert.deepEqual(verifyInvocation(signature(name)),signature(name))
   }
-  for(const name of ["npm.@scope.ActionNode","npm.sample.@x.ActionNode","npm..ActionNode",
+  const nested="left/Rows.js.RowsView.Ref"
+  assert.deepEqual(verifyInvocation(signature(nested)),signature(nested))
+  for(const name of ["left/../Rows.js.Ref","/absolute/Rows.js.Ref","npm.@scope.ActionNode","npm.sample.@x.ActionNode","npm..ActionNode",
       "npm.sample-controls.Action-Node","npm../.N","npm.foo/bar.Node","other.my-lib.Node","npm.-.Node","npm.foo.\x60N\x60"]) {
     assert.equal(projectedName(name),false,name)
     assert.throws(()=>verifyInvocation(signature(name)),/Invalid kjs invoke contract/)
