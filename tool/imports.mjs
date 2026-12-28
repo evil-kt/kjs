@@ -6,6 +6,7 @@ import ts from "typescript"
 import { globSync } from "tinyglobby"
 import { locate } from "../lib/packages.js"
 import { packageName } from "../lib/bindings.js"
+import { moduleSegment as segment, validModulePath } from "./module-names.mjs"
 import { typeContext } from "./typescript.mjs"
 import { importable, symbolLabel, symbolSpaces } from "./symbols.mjs"
 import { dependencyAdvice } from "./dependency-advice.mjs"
@@ -13,7 +14,6 @@ import { bindingPlugins, resolveBindingSource } from "./bindings.mjs"
 
 const roots = new Set(["local","npm","node"])
 const identifier = /^[A-Za-z_]\w*$/
-const segment = /^@?[\p{L}\p{N}_][\p{L}\p{N}_-]*$/u
 export const kotlinName = name => identifier.test(name) ? packageName(name) : "`"+name+"`"
 
 // Read only the Kotlin header. Do not treat text in file annotations, raw
@@ -183,7 +183,7 @@ function resolveImport(p, parts, site, declared, plugins) {
   const [kind,...path] = parts
   const pkg = kind==="file" ? path[0] : parts.join(".")
   if (kind==="file" ? path.length!==1 || !pkg.split("/").every(s=>/^[\p{L}\p{N}_@-][\p{L}\p{N}_.@-]*$/u.test(s)) :
-    !path.every((s,i)=>segment.test(s) && (!s.startsWith("@") || kind==="npm" && !i && path.length>1))) {
+    !validModulePath(kind,path)) {
     throw importError(site,"Invalid JS module path: "+pkg)
   }
   // The TS boundary needs a unique, valid namespace even for an escaped
