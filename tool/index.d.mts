@@ -30,19 +30,26 @@ export interface BindingParameter { name: string, type: TsType, optional?: boole
 /** Optional Kotlin-only surface for a claimed value. No adapter code is accepted from a KLIB.
  * Declarations share a package with other contributions from this plugin and module.
  * The trailing parameter always follows ordinary parameters, including optional callbacks. */
+export type DslVariable = string | {name:string,bound?:TsType}
 export interface DslMember {
+  /** Only methods can introduce fresh type variables. */
+  generics?: readonly DslVariable[]
   name: string
   returns: TsType
   /** Leave out for a property. [] denotes a method with no arguments. */
   parameters?: readonly {name:string, type:TsType}[]
   /** A missing adapter means an identity view on the same runtime receiver. */
   adapter?: string
+  /** A property is read-only unless it has an explicit runtime setter. */
+  setter?: string
   key?: string
 }
 export interface DslScope {
   name: string
   base: string
-  parameters?: readonly string[]
+  parameters?: readonly DslVariable[]
+  /** Relative path to another scope in this projection, e.g. TableView.Slots. */
+  nestedIn?: string
   exported?: boolean
   object?: boolean
   /** Inherited receiver-preserving members, including all compatible overloads. */
@@ -215,7 +222,7 @@ export interface BindingPlugin {
   projectExports?(ctx:{root:string,files:readonly {file:string,read():string}[]}):
     readonly {name:string,origin:string,factory:string,type:string}[] | undefined
   /** Resolve a projected Kotlin companion import to an actual npm export. */
-  dslOwner?(name:string):string|undefined
+  dslOwner?(name:string, ctx:{module:string,exports:ReadonlySet<string>}):string|undefined
   lowerings?: Record<string,{adapter:string, context?:string, result?:string, callbacks?:Record<string,JsCallbackPolicy>}>
   kotlin?: string
 }

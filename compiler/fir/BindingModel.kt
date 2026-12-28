@@ -42,6 +42,8 @@ internal data class KotlinBinding(val contract: TsType, private val lowering: Ts
     val operation = contract.text
     val context = contract[0].text.takeIf { it.isNotEmpty() }
     val result = contract[1].text
+    val resultVariables = lowering?.get(0)?.parts?.singleOrNull { it.kind=="scope" && it.text==result }
+        ?.get(1)?.parts.orEmpty().map { it.text }
     val generics = contract.parts.firstOrNull { it.kind=="generics" }?.parts.orEmpty()
     val keys = contract.parts.firstOrNull { it.kind=="keys" }?.parts.orEmpty().associate { it.text to it.only.text }
     val parameters = contract.parts.drop(2).dropWhile { it.kind=="keys" || it.kind=="generics" }
