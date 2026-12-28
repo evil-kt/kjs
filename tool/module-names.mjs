@@ -11,7 +11,7 @@ export const validFilePackage = pkg => pkg.split("/").every(s=>/^[\p{L}\p{N}_@-]
 
 export function projectedName(name) {
   if (typeof name!=="string") return false
-  if (name.includes("/")) {
+  if (!name.startsWith("npm.") && name.includes("/")) {
     const split=name.lastIndexOf(".")
     return split>0 && validFilePackage(name.slice(0,split)) && /^[a-zA-Z_]\w*$/.test(name.slice(split+1))
   }
