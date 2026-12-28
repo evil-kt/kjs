@@ -779,6 +779,12 @@ class ShelfStarter : ModernApplicationStarter() {
             editBadge(validBadge.replace("present(\"dark\")","present(\"invalid\")"))
             val rejected = errors(badge)
             check(rejected.any { "TS2345" in it && "tone" in it }) { rejected }
+            editBadge(validBadge.replace("badge(model=label)", "badge(model=shelf.title)"))
+            val setter = errors(badge)
+            check(setter.any { it.contains("inaccessible setter",ignoreCase=true) }) { setter }
+            editBadge(validBadge.replace("badge(model=label)", "badge<String>()"))
+            val absent = errors(badge)
+            check(absent.any { it.contains("missing required input",ignoreCase=true) }) { absent }
         } finally { editBadge(validBadge) }
         check(errors(badge).isEmpty())
         println("[bindings] PASS optional input aliases, diagnostics and recovery")
