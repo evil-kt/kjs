@@ -326,7 +326,7 @@ export function bindModules(p,api,idea) {
   for (const entry of entries) {
     if (!entry.loader) continue
     const file = entry.source
-    const ctx = {file,ts,source:readFileSync(file,"utf8"),options:api.context.options,project:bindingType,
+    const ctx = {file,ts,source:(idea?p.bindingBuffers?.get(file):undefined)??readFileSync(file,"utf8"),options:api.context.options,project:bindingType,
       watchFile(path) { api.inputs.push(realpathSync(path)) }}
     const loaded = sync(entry.loader.load(ctx),"load")
     if (!loaded?.exports || typeof loaded.exports!=="object") throw Error("Missing binding exports for "+file)

@@ -208,6 +208,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     val syncing: Boolean
         @Synchronized get() = lock.isLocked || delayed?.isActive==true || editorRefresh?.isActive==true
     private var editorImports: Map<String,String> = emptyMap()
+    @Volatile private var bindingInputs = emptySet<String>()
     private var lastInputs: ByteArray? = null
 
     @Synchronized
@@ -226,6 +227,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
                     references.edited(file.path)
                     projections.edited(file.path)
+                    if (file.path in bindingInputs) {
+                        schedule(root,650,editorOnly=true)
+                        return
+                    }
                     if (file.extension != "kt" || models.none { model -> model.kotlinFiles.any { it.path == file.path } }) return
                     live.edited(file.path)
                     schedule(root, 650, editorOnly = true)
@@ -259,7 +264,8 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     // already resolve against K2's live document. A save replaces the model
     // with the exact on-disk set. No editor contents go to the Vite process.
     private suspend fun additions(): Map<String,String> {
-        val files = models.flatMap { it.kotlinFiles }.associateBy { it.path }
+        val inputs = bindingInputs
+        val files = (models.flatMap { it.kotlinFiles } + inputs.map(::File)).associateBy { it.path }
         val buffers = readAction {
             val manager = FileDocumentManager.getInstance()
             manager.unsavedDocuments.mapNotNull { doc ->
@@ -269,8 +275,12 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         }
         val result = mutableMapOf<String,String>()
         for ((file,text) in buffers) {
-            if (!file.isFile || "import" !in text) continue
+            if (!file.isFile || file.path !in inputs && "import" !in text) continue
             val saved = file.readText().replace("\r\n","\n")
+            if (file.path in inputs) {
+                if (text!=saved) result[file.path]=text
+                continue
+            }
             val extra = readAction {
                 val factory = KtPsiFactory(project,false)
                 fun imports(source: String) = factory.createFile(source).importDirectives.mapNotNull { directive ->
@@ -537,6 +547,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     npmIndex = mappings.keys.zip(exports).toMap()
                     clients = mappings
                     models = nextModels
+                    bindingInputs = records.flatMap { r -> r.getAsJsonArray("bindingInputs")?.map { it.asString }.orEmpty() }.toSet()
                     val enabled=activeRuntime.compatibility.enabled
                     references.install(child,records,RENAME_FEATURE in enabled)
                     projections.install(child,records)
@@ -652,6 +663,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         projections.clear()
         references.reset()
         editorImports = emptyMap()
+        bindingInputs = emptySet()
         hints = emptyMap()
         npmIndex = emptyMap()
         clients = emptyMap()

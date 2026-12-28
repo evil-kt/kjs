@@ -122,6 +122,8 @@ export async function openIdeaProject(root, send, additions, messages) {
       const candidates = messages ? referenceSources(p,scripts) : []
       const reverse = ["library","application"].includes(p.kind) && p.tools.compilerOptions.generateDts &&
         [...new Set([...scripts,...candidates])].some(f => /virtual:kotlin|\.kt["']/.test(readFileSync(f, "utf8")))
+      const bindingInputs=p.imports.entries.filter(e=>e.loader).map(e=>e.source)
+      if (additions) p.bindingBuffers=new Map(bindingInputs.filter(f=>additions.has(f)).map(f=>[f,additions.get(f)]))
       const api = projectApi(p, undefined, {idea:true})
       const scratch = join(work, p.name + "-build")
       mkdirSync(scratch)
@@ -181,7 +183,7 @@ export async function openIdeaProject(root, send, additions, messages) {
       const editor=messages && editorPlugins(p,tools,process.env.KJS_EDITOR_BRIDGE)
       if (editor) editors.set(p.name,editor)
       models.push({ typeNames, editor:editor?.config, advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
-        excluded, consumers, bridges, reverse,
+        excluded, consumers, bridges, reverse, bindingInputs,
         generated: join(output, sub, "kotlin"), libraries: tools.classpath.filter(lib => !modules.some(dep => dep.klib === lib)),
         options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},
         typescript: { fallback: p.fallback }, modules: modules.map(dep => dep.name),
