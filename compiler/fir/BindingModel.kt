@@ -45,6 +45,14 @@ internal data class KotlinBinding(val contract: TsType, private val lowering: Ts
     val generics = contract.parts.firstOrNull { it.kind=="generics" }?.parts.orEmpty()
     val keys = contract.parts.firstOrNull { it.kind=="keys" }?.parts.orEmpty().associate { it.text to it.only.text }
     val parameters = contract.parts.drop(2).dropWhile { it.kind=="keys" || it.kind=="generics" }
+    val alternatives = writes.values.groupBy({ it[0].text }, { it.text })
+    fun hasDefault(p: TsType) = p.kind=="optional" || p.text in alternatives
+    fun excludes(name: String, supplied: Collection<String>): Boolean {
+        val pair = writes[name]
+        if (pair!=null) return pair.parts.any { it.text in supplied } ||
+            alternatives.getValue(pair[0].text).any { it in supplied }
+        return supplied.any { writes[it]?.parts?.any { field -> field.text==name } == true }
+    }
     val scalars by lazy { parameters.mapNotNull { p -> p.only.scalarInput()?.let { p.text to it } }.toMap() }
     val boxed by lazy {
         if (inputBox==null) emptySet() else parameters.filter {

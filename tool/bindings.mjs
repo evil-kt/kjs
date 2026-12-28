@@ -146,7 +146,9 @@ function invocation(plugin, request, dsl) {
     for(const {name,value,change} of dsl.writes??[]) {
       const prop=parameters.find(p=>p.name===value)
       const listener=parameters.find(p=>p.name===change)
-      if (!prop?.optional || !listener?.optional || !identifier.test(name))
+      const event=listener?.type?.[0]==="nullable"?listener.type[2]:listener?.type
+      if (!prop || !listener?.optional || event?.[0]!=="function" || event.length!==4 ||
+          !identifier.test(name) || parameters.some(p=>p.name===name))
         throw Error("Invalid write-back for "+operation+"."+name)
       parameters.push({name,type:prop.type,optional:true})
       writes.push(node("write",name,node("value",value),node("change",change)))

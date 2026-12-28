@@ -147,6 +147,26 @@ test("FIR-only scopes erase a typed receiver and a chained result to shared non-
   await compileProject(root)
   const badge=await import(pathToFileURL(path("dist/plain.mjs")))
   assert.equal(badge.runBadge(),"@Ada")
+  assert.equal(badge.models(),"@Ada@Kol@Kol@Ada")
+  put("src/Demo.kt",program+`
+    private fun failures(s:Shelf, frozen:String) {
+        var v="a"
+        badge<String>() { item }
+        badge(model=v,item=v) { item }
+        badge(model=v,bindItem=v) { item }
+        badge(model=v,onItem={}) { item }
+        badge(model=frozen) { item }
+        badge(model=s.title) { item }
+        badge(item=v,bindCaption=v) { item }
+    }`)
+  await assert.rejects(compileProject(root),e=>{
+    assert.match(e.message,/missing required input 'item'/i)
+    assert.equal(e.message.match(/conflicting binding/gi)?.length,3,e.message)
+    assert.match(e.message,/writable property for 'model'/)
+    assert.match(e.message,/inaccessible setter for 'model'/i)
+    assert.match(e.message,/cannot write .*bindCaption/i)
+    return true
+  })
   assert.equal(badge.states(),"@dark|@undefined|@null|@absent|@light|@false|@0|@")
   assert.equal(existsSync(path(".kjs/current/bindings/Plugin_2.kt")),false)
   put("src/Demo.kt",program.replace('present("dark")','present("invalid")'))

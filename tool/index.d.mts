@@ -67,7 +67,9 @@ export interface DslProjection {
   parameters?: readonly BindingParameter[]
   trailing?: BindingParameter
   /** Pass a writable expression to the local adapter parameter of the same name.
-   * Its compiler plugin owns expansion to a read and a callback. */
+   * Its compiler plugin owns expansion to a read and a callback. Multiple names
+   * may represent the same pair. A binding satisfies a required value and
+   * excludes both the explicit value and its unary change handler. */
   writes?: readonly {name:string, value:string, change:string}[]
   /** A direct call to a local wrapper factory can also supply optional scalar inputs.
    * The adapter unwraps the object. FIR checks the original factory argument. */
