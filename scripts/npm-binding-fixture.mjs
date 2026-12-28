@@ -79,6 +79,8 @@ export function npmDslFixture(put) {
         {name:"onItem",optional:true,type:["function","",["param","T"],["void",""]]},
         {name:"caption",optional:true,type:["string",""]},
         {name:"onCaption",optional:true,type:["function","",["nullable","",["string",""]],["void",""]]},
+        {name:"labelText",optional:true,type:["string",""]},
+        {name:"onText",optional:true,type:["function","",["nullable","",["string",""]],["void",""]]},
         {name:"level",optional:true,type:["union","",["numeric","0"],["numeric","1"]]},
         {name:"tone",optional:true,type:["union","",["text","light"],["text","dark"],["null",""]]},
         {name:"mixed",optional:true,type:["union","",["string",""],["number",""],["boolean",""]]},
@@ -97,7 +99,8 @@ export function npmDslFixture(put) {
           content:{members:[{parameter:"detail",scope:"Cells",method:"cell"}],body:"fallback"}}
         return {result:"BadgeNode",adapter:"badge.make",writer:"badge.write",writes:[
           {name:"bindItem",value:"item",change:"onItem"},{name:"model",value:"item",change:"onItem"},
-          {name:"bindCaption",value:"caption",change:"onCaption"}],
+          {name:"bindCaption",value:"caption",change:"onCaption"},
+          {name:"bindText",value:"labelText",change:"onText",coerce:{target:"kotlin.String",writer:"badge.convert"}}],
           inputBox:{type:"badge.Option",factory:"badge.present",omitted:"badge.Option.Skip"},scopes:[
           {name:"BadgeNode",base:"badge.Box",exported:true,members:[
             {name:"done",parameters:[],returns:["string",""],adapter:"badge.finish"}]},
@@ -124,8 +127,10 @@ export function npmDslFixture(put) {
         "internal fun item(scope:Base):dynamic=scope.payload",
         "internal fun finish(node:Box):String=node.value",
         "internal fun <T> write(props:dynamic, key:String, event:String, value:T) { props[key]=value }",
+        "internal fun <T> convert(props:dynamic,key:String,event:String,value:T) { props[key]=value; props.converted=true }",
         "internal fun make(badge:dev.kjs.jsinfer,props:dynamic):Box {",
         "  val fn=props.block.unsafeCast<Block<Base>>()",
+        "  if(props.labelText!=null) check(props.converted==true)",
         '  val state = if (!js("Object.hasOwn")(props,"tone").unsafeCast<Boolean>() && !js("Object.hasOwn")(props,"mixed").unsafeCast<Boolean>()) "" else {',
         '    val v:Any?=if(js("Object.hasOwn")(props,"mixed").unsafeCast<Boolean>()) props.mixed else props.tone',
         '    when { v === Option.Skip -> "absent"; jsTypeOf(v)=="undefined" -> "undefined"; v is Option.Value<*> -> v.item.toString(); else -> v.toString() }',
@@ -168,7 +173,7 @@ export function npmDslFixture(put) {
         label="Kol"
         val a=forward(badge)(bindItem=next().person) { item.name }.done()
         val b=badge(model=label) { item }.done()
-        val c=badge(item=label,onItem={ label=it }) { item }.done()
+        val c=badge(item=label,bindText=label,onItem={ label=it }) { item }.done()
         check(calls==1)
         return a+b+c+shelf.inside()
     }
