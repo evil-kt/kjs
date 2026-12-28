@@ -11,7 +11,7 @@ import { kotlinJs } from "../tool/vite.mjs"
 import { compileProject } from "../tool/compile.mjs"
 import { developmentSession, projectAt } from "../tool/index.mjs"
 import { projectApi } from "../tool/api.mjs"
-import { npmBindingFixture } from "../scripts/npm-binding-fixture.mjs"
+import { npmBindingFixture, npmDslFixture } from "../scripts/npm-binding-fixture.mjs"
 import { projectionLibraries } from "../tool/klib.mjs"
 
 const repo = resolve(import.meta.dirname,"..")
@@ -84,6 +84,71 @@ test("a standalone JS value keeps its original members and a plugin-defined invo
   assert.throws(()=>projectApi(projectAt(root)),/Ambiguous invoke/)
   put("kotlin.json",{name:"plain",platform:["kotlin","es"],trustedPlugins:[]})
   assert.throws(()=>projectAt(root),/trustedPlugins/)
+})
+
+test("a DSL projection provides a generic trailing receiver and a chainable result without Vue",async t=>{
+  const {root,put,path}=fixture(t)
+  put("package.json",{name:"plain",type:"module",dependencies:{labels:"1.0.0"}})
+  put("kotlin.json",{name:"plain",platform:["kotlin","es"],output:{type:"library",dir:"dist"}})
+  put("node_modules/labels/package.json",{name:"labels",version:"1.0.0",kjs:{format:1,plugins:["./index.mjs"]}})
+  put("node_modules/labels/index.mjs",`import {join} from "node:path"
+    export default {
+      name:"labels",
+      resolveId({specifier,roots}) { if(specifier==="badge.js")return join(roots[0],specifier) },
+      load() { return {exports:{default:{valueType:["record",""]}}} },
+      generate() { return {invoke:{operation:"append",generics:[{name:"T"}],
+        parameters:[{name:"item",type:["param","T"]},{name:"after",optional:true,type:["function","",["void",""]]}]}} },
+      lowerings:{append:{adapter:"labels.append",result:"kotlin.String"}},
+      projectDsl(value,{packageName,kotlin}) {
+        return {result:"Label",adapter:"decorate",
+          trailing:{name:"block",type:kotlin(packageName+".Block",["param","T"])},
+          declarations:[
+            "class Label(val value:String) { fun done()=value }",
+            "class Scope<T>(val item:T)",
+            "fun interface Block<T> { fun Scope<T>.applyLabel():String }",
+            "internal fun decorate(badge:dev.kjs.jsinfer,props:dynamic):Label {",
+            "  val scope = Scope<Any?>(props.item)",
+            "  val block = props.block.unsafeCast<Block<Any?>>()",
+            "  return Label(badge.asDynamic().prefix + with(block) { scope.applyLabel() })",
+            "}"
+          ].join("\\n")}
+      }
+    }`)
+  put("src/badge.js",'export default {prefix:"@"}')
+  const program=`@file:OptIn(kotlin.js.ExperimentalJsExport::class)
+    import \`badge.js\`.default as badge
+    class Person(val name:String)
+    private fun <T> forward(x:T)=x
+    @JsExport fun run():String = forward(badge)(item = Person("Ada")) { item.name }.done()`
+  put("src/Demo.kt",program)
+  await compileProject(root)
+  assert.equal((await import(pathToFileURL(path("dist/plain.mjs")))).run(),"@Ada")
+  put("src/Demo.kt",program.replace("item.name","item.missing"))
+  await assert.rejects(compileProject(root),/missing/)
+})
+
+test("FIR-only scopes erase a typed receiver and a chained result to shared non-Vue runtime classes",async t=>{
+  const {root,put,path}=fixture(t)
+  put("package.json",{name:"plain",type:"module",dependencies:{badges:"1.0.0","sample-controls":"1.0.0"}})
+  put("kotlin.json",{name:"plain",platform:["kotlin","es"],output:{type:"library",dir:"dist"}})
+  const program=npmDslFixture(put)
+  put("src/Demo.kt",program)
+  const api=projectApi(projectAt(root))
+  assert.equal(api.bindingSources.length,2)
+  assert.doesNotMatch(api.bindingSources.join(" "),/BadgeNode|BadgeScope/)
+  const model=projectApi(projectAt(root),undefined,{idea:true})
+  const entry="node_modules/sample-controls/index.d.ts"
+  const source=read(path(entry))
+  put(entry,source+"\nexport declare const BadgeNode: number")
+  assert.throws(()=>projectApi(projectAt(root)),/Duplicate DSL export npm.sample-controls.BadgeNode/)
+  put(entry,source)
+  assert.equal(model.bindings[0].bindings[0][3][1],"npm.sample-controls.BadgeNode")
+  assert.equal(model.bindings[0].source.file,path("node_modules/sample-controls/index.d.ts"))
+  await compileProject(root)
+  assert.equal((await import(pathToFileURL(path("dist/plain.mjs")))).run(),"@Ada")
+  assert.equal(existsSync(path(".kjs/current/bindings/Plugin_2.kt")),false)
+  put("src/Demo.kt",program.replace("item.name","item.missing"))
+  await assert.rejects(compileProject(root),/missing/)
 })
 
 test("real SFC and KVUE retain identity, context, event payload, omitted arguments and evaluation order",async t=>{

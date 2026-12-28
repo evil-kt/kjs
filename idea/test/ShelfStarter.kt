@@ -753,6 +753,22 @@ class ShelfStarter : ModernApplicationStarter() {
     }
 
     private suspend fun verifyBindingExports(project: Project, root: File, sync: ProjectSync) {
+        val vf=checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Badge.kt")))
+        val badge=readAction { PsiManager.getInstance(project).findFile(vf) as KtFile }
+        val issues=errors(badge)
+        check(issues.isEmpty()) { issues }
+        verifyEditor(project,badge,"item.name",listOf("item.<caret>" to listOf("name")),
+            "missing",subset=true,nativeCompletion=true)
+        verifyEditor(project,badge,".done()",listOf(".<caret>" to listOf("done")),subset=true,nativeCompletion=true)
+        readAction {
+            val bindings=File(root,".kjs-idea/kotlin/bindings").listFiles()!!
+            check(bindings.none { "class BadgeScope" in it.readText() || "class BadgeNode" in it.readText() })
+            val bridge=bindings.single { it.name.startsWith("Npm_") && "sample-controls" in it.readText() }
+            val psi=PsiManager.getInstance(project).findFile(checkNotNull(LocalFileSystem.getInstance().findFileByIoFile(bridge))) as KtFile
+            val entry=psi.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedDeclaration>().single { it.name=="Badge" }
+            check(sync.references.generated(entry).orEmpty().any { it.containingFile.virtualFile.path.endsWith("/sample-controls/index.d.ts") })
+        }
+        println("[bindings] PASS virtual DSL, sample-controls and declaration navigation")
         val npmFile = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(File(root,"src/Npm.kt")))
         val npm = readAction { PsiManager.getInstance(project).findFile(npmFile) as KtFile }
         val npmIssues = errors(npm)

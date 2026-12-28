@@ -6,6 +6,7 @@ export function npmBindingFixture(put) {
   put("node_modules/format/plugin.mjs",`export default {
     name:"format",
     loadExport(record,ctx) {
+      if (record.runtime==="sample-controls") return
       if (record.export==="unused") throw Error("eager export")
       if (!ctx.type.getProperty("prefix")) return
       if (ctx.symbol.name!=="label" || ctx.exported.name!==record.export) throw Error("lost declaration")
@@ -57,4 +58,45 @@ fun run():String {
         Other(text="!", total=pass(2)) + Legacy(text="old")
 }`
   return {source,plugins,manifest,declaration}
+}
+
+// No Vue dependency. Share the same npm declaration, JS identity and virtual
+// member signatures between the CLI test and the standalone IDE fixture.
+export function npmDslFixture(put) {
+  put("node_modules/badges/package.json",{name:"badges",version:"1.0.0",kjs:{format:1,plugins:["./index.mjs"]}})
+  put("node_modules/sample-controls/package.json",{name:"sample-controls",version:"1.0.0",type:"module",main:"index.js",types:"index.d.ts"})
+  put("node_modules/sample-controls/index.d.ts","export declare const Badge: {readonly prefix:string}")
+  put("node_modules/sample-controls/index.js",'export const Badge={prefix:"@"}')
+  put("node_modules/badges/index.mjs",`export default {
+      name:"badges",
+      loadExport(record) { if(record.runtime==="sample-controls" && record.export==="Badge") return {valueType:["record",""]} },
+      generate(symbol) { if(symbol.runtime!=="sample-controls") return; return {invoke:{operation:"render",generics:[{name:"T"}],parameters:[
+        {name:"item",type:["param","T"]},{name:"after",optional:true,type:["function","",["void",""]]}]}} },
+      lowerings:{render:{adapter:"badge.make",result:"badge.Box"}},
+      projectDsl(value,{packageName,kotlin}) {
+        return {result:"BadgeNode",adapter:"badge.make",scopes:[
+          {name:"BadgeNode",base:"badge.Box",exported:true,members:[
+            {name:"done",parameters:[],returns:["string",""],adapter:"badge.finish"}]},
+          {name:"BadgeScope",base:"badge.Base",parameters:["T"],members:[
+            {name:"item",returns:["param","T"],adapter:"badge.item"}]}],
+          trailing:{name:"block",type:kotlin("badge.Block",kotlin(packageName+".BadgeScope",["param","T"]))}}
+      },
+      kotlin:[
+        "package badge",
+        "open class Box(val value:String)",
+        "open class Base(val payload:Any?)",
+        "fun interface Block<S:Base> { fun S.draw():String }",
+        "internal fun item(scope:Base):dynamic=scope.payload",
+        "internal fun finish(node:Box):String=node.value",
+        "internal fun make(badge:dev.kjs.jsinfer,props:dynamic):Box {",
+        "  val fn=props.block.unsafeCast<Block<Base>>()",
+        "  return Box(badge.asDynamic().prefix + with(fn) { Base(props.item).draw() })",
+        "}"
+      ].join("\\n")
+    }`)
+  return `@file:OptIn(kotlin.js.ExperimentalJsExport::class)
+    import npm.\`sample-controls\`.Badge as badge
+    class Person(val name:String)
+    private fun <T> forward(x:T)=x
+    @JsExport fun run():String = forward(badge)(item=Person("Ada")) { item.name }.done()`
 }

@@ -151,6 +151,25 @@ lowerings: {
 
 当前示例适用于类型式 Props、固定元组事件、泛型变量、数组、可独立分析的暴露对象和单个作用域参数。任意条件类型、复杂依赖约束和完整模板检查仍需要 Vue 工具。
 
+## 虚拟 DSL 作用域
+
+框架可在 `generate` 贡献调用签名后通过 `projectDsl(symbol, ctx)` 提供接收者和返回类型。见 [API](../tool/index.d.mts) 与[无框架 npm 夹具](../scripts/npm-binding-fixture.mjs)。以该夹具的调用为例。
+
+```kt
+import npm.`sample-controls`.Badge as badge
+
+class Person(val name: String)
+private fun <T> forward(value: T) = value
+fun label() = forward(badge)(item = Person("Ada")) { item.name }.done()
+```
+
+插件声明泛型 `T`、`BadgeScope<T>.item` 和 `BadgeNode.done()`。K2 从实参推断 `Person`。IDEA 能补全 `name`，访问未声明的字段会报错。原始值仍来自 `sample-controls`，包名中的连字符、scope 以及子路径在入口和可移植签名中按相同规则解析。
+
+- `scopes` 声明虚拟分类器、实际基类及其方法或属性。默认放在 `ctx.packageName` 下，`exported` 使公开名称在原模块可见。用 `ctx.kotlin` 嵌套 Kotlin 类型和泛型参数。`object` 让伴生符号在 IR 中指回导入值，`dslOwner` 解析伴生导入。真实导出优先。
+- `trailing` 位于所有普通参数之后，保证尾随 Lambda 进入指定的内容作用域。`returnsSelf` 只用于运行时确实返回原对象的基类方法，保留其原始重载。
+- `adapter`、`writer` 和显式注册的 SAM 工厂由本地插件提供。成员调用在 IR 中传入实际接收者、可选的原始键和参数。`preserveAnnotation` 允许后续编译器插件处理必须保留的内容块。只有直接 Lambda 可以复用 SAM 工厂。
+- `scopes` 模式与 `declarations` 源码模式互斥。虚拟分类器不应作为 JS 构造器或反射类型使用。KLIB 只保留可移植签名，不能用生产端提供的代码选择消费端适配器。
+
 ## 验证
 
 - `npm run test:bindings` 运行[集成测试](../integration/bindings.test.mjs)，涵盖普通 JS 插件、两个同形组件、实际 Vue 渲染、可选参数、乱序求值、K2 反例、增量恢复和独立 KLIB 消费。
