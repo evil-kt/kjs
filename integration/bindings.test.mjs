@@ -214,6 +214,7 @@ test("FIR-only scopes erase a typed receiver and a chained result to shared non-
         selected.observe { it.other }
         selected.attach(RowsView.ref<String>())
         RowsView.bounded<Person>()
+        RowsView.ref<Person?>()
         val ref=RowsView.ref<Person>()
         ref.value="wrong"
         ref.original=Person("no")
@@ -224,6 +225,7 @@ test("FIR-only scopes erase a typed receiver and a chained result to shared non-
     assert.match(e.message,/unresolved reference 'other'/i)
     assert.match(e.message,/argument type mismatch.*Ref/i)
     assert.match(e.message,/bound/i)
+    assert.match(e.message,/Person\?/)
     assert.match(e.message,/assignment type mismatch/i)
     assert.match(e.message,/cannot be reassigned/i)
     assert.match(e.message,/unresolved reference 'name'/i)

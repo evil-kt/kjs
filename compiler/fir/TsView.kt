@@ -261,8 +261,10 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
                     for (p in binding.generics) typeParameter(Name.identifier(p.text)) {
                         // A structural bound is checked after K2 has inferred the actual
                         // class. Nominal jsinfer bounds would reject plain Kotlin objects.
-                        p.parts.singleOrNull()?.takeUnless { it.kind=="record" || it.kind=="object" }
-                            ?.let { bound(types.type(registry.project(it),registry)) }
+                        val limit=p.parts.singleOrNull()
+                        if (limit?.kind=="record" && limit.parts.isEmpty()) bound(session.builtinTypes.anyType.coneType)
+                        else if (limit!=null && limit.kind!="record" && limit.kind!="object")
+                            bound(types.type(registry.project(limit),registry))
                     }
                     for (param in binding.parameters) {
                         val fn = binding.callbacks[param.text]?.type

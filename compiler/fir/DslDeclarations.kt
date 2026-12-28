@@ -67,6 +67,9 @@ internal class DslDeclarations(session: FirSession, private val registrar: Query
         superType(scope.carrier.constructClassLikeType(emptyArray(),false))
     }
     private fun boundType(t:TsType):ConeKotlinType {
+        // In strict TS an empty record as a constraint excludes only null
+        // and undefined. A synthetic jsinfer upper bound rejects Kotlin rows.
+        if (t.kind=="record" && t.parts.isEmpty()) return session.builtinTypes.anyType.coneType
         val registry=checkNotNull(client).projection
         return session.tsTypes().bindingType(t,registry,session) { error("Unexpected free type variable $it in DSL bound") }
     }
