@@ -71,10 +71,14 @@ export function npmDslFixture(put) {
       name:"badges",
       loadExport(record) { if(record.runtime==="sample-controls" && record.export==="Badge") return {valueType:["record",""]} },
       generate(symbol) { if(symbol.runtime!=="sample-controls") return; return {invoke:{operation:"render",generics:[{name:"T"}],parameters:[
-        {name:"item",type:["param","T"]},{name:"after",optional:true,type:["function","",["void",""]]}]}} },
+        {name:"item",type:["param","T"]},
+        {name:"tone",optional:true,type:["union","",["text","light"],["text","dark"],["null",""]]},
+        {name:"mixed",optional:true,type:["union","",["string",""],["number",""],["boolean",""]]},
+        {name:"after",optional:true,type:["function","",["void",""]]}]}} },
       lowerings:{render:{adapter:"badge.make",result:"badge.Box"}},
       projectDsl(value,{packageName,kotlin}) {
-        return {result:"BadgeNode",adapter:"badge.make",scopes:[
+        return {result:"BadgeNode",adapter:"badge.make",
+          inputBox:{type:"badge.Option",factory:"badge.present",omitted:"badge.Option.Skip"},scopes:[
           {name:"BadgeNode",base:"badge.Box",exported:true,members:[
             {name:"done",parameters:[],returns:["string",""],adapter:"badge.finish"}]},
           {name:"BadgeScope",base:"badge.Base",parameters:["T"],members:[
@@ -83,6 +87,8 @@ export function npmDslFixture(put) {
       },
       kotlin:[
         "package badge",
+        "sealed interface Option<out T> { object Skip:Option<Nothing>; class Value<T>(val item:T):Option<T> }",
+        "fun <T> present(x:T):Option<T> = Option.Value(x)",
         "open class Box(val value:String)",
         "open class Base(val payload:Any?)",
         "fun interface Block<S:Base> { fun S.draw():String }",
@@ -90,13 +96,37 @@ export function npmDslFixture(put) {
         "internal fun finish(node:Box):String=node.value",
         "internal fun make(badge:dev.kjs.jsinfer,props:dynamic):Box {",
         "  val fn=props.block.unsafeCast<Block<Base>>()",
-        "  return Box(badge.asDynamic().prefix + with(fn) { Base(props.item).draw() })",
+        '  val state = if (!js("Object.hasOwn")(props,"tone").unsafeCast<Boolean>() && !js("Object.hasOwn")(props,"mixed").unsafeCast<Boolean>()) "" else {',
+        '    val v:Any?=if(js("Object.hasOwn")(props,"mixed").unsafeCast<Boolean>()) props.mixed else props.tone',
+        '    when { v === Option.Skip -> "absent"; jsTypeOf(v)=="undefined" -> "undefined"; v is Option.Value<*> -> v.item.toString(); else -> v.toString() }',
+        "  }",
+        "  return Box(badge.asDynamic().prefix + state + with(fn) { Base(props.item).draw() })",
         "}"
       ].join("\\n")
     }`)
   return `@file:OptIn(kotlin.js.ExperimentalJsExport::class)
     import npm.\`sample-controls\`.Badge as badge
+    import badge.Option
+    import badge.present
     class Person(val name:String)
     private fun <T> forward(x:T)=x
-    @JsExport fun runBadge():String = forward(badge)(item=Person("Ada")) { item.name }.done()`
+    @JsExport fun runBadge():String = forward(badge)(item=Person("Ada")) { item.name }.done()
+    @JsExport fun states():String {
+        var calls=0
+        fun next():String { calls++; return "light" }
+        val stored=present("dark")
+        val absent:Option<String> = Option.Skip
+        val result=listOf(
+            badge("x",tone=forward(stored)) { "" }.done(),
+            badge("x",tone=kotlin.js.undefined) { "" }.done(),
+            badge("x",tone=present(null)) { "" }.done(),
+            badge("x",tone=absent) { "" }.done(),
+            badge("x",tone=present(next())) { "" }.done(),
+            badge("x",mixed=present(false)) { "" }.done(),
+            badge("x",mixed=present(0)) { "" }.done(),
+            badge("x",mixed=present("")) { "" }.done()
+        )
+        check(calls==1)
+        return result.joinToString("|")
+    }`
 }
