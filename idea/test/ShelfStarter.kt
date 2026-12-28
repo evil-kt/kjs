@@ -779,6 +779,8 @@ class ShelfStarter : ModernApplicationStarter() {
             check("class CardView" in declaration.text)
         }
         viewChange(saved.replace("makeCard","newCard"),"newCard")
+        withTimeout(10_000) { while(sync.live.completed!=sync.live.requested && sync.live.failure==null) delay(100) }
+        check(sync.live.failure==null) { sync.live.failure.orEmpty() }
         viewChange(saved.replace("@View(\"makeCard\") ",""),null)
         viewChange(saved,"makeCard")
         println("[bindings] PASS unsaved public view add, change and delete")
@@ -1577,8 +1579,7 @@ class ShelfStarter : ModernApplicationStarter() {
                     // Native K2 contributors analyse the dummy identifier
                     // in a dangling PSI copy while retaining the real editor.
                     val parameters = if (nativeCompletion) editorParameters(file,editor,offset,file.copy() as KtFile)
-                        else CompletionParameters(checkNotNull(file.findElementAt(offset)), file,
-                            CompletionType.BASIC, offset, 1, editor, CompletionProcess { false })
+                        else editorParameters(file,editor,offset)
                     val lookups = sortedMapOf<String, String?>()
                     CompletionService.getCompletionService().getVariantsFromContributors(parameters, null) {
                         val item = it.lookupElement

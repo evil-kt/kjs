@@ -279,14 +279,15 @@ fun invalid() = choose(false)
           const type="<T>(row:T)=>{readonly row:T}"
           export default {name:"views",
             projectExports(){return [{name:"makeCard",origin:"CardView",factory:"cardFactory",type}]},
-            editor:{version:1,annotations:["views.View"],project({classes}){
+            editor:{version:1,annotations:["views.View"],projectionAnnotations:["views.View"],project({classes}){
               return {exports:classes.flatMap(c=>c.annotations["views.View"]?
                 [{name:c.annotations["views.View"].name,owner:c.anchor,type}]:[])}
             }}
           }`)
         put("src/Views.kt",`package views
           annotation class View(val name:String)
-          @View("makeCard") class CardView
+          open class BaseView
+          @View("makeCard") class CardView : BaseView()
           fun cardFactory():dynamic = js("(function(row){return {row:row}})")
         `)
         sample.dependencies.views="1"
