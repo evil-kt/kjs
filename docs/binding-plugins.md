@@ -224,6 +224,8 @@ projectExports() {
 
 IDEA 使用相同的按文件声明。若插件能处理未保存的 Kotlin 声明，`editor.project` 可同时返回 `exports: [{owner: cls.anchor, name, type}]`。更新只替换本插件拥有的条目，空数组删除这些条目，省略字段保留编译器的声明。JS 端的别名可导航至原 Kotlin 符号，保持独立命名。磁盘文件不随编辑写回。
 
+对于只改变插件投影的注解字符串，可在 `editor.projectionAnnotations` 中登记已经在 `editor.annotations` 中声明的限定名。这样编辑别名时仍会重新生成插件声明，同时保留没有变化的 Kotlin 类签名。该列表不接受 `kotlin.*` 或 `dev.kjs.*`。表达式、插值、类型变化、成员增删和 Kotlin 自身的 JS 命名仍使用常规检查。磁盘与内存中的同一公开值应由同名插件提供。
+
 ## 验证
 
 - `npm run test:bindings` 运行[集成测试](../integration/bindings.test.mjs)，涵盖普通 JS 插件、两个同形组件、实际 Vue 渲染、可选参数、乱序求值、K2 反例、增量恢复和独立 KLIB 消费。

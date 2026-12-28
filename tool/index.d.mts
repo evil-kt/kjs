@@ -199,6 +199,9 @@ export interface EditorPlugin {
   version:1
   annotations:string[]
   callAnnotations?:string[]
+  /** String literals on these tracked annotations affect the provider's
+   * projections only. Kotlin ABI edits still require native analysis. */
+  projectionAnnotations?:string[]
   project(snapshot:{classes:readonly EditorClass[],calls:readonly EditorCall[]},ctx:{
     signal:AbortSignal
     /** Static Map method on a version 1 bridge in the enabled processor classpath. */

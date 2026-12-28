@@ -43,11 +43,27 @@ private fun KtNamedDeclaration.exportKey(): LiveKey? {
 
 // PSI determines the invalidation set, never the type of a callable. Keep
 // strings instead of PSI offsets: moving another declaration isn't a change.
-internal fun KtFile.liveSource(): LiveSource {
+internal fun KtFile.liveSource(projectionAnnotations:Set<String> = emptySet()): LiveSource {
     if (PsiTreeUtil.findChildOfType(this,PsiErrorElement::class.java)!=null)
         pending("Incomplete Kotlin syntax in $name")
     val header = listOf(packageFqName.asString(),fileAnnotationList?.text,importList?.text).joinToString("\n")
     val items = mutableListOf<LiveSymbol>()
+    // The project plugin still receives the full annotation via EditorFacts.
+    // Only its plain string metadata is irrelevant to Kotlin's own exported
+    // class. A change to a type, a member or @JsName must still invalidate it.
+    val labels = projectionAnnotations.flatMapTo(mutableSetOf()) { fq ->
+        val simple = fq.substringAfterLast('.')
+        val imports = importDirectives.filter { it.importedFqName?.asString()==fq }
+        val explicit = imports.map { it.aliasName ?: simple }
+        val wildcard = importDirectives.any { it.isAllUnder && it.importedFqName?.asString()==fq.substringBeforeLast('.') }
+        val here = packageFqName.asString()==fq.substringBeforeLast('.')
+        val visible = if (wildcard || here) explicit + simple else explicit
+        listOf(fq) + visible.filter { name ->
+            name !in setOf("JsName","JsExport","JsIgnore","JsSignature") &&
+                (here && name==simple || declarations.none { (it as? KtNamedDeclaration)?.name==name }) &&
+                importDirectives.none { it.importedName?.asString()==name && it.importedFqName?.asString()!=fq }
+        }
+    }
     fun record(declaration:KtNamedDeclaration, key:LiveKey?) {
         val local = declaration.name ?: return
         val defines = mutableSetOf(local)
@@ -67,7 +83,17 @@ internal fun KtFile.liveSource(): LiveSource {
         val uses = PsiTreeUtil.findChildrenOfType(declaration,KtNameReferenceExpression::class.java)
             .asSequence().filter { it.textRange.startOffset < end }
             .mapTo(mutableSetOf()) { it.getReferencedName() }
-        val signature = declaration.text.take(end - declaration.textRange.startOffset).trimEnd()
+        val start=declaration.textRange.startOffset
+        var signature = declaration.text.take(end-start).trimEnd()
+        if (labels.isNotEmpty()) for (entry in declaration.annotationEntries.asReversed()) {
+            if (entry.typeReference?.text !in labels) continue
+            for (arg in entry.valueArguments.asReversed()) {
+                val text=arg.getArgumentExpression() as? KtStringTemplateExpression ?: continue
+                if (text.entries.any { it !is KtLiteralStringTemplateEntry }) continue
+                val range=text.textRange
+                signature=signature.replaceRange(range.startOffset-start,range.endOffset-start,"\"\"")
+            }
+        }
         items.add(LiveSymbol(local,key,signature,uses,defines))
         if (declaration is KtClassOrObject) for (member in declaration.declarations.filterIsInstance<KtNamedDeclaration>())
             record(member,key)

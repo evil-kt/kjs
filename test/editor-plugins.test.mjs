@@ -9,6 +9,18 @@ import kvue from "../examples/kvue-editor/editor.mjs"
 const provider=project=>({name:"demo",editor:{version:1,annotations:["demo.Component"],project}})
 const create=(...plugins)=>editorPlugins({imports:{plugins}},{})
 
+test("projection-only annotations must be owned by the editor and cannot hide Kotlin JS names",()=>{
+  const plugin=provider(()=>({}))
+  plugin.editor.projectionAnnotations=["demo.Component"]
+  const service=create(plugin)
+  assert.deepEqual(service.config.projectionAnnotations,["demo.Component"])
+  service.close()
+  plugin.editor.projectionAnnotations=["other.Component"]
+  assert.throws(()=>create(plugin),/Invalid projection annotation/)
+  plugin.editor.annotations=plugin.editor.projectionAnnotations=["kotlin.js.JsName"]
+  assert.throws(()=>create(plugin),/Invalid projection annotation/)
+})
+
 test("separate editor and reference requests, coalesce edits and ignore late successes and failures",async()=>{
   const bus=new EventEmitter(),received=[],pending=[]
   const send=e=>received.push(e)

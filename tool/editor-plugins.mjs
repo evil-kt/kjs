@@ -59,11 +59,17 @@ function bridge(tools,classpath) {
 export function editorPlugins(project,tools,classpath) {
   const plugins=project.imports.plugins.filter(p=>p.editor)
   if (!plugins.length) return
-  const annotations=new Set(), calls=new Set()
+  const annotations=new Set(), calls=new Set(),projectionAnnotations=new Set()
   const providerOrigin=name=>project.bindingOrigins?.has(name)?name+" in "+project.bindingOrigins.get(name):name
   for (const {name,editor} of plugins) {
     if (editor.version!==1 || typeof editor.project!=="function" || !Array.isArray(editor.annotations) ||
         !Array.isArray(editor.callAnnotations ?? [])) throw Error("Invalid editor provider "+providerOrigin(name)+" (expected API 1, received "+editor.version+")")
+    if (!Array.isArray(editor.projectionAnnotations??[])) throw Error("Invalid projection annotations in "+providerOrigin(name))
+    for (const key of editor.projectionAnnotations??[]) {
+      if (typeof key!=="string" || !editor.annotations.includes(key) || /^(kotlin|dev\.kjs)\./.test(key))
+        throw Error("Invalid projection annotation in "+providerOrigin(name))
+      projectionAnnotations.add(key)
+    }
     for (const [names,target] of [[editor.annotations,annotations],[editor.callAnnotations ?? [],calls]])
       for (const key of names) {
         if (typeof key!=="string" || !/^[\w.]+$/.test(key)) throw Error("Invalid editor annotation in "+providerOrigin(name))
@@ -72,7 +78,8 @@ export function editorPlugins(project,tools,classpath) {
   }
   const worker=bridge(tools,classpath)
   return {
-    config:{annotations:[...annotations],callAnnotations:[...calls],plugins:plugins.map(p=>p.name)},
+    config:{annotations:[...annotations],callAnnotations:[...calls],plugins:plugins.map(p=>p.name),
+      ...projectionAnnotations.size?{projectionAnnotations:[...projectionAnnotations]}:{}},
     async project(snapshot,signal) {
       const projected=[],names=new Set()
       const files=[],diagnostics=[],links=[],owners=new Map(),anchors=new Set()
