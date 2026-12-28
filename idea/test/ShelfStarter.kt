@@ -369,33 +369,7 @@ class ShelfStarter : ModernApplicationStarter() {
                 check("App.export.mjs" in entry.readText() && "App.export.mjs" in adapter.readText())
                 check("function bookshelf(" in implementation.readText())
                 println("[bindings] reverse declarations and App.kt adapter ready")
-                val contract=entry.parentFile.walkTopDown().single { it.name=="Views.export.d.mts" }
-                fun doc(f:File)=checkNotNull(FileDocumentManager.getInstance().getDocument(checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(f))))
-                val draft=readAction { doc(File(root,"src/Views.kt")) }
-                val declaration=readAction { doc(contract) }
-                val saved=draft.text
-                check("const makeCard: <T>" in declaration.text) { declaration.text }
-                suspend fun viewChange(source:String, name:String?) {
-                    withContext(Dispatchers.EDT) {
-                        WriteCommandAction.runWriteCommandAction(project) { draft.setText(source) }
-                        PsiDocumentManager.getInstance(project).commitDocument(draft)
-                    }
-                    withTimeout(20_000) {
-                        while (true) {
-                            check(sync.projections.failure==null) { sync.projections.failure.orEmpty() }
-                            val content=declaration.text
-                            if (("const makeCard:" in content)==(name=="makeCard") &&
-                                ("const newCard:" in content)==(name=="newCard")) break
-                            delay(100)
-                        }
-                    }
-                    check("const newCard:" !in contract.readText())
-                    check("class CardView" in declaration.text)
-                }
-                viewChange(saved.replace("makeCard","newCard"),"newCard")
-                viewChange(saved.replace("@View(\"makeCard\") ",""),null)
-                viewChange(saved,"makeCard")
-                println("[bindings] PASS unsaved public view add, change and delete")
+                verifyUnsavedContracts(project,root,sync,file,entry,call)
                 withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
                 File(root, ".kjs/verified").writeText("OK")
                 println("[bindings] PASS")
@@ -777,6 +751,61 @@ class ShelfStarter : ModernApplicationStarter() {
             t.printStackTrace()
             exitProcess(1)
         }
+    }
+
+    private suspend fun verifyUnsavedContracts(project:Project,root:File,sync:ProjectSync,file:KtFile,entry:File,call:String) {
+        val manager=PsiDocumentManager.getInstance(project)
+        val contract=entry.parentFile.walkTopDown().single { it.name=="Views.export.d.mts" }
+        fun doc(f:File)=checkNotNull(FileDocumentManager.getInstance().getDocument(checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(f))))
+        val draft=readAction { doc(File(root,"src/Views.kt")) }
+        val declaration=readAction { doc(contract) }
+        val saved=draft.text
+        check("const makeCard: <T>" in declaration.text) { declaration.text }
+        suspend fun viewChange(source:String, name:String?) {
+            withContext(Dispatchers.EDT) {
+                WriteCommandAction.runWriteCommandAction(project) { draft.setText(source) }
+                PsiDocumentManager.getInstance(project).commitDocument(draft)
+            }
+            withTimeout(20_000) {
+                while (true) {
+                    check(sync.projections.failure==null) { sync.projections.failure.orEmpty() }
+                    val content=declaration.text
+                    if (("const makeCard:" in content)==(name=="makeCard") &&
+                        ("const newCard:" in content)==(name=="newCard")) break
+                    delay(100)
+                }
+            }
+            check("const newCard:" !in contract.readText())
+            check("class CardView" in declaration.text)
+        }
+        viewChange(saved.replace("makeCard","newCard"),"newCard")
+        viewChange(saved.replace("@View(\"makeCard\") ",""),null)
+        viewChange(saved,"makeCard")
+        println("[bindings] PASS unsaved public view add, change and delete")
+        val component=File(root,"src/components/BookCard.vue")
+        val raw=readAction { doc(component) }
+        val originalSfc=raw.text
+        suspend fun overlay(text:String) {
+            val before=checkNotNull(sync.client)
+            withContext(Dispatchers.EDT) {
+                WriteCommandAction.runWriteCommandAction(project) { raw.setText(text) }
+                manager.commitDocument(raw)
+            }
+            withTimeout(45_000) {
+                while(sync.client==null || sync.client===before || sync.syncing || sync.declarations==null) {
+                    check(sync.failure==null) { sync.failure.orEmpty() }
+                    delay(100)
+                }
+            }
+            check(component.readText()==originalSfc)
+            val issues=errors(file)
+            check(issues.isEmpty()) { issues }
+        }
+        overlay(originalSfc.replace("disabled?: boolean","disabled?: boolean, compact?: boolean"))
+        verifyEditor(project,file,call,listOf("holder.value(<caret>)" to listOf("book","compact","disabled","onSelect")))
+        overlay(originalSfc)
+        verifyEditor(project,file,call,listOf("holder.value(<caret>)" to listOf("book","disabled","onSelect")))
+        println("[bindings] PASS unsaved component contract and restoration")
     }
 
     private suspend fun verifyBindingExports(project: Project, root: File, sync: ProjectSync) {
