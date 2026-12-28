@@ -280,6 +280,7 @@ export function bindModules(p,api,idea) {
   if (!plugins.length) return api
   if (!p.tools.projection || !p.tools.platforms.includes("kotlin"))
     throw Error("kjs binding plugins require the Kotlin standard library and the kjs compiler plugin")
+  api.exportPlugins=plugins.filter(p=>p.projectExports)
   const views = new Map(), symbols = [], descriptors = [], files = []
   api.completions ??= {}
   for (const plugin of plugins) {

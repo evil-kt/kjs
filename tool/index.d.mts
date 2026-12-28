@@ -180,6 +180,9 @@ export interface EditorCall {
 }
 /** Anchor numbers are opaque handles valid only in this request. */
 export interface EditorResult {
+  /** Complete current set for this provider, including unsaved classes.
+   * [] removes all of this provider's projected public values. */
+  exports?: ReadonlyArray<{owner:number,name:string,type:string}>
   files?:ReadonlyArray<{owner:number,package:string,file:string,source:string,
     classifiers:string[],callables:string[],origins?:Record<string,number>}>
   diagnostics?:ReadonlyArray<{anchor:number,code:string,message:string,severity?:"ERROR"|"WARNING"}>
@@ -206,6 +209,11 @@ export interface BindingPlugin {
   transform?(symbol: TsSymbol, ctx: BindingContext): TsSymbol | undefined
   generate?(symbol: TsSymbol, ctx: BindingContext): KotlinBinding | undefined
   projectDsl?(symbol:TsSymbol, ctx:DslContext):DslProjection | undefined
+  /** Add a named ESM value to an existing Kotlin export's module. The public,
+   * synchronous, parameterless factory is called once during ESM evaluation.
+   * type is one TS type expression. File text includes generated KSP sources. */
+  projectExports?(ctx:{root:string,files:readonly {file:string,read():string}[]}):
+    readonly {name:string,origin:string,factory:string,type:string}[] | undefined
   /** Resolve a projected Kotlin companion import to an actual npm export. */
   dslOwner?(name:string):string|undefined
   lowerings?: Record<string,{adapter:string, context?:string, result?:string, callbacks?:Record<string,JsCallbackPolicy>}>

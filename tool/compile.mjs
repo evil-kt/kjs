@@ -99,7 +99,7 @@ export function fingerprint(project, kotlin, api) {
     "compiler/backend/JsEntry.kt","compiler/backend/InlineValues.kt","compiler/backend/CoroutineInterop.kt","compiler/backend/RuntimeCalls.kt",
     "compiler/cli/Standalone.kt","compiler/cli/ImportPhase.kt","compiler/cli/CompilerMessages.kt",
     "compiler/cli/LightTree24.kt","compiler/cli/LightTree25.kt",
-    "compiler/cli/Frontend.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/stdlib.mjs",
+    "compiler/cli/Frontend.kt", "tool/klib.mjs", "tool/declarations.mjs", "tool/export-values.mjs", "tool/stdlib.mjs",
     ...readdirSync(new URL("../compiler/fir/", import.meta.url)).filter(f => f.endsWith(".kt")).sort().map(f => "compiler/fir/" + f),
     "lib/runtime-packages.js",
     ...(runtimeLock ? ["lib/runtime.lock.json"] : project.tools.coroutines ? ["packages/coroutines/artifacts.lock.json","packages/coroutines/src/Streams.kt","packages/coroutines/src/Tasks.kt"] : []),
