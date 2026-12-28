@@ -152,9 +152,10 @@ function invocation(plugin, request, dsl) {
       writes.push(node("write",name,node("value",value),node("change",change)))
     }
     if (dsl.inputBox) {
-      const {type,factory}=dsl.inputBox
-      if (!qualified.test(type)||!qualified.test(factory)) throw Error("Invalid DSL input box for "+operation)
-      writes.push(node("box",type,node("factory",factory)))
+      const {type,factory,omitted}=dsl.inputBox
+      if (!qualified.test(type)||!qualified.test(factory)||omitted!==undefined&&!qualified.test(omitted))
+        throw Error("Invalid DSL input box for "+operation)
+      writes.push(node("box",type,node("factory",factory),...(omitted?[node("omitted",omitted)]:[])))
     }
     if (dsl.trailing) parameters.push(dsl.trailing)
     dsl.operations.set(operation,node("lowering",operation,node("adapter",dsl.adapter,...writes),...callbacks(rule)))

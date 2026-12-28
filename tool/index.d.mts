@@ -71,7 +71,7 @@ export interface DslProjection {
   writes?: readonly {name:string, value:string, change:string}[]
   /** A direct call to a local wrapper factory can also supply optional scalar inputs.
    * The adapter unwraps the object. FIR checks the original factory argument. */
-  inputBox?: {type:string, factory:string}
+  inputBox?: {type:string, factory:string, omitted?:string}
 }
 export interface DslContext {
   packageName: string
