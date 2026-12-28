@@ -7,8 +7,14 @@ export function validModulePath(kind, parts) {
     (!part.startsWith("@") || kind==="npm" && index===0 && parts.length>1))
 }
 
+export const validFilePackage = pkg => pkg.split("/").every(s=>/^[\p{L}\p{N}_@-][\p{L}\p{N}_.@-]*$/u.test(s))
+
 export function projectedName(name) {
   if (typeof name!=="string") return false
+  if (name.includes("/")) {
+    const split=name.lastIndexOf(".")
+    return split>0 && validFilePackage(name.slice(0,split)) && /^[a-zA-Z_]\w*$/.test(name.slice(split+1))
+  }
   if (!name.startsWith("npm.")) return /^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+$/.test(name)
   const [, ...path]=name.split(".")
   const classifier=path.pop()

@@ -6,7 +6,7 @@ import ts from "typescript"
 import { globSync } from "tinyglobby"
 import { locate } from "../lib/packages.js"
 import { packageName } from "../lib/bindings.js"
-import { moduleSegment as segment, validModulePath } from "./module-names.mjs"
+import { moduleSegment as segment, validModulePath, validFilePackage } from "./module-names.mjs"
 import { typeContext } from "./typescript.mjs"
 import { importable, symbolLabel, symbolSpaces } from "./symbols.mjs"
 import { dependencyAdvice } from "./dependency-advice.mjs"
@@ -182,7 +182,7 @@ function mappedFile(p, name, site) {
 function resolveImport(p, parts, site, declared, plugins) {
   const [kind,...path] = parts
   const pkg = kind==="file" ? path[0] : parts.join(".")
-  if (kind==="file" ? path.length!==1 || !pkg.split("/").every(s=>/^[\p{L}\p{N}_@-][\p{L}\p{N}_.@-]*$/u.test(s)) :
+  if (kind==="file" ? path.length!==1 || !validFilePackage(pkg) :
     !validModulePath(kind,path)) {
     throw importError(site,"Invalid JS module path: "+pkg)
   }
