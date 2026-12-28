@@ -46,7 +46,9 @@ internal data class KotlinBinding(val contract: TsType, private val lowering: Ts
     val keys = contract.parts.firstOrNull { it.kind=="keys" }?.parts.orEmpty().associate { it.text to it.only.text }
     val parameters = contract.parts.drop(2).dropWhile { it.kind=="keys" || it.kind=="generics" }
     val alternatives = writes.values.groupBy({ it[0].text }, { it.text })
-    fun hasDefault(p: TsType) = p.kind=="optional" || p.text in alternatives
+    val content = lowering?.get(0)?.parts?.singleOrNull { it.kind=="content" }
+    val contentInputs = content?.parts.orEmpty().mapNotNullTo(mutableSetOf()) { it.text.takeIf(String::isNotEmpty) }
+    fun hasDefault(p: TsType) = p.kind=="optional" || p.text in alternatives || p.text in contentInputs
     fun excludes(name: String, supplied: Collection<String>): Boolean {
         val pair = writes[name]
         if (pair!=null) return pair.parts.any { it.text in supplied } ||

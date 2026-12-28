@@ -66,6 +66,12 @@ export interface DslProjection {
   aliases?: Readonly<Record<string, string>>
   parameters?: readonly BindingParameter[]
   trailing?: BindingParameter
+  /** Direct calls on the trailing lambda receiver can satisfy the named input.
+   * Other statements supply the optional body input. Scope names are local. */
+  content?: {
+    members?: readonly {scope:string, method:string, parameter:string}[]
+    body?: string
+  }
   /** Pass a writable expression to the local adapter parameter of the same name.
    * Its compiler plugin owns expansion to a read and a callback. Multiple names
    * may represent the same pair. A binding satisfies a required value and
