@@ -11,7 +11,7 @@ npx kjs --version
 
 首次直接安装时，kjs 会尝试在项目根目录创建 `kotlin.json` 并预取工具链，已有配置会保留。若禁用了安装脚本，可以执行 `npx kjs init` 和 `npx kjs setup`。首次构建需要联网下载并验证 JRE 与 Kotlin 编译器，无需预装 Java 或 Gradle。
 
-插件随 CLI 同版发布。已安装兼容版本时可以跳过更新。0.0.5 开始使用协议 2。0.0.6 对原生类型及未保存编辑需要新的宿主逻辑，最低插件版本为 0.0.6。
+CLI 0.0.7 需要 0.0.7 或更高的兼容 IDEA 插件。桥协议仍为 2。新版宿主支持 FIR 虚拟作用域、泛型组件引用和未保存的组件声明。只更新项目里的 npm 依赖无法更新 IDEA 宿主。
 
 使用 IntelliJ IDEA 2026.3 时，从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 获取兼容的 kjs 插件 ZIP。在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 安装，重启后直接打开工程目录。支持项目语言包的宿主会在工程受信任后，从本地 CLI 加载 JVM 类型推断和投影实现。状态栏可查看版本和摘要。仅信任你认可的项目及其依赖。详见[兼容性和宿主职责](https://github.com/evil-kt/kjs/blob/master/idea/README.md)。
 

@@ -1,6 +1,6 @@
 # kjs 开发 TODO
 
-[技术路线](ROADMAP.md)说明取舍。当前按 **kjs 0.0.6、kjs-annotations 0.0.6 与 KVUE 0.0.3 的本地开发版** 排序。0.0.5 与注解 0.0.1 是已发布组合。[0.0.4 验收基线](#004-验收基线)和[历史专题](#已验收能力与专题索引)保留原编号、用例和测量条件。
+[技术路线](ROADMAP.md)说明取舍。当前版本为 **kjs 0.0.7 与 kjs-annotations 0.0.7**。组件投影和四向往返见 [kjs #153](https://github.com/evil-kt/kjs/issues/153) 与 [KVUE #44](https://github.com/IceCream-QAQ/KVUE/issues/44)。KVUE 0.0.3 独立发版。[0.0.4 验收基线](#004-验收基线)和[历史专题](#已验收能力与专题索引)保留原编号、用例和测量条件。
 
 ## 从哪里开始
 
