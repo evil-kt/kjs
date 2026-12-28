@@ -274,6 +274,22 @@ fun invalid() = choose(false)
         }
         const {source}=npmBindingFixture(put)
         put("src/Badge.kt",npmDslFixture(put))
+        put("node_modules/views/package.json",{name:"views",version:"1.0.0",kjs:{format:1,plugins:["./index.mjs"]}})
+        put("node_modules/views/index.mjs",`
+          const type="<T>(row:T)=>{readonly row:T}"
+          export default {name:"views",
+            projectExports(){return [{name:"makeCard",origin:"CardView",factory:"cardFactory",type}]},
+            editor:{version:1,annotations:["views.View"],project({classes}){
+              return {exports:classes.flatMap(c=>c.annotations["views.View"]?
+                [{name:c.annotations["views.View"].name,owner:c.anchor,type}]:[])}
+            }}
+          }`)
+        put("src/Views.kt",`package views
+          annotation class View(val name:String)
+          @View("makeCard") class CardView
+          fun cardFactory():dynamic = js("(function(row){return {row:row}})")
+        `)
+        sample.dependencies.views="1"
         const {structuralInputs}=await import("../scripts/structural-input-fixture.mjs")
         put("src/Cells.kt",structuralInputs(put))
         sample.dependencies["typed-cells"]="1"

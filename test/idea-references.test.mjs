@@ -4,6 +4,7 @@ import ts from "typescript"
 import { EventEmitter, once } from "node:events"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
+import { publicSignature } from "../tool/export-values.mjs"
 import { sourceProvider } from "../tool/idea-references.mjs"
 import { referenceChannel } from "../tool/idea-queries.mjs"
 import { liveEntries } from "../tool/idea.mjs"
@@ -43,6 +44,20 @@ function fixture(t, direct=true) {
   t.after(()=>{for (const item of services) item.dispose();rmSync(root,{recursive:true,force:true})})
   return {root,make,service,entries,put}
 }
+
+test("public value aliases navigate to their Kotlin origin without acquiring rename ownership",t=>{
+  const {put,make,service}=fixture(t)
+  const name=publicSignature("views","createBook","Book","<T>(row:T)=>T")
+  put(".kjs-idea/Book.export.d.mts","export declare class Book {}\n"+name)
+  make("consumer.ts",'import {createBook as use} from "./Book.kt"; use("hello")')
+  const provider=service()
+  const links=provider.index().links.filter(x=>x.name==="Book")
+  assert.ok(links.length>0)
+  assert.ok(links.every(x=>x.edit==="navigate"))
+  assert.equal(provider.layout[0].ranges.at(-1).plugin,"views")
+  for(const type of ["string; export const bad:number","number=5","any, other: string"])
+    assert.throws(()=>publicSignature("views","createBook","Book",type),/one TypeScript type/)
+})
 
 test("reference host accepts both case-sensitive and case-insensitive TS systems", t => {
   const native=ts.sys.useCaseSensitiveFileNames
