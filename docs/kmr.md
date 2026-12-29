@@ -1,6 +1,25 @@
-# KMR 符号接入实验
+# 以 KMR 承载 kjs
 
-这个分支使用单运行时的 KMR 分析快照。kjs 从 Maven Local 取构件，仅在**开发、制包**时需要 KMR 工作树。使用生成的 npm 包和 IDEA 插件无需安装 Gradle、Maven 或 KMR 插件。
+以接入 KMR 前的 kjs 0.0.7（`5ec21da`）为功能基线，按单运行时验收。一项能力需要同时保留原有的成功结果、错误诊断与编辑体验。用户安装生成的 npm 包和 IDEA 插件后无需安装 Gradle、Maven 或 KMR 插件。
+
+## 完整验收
+
+先完成下方的本地构建准备。在 kjs 根目录运行 `npm run test:kmr`。可用 `npm run test:kmr -- --list` 查看命令，或用 `npm run test:kmr -- core idea` 复跑指定组。每次执行在 `.kjs/kmr-parity/result.json` 记录进度、退出状态和耗时。只有同一次执行跑完五组才把 `complete` 标为真。
+
+| 组 | 验收范围 |
+| --- | --- |
+| `core` | 单元测试、TS 6 对照、FIR 类型矩阵、Vue 136 个调用的逐项比较 |
+| `integration` | 常规编译和检查、JS/TS 双向导入、声明、KLIB、插件与 DSL、协程、原生集合、运行时、安装、工作区、Vite 和 HMR |
+| `incremental` | 常驻 FIR 和 IR、按文件输出、ABI 失效、增删移动文件与干净构建对照 |
+| `idea` | 工程识别、依赖、补全、诊断、导航、引用和重构、未保存声明、组件、不同环境与跨包消费 |
+| `packages` | CLI 归档与独立安装插件、外部消费工程、KLIB、Vite、项目语言版本切换及 44 处引用回归 |
+
+### 职责与检查
+
+- [KmrProjection](../compiler/fir/KmrProjection.kt) 接收当前工程的语言实现。`TsType` 直接实现 KMR 的 `KType`。成员作用域保留读取类型、写入类型和原始 TS 契约。精确解析和补全共用同一个作用域。延迟成员仍按需交给提供者求值。
+- [Inference](../compiler/fir/Inference.kt) 将绑定、实参、类型参数、原生载体与未保存的改名映射交给每个环境独立的 KMR 求值会话。TS 规则、回退策略和 JS 调用约定归 kjs。通信失败不进入结果缓存。
+- [SourceAbi](../compiler/dev/SourceAbi.kt) 将 K2 的查找记录、显式导入及声明名交给 KMR 反向索引。只有接受本轮编译结果后才更新索引。Kotlin/JS 编译器继续负责 FIR、IR 和 KLIB，Vite 负责模块图与热更新。
+- [宿主测试](../integration/kmr-host.test.mjs) 核对普通编译器、常驻进程和编辑器导入入口的类链接及依赖字节。IDEA 持有 KMR 和 Kotlin 插件，项目语言包只包含该版本的求值规则。编译时显式禁用 kjs 编译器插件的工程保留原有选项。
 
 ## 本地复验
 
@@ -11,6 +30,8 @@ KMR 使用 `experiment/kjs-0.0.8` 工作树，kjs 使用 `experiment/kmr-0.0.8`�
 (cd ../kmr-kjs && ./gradlew build publishToMavenLocal)
 npm ci --ignore-scripts
 npm run build:cli
+
+# 以下命令只复验符号追踪子集
 node --test test/idea-references.test.mjs integration/kmr-projections.test.mjs
 npm run test:idea:references
 npm run test:idea:kmr
@@ -19,7 +40,7 @@ npm run test:idea:calls
 npm run test:idea:higher
 ```
 
-[制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.4-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。
+[制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.5-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。干净的构建机需要先准备这四个构件。
 
 ## Book.title
 

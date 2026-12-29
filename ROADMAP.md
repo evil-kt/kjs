@@ -208,7 +208,7 @@ check(received == 7)
 
 [工作清单](TODO.md#ksymbol-与跨语言语义) · [公共核心的边界](docs/evil-kt-core.md) · [现有 IDEA 来源记录](idea/src/SourceLinks.kt)
 
-`TsType` 回答表达式具有什么类型。`KSymbol` 要回答一处引用最终来自哪个逻辑声明、这个名字由谁决定。前者可以复用同形结构，后者必须保留来源。先用 kjs 内的真实声明和现有引用通道验证，公共核心的提取等到 kgo 或 KSharp 有相同需求和对照用例时再决定。
+`TsType` 回答表达式具有什么类型。`KSymbol` 回答一处引用最终来自哪个逻辑声明、这个名字由谁决定。前者可以复用同形结构，后者必须保留来源。当前目标是[让 KMR 承载 kjs 0.0.7 的完整功能](docs/kmr.md#完整验收)。先验证单运行时下的所有现有入口，保留 Kotlin/JS、TS、Vite 和 IDE 各自的宿主职责。
 
 | 层次 | 职责 |
 | --- | --- |
