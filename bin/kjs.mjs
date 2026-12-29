@@ -37,7 +37,7 @@ try {
     console.log("kjs env|deps [root] [--env NAME] [--explain]  Show settings, inputs and dependency origins")
     console.log("kjs why <package|package#export|module|provider> [root] [--env NAME]  Explain selection without loading plugins")
     console.log("New project: kotlin + es. Omitted platform in kotlin.json: none.")
-    console.log("Defaults: app, src/**/*.kt, library, managed runtime, ES2015 ESM, declarations on, source maps off")
+    console.log("Defaults: app, src/**/*.kt, library, auto runtime (JAVA_HOME, PATH, then managed JRE), ES2015 ESM, declarations on, source maps off")
     console.log("kjs check    Check Kotlin and TypeScript without publishing output.dir")
     console.log("kjs compile  Emit selected modules to cache and configured output.dir")
     console.log("kjs build    Build with Vite when configured, otherwise run compile")

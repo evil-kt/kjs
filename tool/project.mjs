@@ -103,7 +103,8 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, tra
     if (!/^[\w.-]+$/.test(id)) throw new Error("Invalid compiler plugin id " + id)
     compilerPluginOptions[id] = stringMap(opts, id)
   }
-  const tools = { projectRoot:root, perFile, sharedStdlib, coroutines:config.coroutines, runtime: config.runtime ?? "managed", kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
+  const runtime = enumValue("runtime", config.runtime ?? "auto", ["auto","system","managed"])
+  const tools = { projectRoot:root, perFile, sharedStdlib, coroutines:config.coroutines, runtime, kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
     ksp: legacy ? config.ksp : undefined, packages, platforms: platform.names,
     libraries: config.libraries, platformLibraries: uniqueLibraries([...platform.libraries,...local.libraries]), compilerOptions: compiler,
     kspOptions: stringMap(config.kspOptions, "kspOptions"), compilerPluginOptions, projection: config.compilerPlugins === undefined ||

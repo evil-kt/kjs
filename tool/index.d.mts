@@ -245,7 +245,8 @@ export interface KotlinEnvironment {
   exclude?: string[]
   dependsOn?: string[]
   friends?: string[]
-  runtime?: "managed" | "system"
+  /** Default auto tries JAVA_HOME, then PATH, then the managed JRE. */
+  runtime?: "auto" | "managed" | "system"
   /** Enable the pinned kotlinx.coroutines libraries and kjs adapters for this environment. */
   coroutines?: boolean
   dependencies?: string[]

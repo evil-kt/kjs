@@ -187,10 +187,12 @@
         },
         "runtime": {
           "enum": [
+            "auto",
             "managed",
             "system"
           ],
-          "default": "managed"
+          "default": "auto",
+          "description": "auto tries JAVA_HOME and then java on PATH before using the managed JRE. system requires compatible local Java. managed always uses the pinned JRE."
         },
         "compilerOptions": {
           "$ref": "#/definitions/compiler"
