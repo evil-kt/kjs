@@ -499,7 +499,10 @@ data class Author(val penName: String, val id: Int = 2)
 })
 
 test("a native list infers record fields for constrained slot and event arguments",async t=>{
-  const {root,put}=fixture(t)
+  const {root,put,path}=fixture(t)
+  const previous=process.env.KJS_INFERENCE_TRACE
+  process.env.KJS_INFERENCE_TRACE=path("grid.tsv")
+  t.after(()=>{if(previous===undefined) delete process.env.KJS_INFERENCE_TRACE;else process.env.KJS_INFERENCE_TRACE=previous})
   const sample=join(import.meta.dirname,"fixtures/generic-slot")
   put("src/components/Grid.vue",read(join(sample,"Grid.vue")))
   const src=read(join(sample,"GridUse.kt"))
@@ -509,6 +512,10 @@ test("a native list infers record fields for constrained slot and event argument
     .replace("it.isbn","it.unknownEvent").replace("cell.item.isbn","cell.item.price"))
   await assert.rejects(compileProject(root),e=>/TS2322.*title/.test(e.message) &&
     /unknownEvent/.test(e.message) && /'price'/.test(e.message))
+  const routes=read(path("grid.tsv")).trim().split("\n").map(line=>line.split("\t"))
+    .filter(parts=>parts[2]==="jsObject").map(parts=>parts[1])
+  assert.ok(routes.includes("local"))
+  assert.ok(!routes.includes("plan"),"factory signature must be available before nested FIR inference")
 })
 
 test("compatible binding plugins offer separate K2 overloads with independent lowerings",async t=>{

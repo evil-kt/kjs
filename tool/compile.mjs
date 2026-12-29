@@ -11,6 +11,7 @@ import { kotlinPackage } from "./imports.mjs"
 import { projectApi } from "./api.mjs"
 import { typeContext } from "./typescript.mjs"
 import { compileWithInference } from "./compiler.mjs"
+import { kmrJar } from "./kmr.mjs"
 import { projectionLibraries } from "./klib.mjs"
 import { processKotlin } from "./ksp.mjs"
 import { componentBridge, componentRevision } from "./hmr.mjs"
@@ -93,6 +94,7 @@ export function fingerprint(project, kotlin, api) {
     else add("<missing>")
   }
   for (const file of ["toolchain.lock.json", "package.json", "lib/kotlin.js", "lib/toolchain.js", "lib/packages.js", "tool/compiler.mjs",
+    "tool/kmr.mjs", kmrJar, "compiler/cli/KmrCapture.kt",
     "tool/infer.mjs", "tool/service.mjs", "tool/snapshots.mjs", "tool/type-ir.mjs", "tool/declaration-facts.mjs", "tool/type-wire.mjs", "tool/ksp.mjs", "tool/api.mjs", "tool/compile.mjs",
     "tool/config.mjs", "tool/project.mjs", "tool/imports.mjs", "tool/symbols.mjs", "tool/origin.mjs", "tool/bindings.mjs", "tool/typescript.mjs", "tool/JsSignature.kt", "tool/annotations/Annotations.kt", "tool/Promise.kt", "tool/Interop.kt",
     "compiler/backend/Backend.kt","compiler/backend/JsPipeline.kt","compiler/backend/JsDriver.kt","compiler/backend/JsDriver24.kt",
@@ -132,6 +134,20 @@ export function exportSources(work, kotlin) {
   writeFileSync(join(work,"export-sources"),kotlin.join("\0"))
 }
 
+// The shipped factories have binary @JsSignature annotations. Prime their
+// exact contracts with the other signatures before K2 starts resolving
+// nested calls. A local declaration of the same name cannot select a rule
+// unless it carries that exact signature.
+let builtinContracts
+function builtinHints() {
+  if (!builtinContracts) {
+    const text = readFileSync(join(import.meta.dirname,"JsSignature.kt"),"utf8")
+    builtinContracts = [...text.matchAll(/@JsSignature\("([^"\n]+)"\)\s+fun\s+(?:<[^>]*>\s+)?(\w+)\(/g)]
+      .map(([,signature,name])=>({signature,pattern:new RegExp("\\b"+name+"\\b")}))
+  }
+  return builtinContracts
+}
+
 export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sources(p).kotlin) {
   const gen = join(work, "bindings")
   mkdirSync(gen)
@@ -150,6 +166,9 @@ export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sourc
     const hints = new Set()
     for (const f of kotlin) {
       const source = readFileSync(f, "utf8")
+      for (const {signature,pattern} of builtinHints()) {
+        if (hints.size < 64 && pattern.test(source)) hints.add(signature)
+      }
       for (const match of source.matchAll(/@(?:dev\.kjs\.)?JsSignature\s*\(\s*(?:"""([\s\S]*?)"""|"([^"\\\n]*)")\s*\)/g)) {
         const text = match[1] ?? match[2]
         if (text.length <= 16384 && hints.size < 64) hints.add(text.replaceAll("\r\n", "\n"))
