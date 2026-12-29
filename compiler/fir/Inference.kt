@@ -10,6 +10,8 @@ import org.jetbrains.kotlin.KtRealSourceElementKind
 import org.jetbrains.kotlin.descriptors.Visibilities
 import org.jetbrains.kotlin.fir.FirSession
 import org.jetbrains.kotlin.fir.declarations.FirProperty
+import org.jetbrains.kotlin.fir.declarations.FirResolvePhase
+import org.jetbrains.kotlin.fir.symbols.lazyResolveToPhaseWithCallableMembers
 import org.jetbrains.kotlin.fir.resolve.providers.symbolProvider
 import org.jetbrains.kotlin.fir.resolve.substitution.substitutorByMap
 import org.jetbrains.kotlin.fir.symbols.impl.FirRegularClassSymbol
@@ -250,10 +252,14 @@ internal fun plainData(type: ConeKotlinType, session: FirSession, external: Bool
                 if (!name.matches(dataClassName)) return null
                 val symbol = session.symbolProvider.getClassLikeSymbolByClassId(id) as? FirRegularClassSymbol ?: return null
                 val declaration = symbol.fir
+                if (!declaration.origin.fromSource) return null
+                // In an editor another file's constructor properties may not
+                // have resolved types yet. Request signatures only, never bodies.
+                symbol.lazyResolveToPhaseWithCallableMembers(FirResolvePhase.STATUS)
                 val status = declaration.status
                 val nativeInterface = status.isExternal &&
                     declaration.classKind == org.jetbrains.kotlin.descriptors.ClassKind.INTERFACE
-                if (!declaration.origin.fromSource || status.isInline || !nativeInterface &&
+                if (status.isInline || !nativeInterface &&
                     (status.isExternal || declaration.classKind != org.jetbrains.kotlin.descriptors.ClassKind.CLASS)) return null
                 // Never trigger a declaration generator during call resolution.
                 if (declaration.superTypeRefs.any {
@@ -460,7 +466,9 @@ internal class Inference(private val endpoint: String?,
         }
     }
     val exactOptional get() = snapshot.exactOptional
-    private data class RequestKey(val call: TypeCall, val carrier: NativeResult?)
+    // Installed by the IDE only. A compiler or an older host uses the original plan.
+    internal var liveKeys: (() -> Map<String,String>)? = null
+    private data class RequestKey(val call: TypeCall, val carrier: NativeResult?, val renames: Map<String,String>)
     private val cache = Collections.synchronizedMap(object : LinkedHashMap<RequestKey, Outcome>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RequestKey, Outcome>?) = size > 512
     })
@@ -578,13 +586,15 @@ internal class Inference(private val endpoint: String?,
         var route = "cache"
         var why = ""
         val result = try {
-            val key = RequestKey(call, carrier)
+            val renames = if (liveKeys!=null && call.binding.signature==null && call.arguments.any { it.kind=="kotlin" })
+                liveKeys?.invoke().orEmpty() else emptyMap()
+            val key = RequestKey(call, carrier, renames)
             cache[key] ?: run {
                 val query = Query(snapshot.environment, call, site)
                 val outcome = when {
                     compare -> Outcome.Unsupported("checker comparison")
                     carrier != null -> Outcome.Unsupported("native result declaration identity")
-                    else -> local(query)
+                    else -> local(query,renames)
                 }
                 val answer = if (outcome is Outcome.Unsupported) {
                     route = snapshot.fallback
@@ -633,7 +643,7 @@ internal class Inference(private val endpoint: String?,
         return result
     }
 
-    private fun local(query: Query): Outcome {
+    private fun local(query: Query, renames: Map<String,String>): Outcome {
         val contract = query.call.binding.signature
         if (contract != null && query.call.binding.declaration=="dev.kjs.jsDictionary")
             return projection.dictionary(query.call)
@@ -641,7 +651,7 @@ internal class Inference(private val endpoint: String?,
         val plan = if (operation != null) {
             val name = query.call.binding.name
             snapshot.plan.copy(bindings=mapOf(name to TsType("binding",name,operation.parts.drop(1))))
-        } else if (contract == null) snapshot.plan else {
+        } else if (contract == null) snapshot.plan.withRenamedKeys(query.call.binding.name,renames) else {
             val tree = snapshot.rule(query.call.binding) ?: snapshot.contracts.computeIfAbsent(contract) {
                 request(query, "plan", "")
             }
