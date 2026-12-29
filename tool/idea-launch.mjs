@@ -321,7 +321,8 @@ fun invalid() = choose(false)
     const guard = join(temp, "guard")
     mkdirSync(guard)
     for (const name of ["java","gradle","gradlew","mvn","webpack"]) {
-      writeFileSync(join(guard,name), '#!/bin/sh\necho "$0" >> "$GRADLE_USER_HOME/forbidden"\nexit 97\n', {mode:0o755})
+      const probe = name==="java" ? 'if [ "$#" = 1 ] && [ "$1" = -version ]; then exit 97; fi\n' : ""
+      writeFileSync(join(guard,name), '#!/bin/sh\n'+probe+'echo "$0" >> "$GRADLE_USER_HOME/forbidden"\nexit 97\n', {mode:0o755})
     }
   }
   console.log("[idea] opening", project)

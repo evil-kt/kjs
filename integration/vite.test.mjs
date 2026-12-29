@@ -24,9 +24,19 @@ test("packed CLI builds a detached KVUE app with no system JVM or Gradle", t => 
   const bin = join(home, "guard")
   mkdirSync(app)
   mkdirSync(bin)
-  for (const cmd of ["java", "javac", "gradle", "gradlew", "mvn", "webpack", "webpack-cli"]) {
+  for (const cmd of ["javac", "gradle", "gradlew", "mvn", "webpack", "webpack-cli"]) {
     writeFileSync(join(bin, cmd), '#!/bin/sh\necho "$0" >> "$HOME/forbidden"\nexit 97\n', { mode: 0o755 })
   }
+  // An incompatible local JVM may be probed, but must never compile or run KSP.
+  writeFileSync(join(bin,"java"),`#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = -version ]; then
+  echo 'openjdk version "17.0.10"' > "$HOME/probed"
+  echo 'openjdk version "17.0.10"' >&2
+  exit 0
+fi
+echo "$0" >> "$HOME/forbidden"
+exit 97
+`,{mode:0o755})
   command(["pack", "--offline", "--pack-destination", home], repo)
   const tar = readdirSync(home).find(file => file.endsWith(".tgz"))
   const sample = join(repo, "examples/kvue-vite")
@@ -94,6 +104,7 @@ test("packed CLI builds a detached KVUE app with no system JVM or Gradle", t => 
   assert.equal(linkedOutput(join(current, "shelf.mjs")), esm)
   writeFileSync(entry, source)
   assert.equal(existsSync(join(home, "forbidden")), false)
+  assert.ok(existsSync(join(home, "probed")))
   assert.equal(existsSync(env.GRADLE_USER_HOME), false)
   assert.equal(existsSync(env.MAVEN_USER_HOME), false)
 })

@@ -34,7 +34,7 @@ test("CLI and IDEA import the same resolved settings and diagnose the same confi
   assert.deepEqual(fresh.platforms,["kotlin","es"])
   assert.equal(fresh.options.generateDts,true)
   assert.equal(fresh.kind,"library")
-  assert.equal(fresh.runtime,"managed")
+  assert.equal(fresh.runtime,"auto")
   assert.match(run("--help"),/Omitted platform/)
   write("config/base.json",{platform:"browser",output:{dir:"../out"},compilerOptions:{sourceMap:true,optIn:["A"]}})
   write("config/other.json",{compilerOptions:{optIn:["B"]},typescript:{config:"./tsconfig.json"}})
@@ -47,7 +47,7 @@ test("CLI and IDEA import the same resolved settings and diagnose the same confi
   assert.equal(inherited.typescript.config,join(root,"config/tsconfig.json"))
   assert.equal(inherited.options.sourceMap,true)
   assert.deepEqual(inherited.options.optIn,[])
-  for(const [field,expected] of [[{compilerPlugin:[]},/kotlin.json\/0.*compilerPlugin/],
+  for(const [field,expected] of [[{runtime:"invalid"},/runtime/],[{compilerPlugin:[]},/kotlin.json\/0.*compilerPlugin/],
     [{output:{stdlib:"inline"}},/output.stdlib has been removed/],[{include:[]},/include/]]) {
     write("kotlin.json",[{name:"app",include:["src/**"],...field}])
     assert.throws(()=>run("env"),expected)

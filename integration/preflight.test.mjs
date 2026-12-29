@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { delimiter, join, resolve } from "node:path"
 import test from "node:test"
 import { strToU8, zipSync } from "fflate"
 import { validateVersions } from "../lib/toolchain.js"
@@ -39,7 +39,8 @@ test("diagnose plugin, KLIB, cache and system Java failures and recover",async t
     "unique_name=future\nbuiltins_platform=JS\nabi_version=2.9.0\n")}))
   assert.throws(()=>run("setup"),/future.*ABI 2.9.0.*Kotlin 2.5.0/)
   dependency({})
-  assert.throws(()=>run("setup",{JAVA_HOME:join(root,"absent")}),/system JRE.*JAVA_HOME/)
+  writeFileSync(join(root,"java"),'#!/bin/sh\necho \'openjdk version "17.0.1"\' >&2\n',{mode:0o755})
+  assert.throws(()=>run("setup",{JAVA_HOME:join(root,"absent"),PATH:root+delimiter+process.env.PATH}),/system JRE.*JAVA_HOME.*PATH Java 17/)
   assert.throws(()=>run("setup",{KJS_CACHE:join(root,"empty")}),/cached.*missing.*setup online/i)
   run("setup")
   run("compile")
