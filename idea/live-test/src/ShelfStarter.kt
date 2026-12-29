@@ -592,7 +592,12 @@ class ShelfStarter : ModernApplicationStarter() {
                         }
                     }
                     check(path.readText()==added && emitted().values.any { "edition" in it.second })
-                    check("edition" in complete("fromFile"))
+                    // No retry. The first completion after a saved baseline
+                    // is announced must already see the acknowledged state.
+                    for (receiver in listOf("fromFile","fromVirtual")) {
+                        val keys = complete(receiver)
+                        check("edition" in keys) { "Stale saved completion for $receiver: $keys" }
+                    }
                     edit(changed)
                     awaitUpdate()
                     diagnostics("after-save") { d->d.count { it.startsWith("TS2322") }==2 }

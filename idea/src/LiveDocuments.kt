@@ -46,11 +46,16 @@ internal class LiveView(val file: VirtualFile, val document: Document, val origi
     }
 
     companion object {
-        fun open(unit: LiveUnit): LiveView {
+        fun open(unit: LiveUnit, reloadFor: Project? = null): LiveView {
             val file = LocalFileSystem.getInstance().findFileByPath(unit.path)
                 ?: throw PendingExport("Missing JS declaration " + unit.path)
-            val document = FileDocumentManager.getInstance().getDocument(file)
+            val manager = FileDocumentManager.getInstance()
+            val document = manager.getDocument(file)
                 ?: throw PendingExport("Cannot read " + file.name)
+            if (reloadFor!=null && document.text!=unit.original && !manager.isDocumentUnsaved(document)) {
+                manager.reloadFromDisk(document)
+                PsiDocumentManager.getInstance(reloadFor).commitDocument(document)
+            }
             if (document.text!=unit.original) throw PendingExport("Waiting for the current JS declaration")
             return LiveView(file,document,unit.original)
         }

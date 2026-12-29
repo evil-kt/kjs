@@ -18,6 +18,8 @@ import com.intellij.psi.PsiManager
 import com.intellij.refactoring.rename.inplace.InplaceRefactoring
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import java.io.File
 import java.security.MessageDigest
@@ -36,6 +38,12 @@ internal class LiveDeclarations(
     private val modules = linkedMapOf<String,LiveModule>()
     private val projected = mutableMapOf<String,LiveValues>()
     private val views = linkedMapOf<String,LiveView>()
+    // Saving Kotlin replaces the producer but can keep the same TS service.
+    // Serialize the last edit, close of the old handles and publication of
+    // the saved baseline. Never wait on this mutex from reset() on the EDT.
+    private val delivery = Mutex()
+    private var active: Process? = null
+    private var released = emptySet<String>()
     @Volatile private var owner:Process? = null
     @Volatile private var revision = 0L
     @Volatile var completed = 0L
@@ -81,20 +89,13 @@ internal class LiveDeclarations(
 
     init {
         scope.launch(Dispatchers.Default) {
-            var active:Process? = null
             for (signal in wake) {
                 // Collect the changes in one editing frame, including a
                 // replace operation delivered as a remove and an insert.
                 delay(16)
                 wake.tryReceive()
                 if (project.isDisposed) break
-                if (active !== owner) {
-                    val next = owner
-                    try { retire() }
-                    catch (e:CancellationException) { throw e }
-                    catch (e:Exception) { log.warn("Cannot release old declaration views",e) }
-                    active = next
-                }
+                delivery.withLock { changeOwner() }
                 val work = synchronized(this@LiveDeclarations) {
                     val process = owner
                     if (process==null || pending.isEmpty()) null
@@ -108,7 +109,12 @@ internal class LiveDeclarations(
                     }
                 }
                 try {
-                    refresh(work)
+                    delivery.withLock {
+                        if (isCurrent(work)) {
+                            changeOwner()
+                            refresh(work)
+                        }
+                    }
                 } catch (e:PendingExport) {
                     failed(work,e.message ?: "Incomplete Kotlin declarations")
                 } catch (e:ProcessCanceledException) {
@@ -235,6 +241,23 @@ internal class LiveDeclarations(
             LiveAnalysis(saved.mapValues { (path,text) -> psi.createFile(File(path).name,text).liveSource(projectionAnnotations) })
         }
         val module = LiveModule(model.name,baseline,units,consumers,projectionAnnotations)
+        delivery.withLock {
+            if (owner!==child) return
+            changeOwner()
+            val savedViews = units.filter { it.path in released }
+            if (savedViews.isNotEmpty()) {
+                // Refreshing the VFS alone does not acknowledge the restored
+                // files in a running TypeScript service. Publish them before
+                // the module becomes visible, even with no unsaved Kotlin.
+                val restored = withContext(Dispatchers.EDT) {
+                    if (project.isDisposed || owner!==child || !TrustedProjects.isProjectTrusted(project)) return@withContext emptyList()
+                    savedViews.map { unit -> LiveView.open(unit, reloadFor = project).also { views[unit.path] = it } }
+                }
+                if (owner!==child || restored.isEmpty()) return
+                host?.update(restored,consumers)
+                released = released - savedViews.map { it.path }.toSet()
+            }
+        }
         val dirty = readAction {
             val manager = FileDocumentManager.getInstance()
             manager.unsavedDocuments.mapNotNull { manager.getFile(it)?.path }.filter { it in inputs }
@@ -328,6 +351,16 @@ internal class LiveDeclarations(
             report(results.values.firstNotNullOfOrNull { it.incomplete.values.firstOrNull()?.values?.firstOrNull() })
             completed = work.revision
         }
+    }
+
+    private suspend fun changeOwner() {
+        val next = owner
+        if (next === active) return
+        if (views.isNotEmpty()) released = views.keys.toSet()
+        try { retire() }
+        catch (e:CancellationException) { throw e }
+        catch (e:Exception) { log.warn("Cannot release old declaration views",e) }
+        active = next
     }
 
     private suspend fun retire() {
