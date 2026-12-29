@@ -36,8 +36,10 @@ function fixture(t, direct=true) {
     return path
   }
   const services=[]
-  function service(options) {
-    const provider=sourceProvider(projectAt(root),scripts,types,entries,options)
+  function service(options, api) {
+    const project=projectAt(root)
+    if (api) project.api=api
+    const provider=sourceProvider(project,scripts,types,entries,options)
     services.push(provider)
     return provider
   }
@@ -163,6 +165,21 @@ console.log(preview.title, summary.title, mixed.title)`
   const mixed=where("mixed.title")
   assert.deepEqual(mixed.map(x=>x.owner).sort(),["Album","Book"])
   assert.ok(mixed.every(x=>x.edit==="uncertain" && x.projection===mixed[0].projection))
+})
+
+test("KMR follows only mapped members of an imported function, including a changed TS draft",t=>{
+  const {make,service}=fixture(t)
+  const code=`import type {Book} from "./Book.kt"
+type View=Pick<Book,"title">
+export function pick(book:Book): View { return book }
+export function fresh(book:Book) { return {title:book.title} }
+export function native(book:Book):Book { return book }`
+  const file=make("summary.ts",code)
+  const api=service({},file)
+  const links=result=>result.returns.map(r=>[r.export,r.owner,r.name,r.edit])
+  assert.deepEqual(links(api.index()),[["pick","Book","title","direct"]])
+  assert.deepEqual(links(api.index(new Map([[file,code.replace('"title"','"pages"')]]))),[["pick","Book","pages","direct"]])
+  assert.deepEqual(links(api.index()),[["pick","Book","title","direct"]])
 })
 
 test("Vue template and unsaved JS edits use the same UTF-16 offsets and release stale mappings",t=>{

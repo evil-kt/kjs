@@ -40,6 +40,7 @@ export const documentAdapters = {".vue":vueDocuments}
 // symbol IDs: two independent classes can have identical structural types.
 export function sourceProvider(p, scripts, types, entries, {adapters = documentAdapters,missing = false} = {}) {
   const {options:settings,roots} = typeContext(p)
+  const localApis = new Set([p.api,...(p.imports?.entries ?? []).map(entry=>entry.source)].filter(Boolean))
   const base = types ? dirname(types) : p.cache
   const rootDirs = [p.root,join(base,"kt"),...(settings.rootDirs ?? []).filter(dir =>
     dir!==p.root && !dir.startsWith(join(p.root,".kjs")+sep) && !dir.startsWith(join(p.root,".kjs-idea")+sep))]
@@ -177,7 +178,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     const program = service.getProgram()
     const checker = program.getTypeChecker()
     const targets = new Map(), names = new Set()
-    const allLinks = [], allNavigation = [], parts = [], next = new Map()
+    const allLinks = [], allNavigation = [], parts = [], returns = [], next = new Map()
     for (const [path,kotlin] of output) {
       const file = program.getSourceFile(path)
       if (!file) { problems.push("Missing Kotlin export declarations: "+path); continue }
@@ -225,9 +226,36 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       if (symbol.flags & ts.SymbolFlags.Alias) symbol=checker.getAliasedSymbol(symbol)
       return [...new Set(checker.getRootSymbols(symbol))]
     }
+    // Relate an imported function's projected result to a Kotlin declaration.
+    // K2 will verify the *actual callee* in the host. An equal structural row
+    // or an unrelated function with the same name is never a witness.
+    function returnMembers(source) {
+      if (!source.symbol || !targets.size) return
+      for (const entry of checker.getExportsOfModule(source.symbol)) {
+        const fn=entry.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(entry) : entry
+        if (!fn.valueDeclaration) continue
+        const signatures=checker.getTypeOfSymbolAtLocation(fn,fn.valueDeclaration).getCallSignatures()
+        if (!signatures.length) continue
+        const found=new Map()
+        for (const sig of signatures) {
+          const result=checker.getNonNullableType(sig.getReturnType())
+          for (const member of result.getProperties()) {
+            const roots=rootsOf(member)
+            for (const root of roots) {
+              const target=targets.get(root)
+              if (member===root || target?.kind!=="property" || member.name!==target.name) continue
+              found.set(root,{...target,source:source.fileName,export:entry.name,projection:projectionOf(member),
+                edit:signatures.length===1 && roots.length===1?"direct":"uncertain"})
+            }
+          }
+        }
+        returns.push(...found.values())
+      }
+    }
     for (const [path,doc] of files) {
       const source = program.getSourceFile(path)
       if (!source) { problems.push("Cannot analyze "+doc.file); continue }
+      if (localApis.has(doc.file) && doc.id===doc.file) returnMembers(source)
       const cached = !invalidated && reusable.get(path)
       if (cached && [...cached.versions].every(([key,value])=>declarations.get(key)?.version===value)) {
         allLinks.push(...cached.links)
@@ -312,7 +340,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       previous = next
       lastRenames = renameKey
     }
-    return {module:p.name,problems,links:allLinks,navigation:allNavigation,parts,
+    return {module:p.name,problems,links:allLinks,navigation:allNavigation,parts,returns,
       documents:[...current.values()].map(({file,digest})=>({file,digest}))}
   }
   return {module:p.name,layout,index,get scanned(){return lastScanned},dispose(){

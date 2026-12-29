@@ -39,11 +39,14 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         checkNotNull(sync.references.current)
     }
     val initial = awaitIndex()
+    val roundtrip = File(root,"src/ReadSummary.kt").isFile
+    val extra = if (roundtrip) listOf("summary.ts","ReadSummary.kt","SummaryCard.vue") else emptyList()
+    val projectedCount = if (roundtrip) 12 else 8
     verifyNpmNavigation(project,root)
     println("[references] mapped ${initial.uses.groupingBy { it.key.owner+"."+it.key.name }.eachCount()} issues=${initial.problems}")
     check(initial.problems.isEmpty())
     val manager = PsiDocumentManager.getInstance(project)
-    val files = listOf("Book.kt","Reader.kt","catalog.ts","reader.js","BookCard.vue","labels.ts").associateWith {
+    val files = (listOf("Book.kt","Reader.kt","catalog.ts","reader.js","BookCard.vue","labels.ts")+extra).associateWith {
         val path = File(root,"src/$it")
         val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(path))
         readAction { checkNotNull(PsiManager.getInstance(project).findFile(vf)) }
@@ -73,6 +76,17 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     val draft = awaitIndex()
     check(draft.revision > initial.revision)
     val before = docs.mapValues { it.value.text }
+    val picks = draft.uses.filter { it.key.owner=="Book" && it.key.name=="title" }
+    check(picks.size==projectedCount) { picks }
+    val origin = picks.first().key.symbol()
+    val graph = draft.kmr.graph
+    check(graph.revision==draft.revision && graph.usages(origin).size==projectedCount)
+    val derived = picks.first { it.projection!=null }
+    val mapped = graph.at(derived.file,derived.start).single()
+    check(graph.trace(mapped).unique==origin)
+    check(graph.relations(mapped.target).single().kind==dev.evilkt.kmr.compiler.RelationKind.DERIVED)
+    check(graph.parts(graph.relations(mapped.target).single().to).isNotEmpty())
+    println("[references] KMR: ${picks.size} mapped references, ${picks.count { it.file.endsWith(".kt") }} Kotlin projections")
     val field = readAction {
         val cls = (files.getValue("Book.kt") as KtFile).declarations.filterIsInstance<KtClass>().first { it.name=="Book" }
         cls.primaryConstructorParameters.first { it.name=="title" }
@@ -114,6 +128,12 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         assertOption("reader.js","\"title\"","title")
         assertOption("labels.ts","decorate(text","decorate")
         assertOption("Book.kt","val title","title")
+        if (roundtrip) {
+            assertOption("ReadSummary.kt","summary.title","title","Book.title")
+            assertOption("ReadSummary.kt","selectBook(book).title","title","Book.title")
+            assertOption("ReadSummary.kt","selectBook(other).title","title")
+            assertOption("SummaryCard.vue","summary.title","title","Book.title")
+        }
         println("[references] name isolation, local symbols, fixed names and caret boundaries passed")
     }
     val found = readAction {
@@ -125,8 +145,11 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     }
     for ((path,count) in mapOf("catalog.ts" to 5,"reader.js" to 1,"BookCard.vue" to 2))
         check(found.count { it==path }==count) { "$path $found" }
+    if (roundtrip) check(found.count { it=="ReadSummary.kt" }==2 && found.count { it=="SummaryCard.vue" }==1 &&
+        found.count { it=="summary.ts" }==1) { found }
     withContext(Dispatchers.EDT) {
-        for ((name,pattern) in listOf("catalog.ts" to "preview.title","reader.js" to "book.title","BookCard.vue" to "book.title","Book.kt" to "decorate(title)")) {
+        val more = if (roundtrip) listOf("ReadSummary.kt" to "summary.title","SummaryCard.vue" to "summary.title") else emptyList()
+        for ((name,pattern) in listOf("catalog.ts" to "preview.title","reader.js" to "book.title","BookCard.vue" to "book.title","Book.kt" to "decorate(title)") + more) {
             val doc = docs.getValue(name)
             val editor = EditorFactory.getInstance().createEditor(doc,project)
             try {
@@ -147,7 +170,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         readAction {
             val preview = rename.findUsages()
             println("[references] preview = "+preview.map { it.element?.containingFile?.name })
-            check(preview.count { it.element?.containingFile?.name in listOf("reader.js","catalog.ts","BookCard.vue") }==8)
+            check(preview.count { it.element?.containingFile?.name in (listOf("reader.js","catalog.ts","BookCard.vue")+extra) }==projectedCount)
         }
     }
     withContext(Dispatchers.EDT) {
@@ -168,7 +191,14 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     check("props.book.displayName" in after.getValue("BookCard.vue") && "{{ book.displayName }}" in after.getValue("BookCard.vue"))
     val renamed = awaitIndex()
     println("[references] unsaved reindex "+renamed.uses.groupingBy { it.key.name }.eachCount())
-    check(renamed.uses.count { it.key.name=="displayName" }==8)
+    check(renamed.uses.count { it.key.name=="displayName" }==projectedCount)
+    if (roundtrip) {
+        check("Pick<Book, \"displayName\">" in after.getValue("summary.ts"))
+        check("{{ summary.displayName }}" in after.getValue("SummaryCard.vue"))
+        val kotlin = after.getValue("ReadSummary.kt")
+        check("summary.displayName" in kotlin && "selectBook(book).displayName" in kotlin)
+        check("selectBook(other).title" in kotlin && "as selectBook" in kotlin)
+    }
     readAction {
         val file = files.getValue("BookCard.vue")
         val target = sync.references.goTo(file.virtualFile.path,file.text.lastIndexOf("book.displayName")+6)
@@ -197,7 +227,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         } finally { TestDialogManager.setTestDialog(previous) }
     }
     check(docs.mapValues { it.value.text }==before) { "Cross-language undo failed" }
-    check(awaitIndex().uses.count { it.key.name=="title" && it.key.owner=="Book" }==8)
+    check(awaitIndex().uses.count { it.key.name=="title" && it.key.owner=="Book" }==projectedCount)
     println("[references] native rename, undo and redo passed")
     // Start from the editor/caret, including the platform PSI data rule.
     // Select the registered Kotlin option if JS also offers a local rename.
@@ -224,11 +254,21 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
                     .add(CommonDataKeys.VIRTUAL_FILE,file.virtualFile)
                     .add(LangDataKeys.CONTEXT_LANGUAGES,file.viewProvider.languages.toTypedArray())
                     .build()
-                val candidates = withContext(Dispatchers.Default) {
-                    smartReadAction(project) { RenamerFactory.EP_NAME.extensionList.flatMap { it.createRenamers(context) } }
+                // A live Kotlin declaration update may invalidate the first TS response
+                // while the platform resolves the caret. Select only from a current index.
+                val candidates = withTimeout(90000) {
+                    var options: List<com.intellij.refactoring.rename.Renamer>? = null
+                    while (options == null) {
+                        val revision = awaitIndex()
+                        val found = withContext(Dispatchers.Default) {
+                            smartReadAction(project) { RenamerFactory.EP_NAME.extensionList.flatMap { it.createRenamers(context) } }
+                        }
+                        if (sync.references.current === revision) options = found
+                    }
+                    options
                 }
                 println("[references] $name $expr at $psiAtCaret candidates "+candidates.map { it.presentableText })
-                val option = if (file is KtFile) candidates.single()
+                val option = if (file is KtFile && name!="ReadSummary.kt") candidates.single()
                     else candidates.single { it.presentableText=="Rename Kotlin property 'Book.$from'" }
                 var dialogs = 0
                 UiInterceptors.registerPossible(lifetime,
@@ -275,7 +315,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
                 EditorFactory.getInstance().releaseEditor(editor)
             }
         }
-        check(awaitIndex().uses.count { it.key.name==to && it.key.owner=="Book" }==8)
+        check(awaitIndex().uses.count { it.key.name==to && it.key.owner=="Book" }==projectedCount)
     }
     suspend fun undoRename(to:String, from:String, expected:Map<String,String>) {
         withContext(Dispatchers.EDT) {
@@ -289,7 +329,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
             } finally { TestDialogManager.setTestDialog(previous) }
         }
         check(docs.mapValues { it.value.text }==expected)
-        check(awaitIndex().uses.count { it.key.name==from && it.key.owner=="Book" }==8)
+        check(awaitIndex().uses.count { it.key.name==from && it.key.owner=="Book" }==projectedCount)
     }
 
     // Rename twice without saving. In-place Kotlin editing rolls back a
@@ -305,12 +345,14 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     undoRename("displayName","title",before)
     println("[references] inline Kotlin usage → declaration and consumers, undo passed")
 
+    val back = if (roundtrip) listOf("ReadSummary.kt" to "summary.title", "SummaryCard.vue" to "summary.title",
+        "summary.ts" to "Book, \"title\"") else emptyList()
     for ((name,expr) in listOf(
         "reader.js" to "book.title", "catalog.ts" to "preview.title",
         "BookCard.vue" to "props.book.title", "BookCard.vue" to "{{ book.title",
         "catalog.ts" to "book[\"title\"]", "catalog.ts" to "Volume, \"title\"",
         "catalog.ts" to "{ title }", "catalog.ts" to "book.title", "Book.kt" to "val title", "Reader.kt" to "book.title"
-    )) {
+    ) + back) {
         renameFrom(name,expr,"title","displayName",after)
         undoRename("displayName","title",before)
         println("[references] $name $expr → Kotlin and all consumers, undo passed")

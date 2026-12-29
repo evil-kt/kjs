@@ -120,6 +120,7 @@
     "idea:references": "npm run build:cli && node scripts/idea.mjs run examples/idea-references/kotlin.json",
     "pack:references": "npm run build:cli && node scripts/starter.mjs --references",
     "test:idea:references": "npm run build:cli && KJS_TEST_REFERENCES=1 node scripts/idea.mjs test",
+    "test:idea:kmr": "KJS_TEST_KMR=1 npm run test:idea:references",
     "test:idea:live": "npm run build:cli && KJS_TEST_LIVE=1 node scripts/idea.mjs test",
     "test:idea:live:module": "npm run build:cli && KJS_TEST_LIVE=1 KJS_LIVE_MODULE=1 node scripts/idea.mjs test",
     "test:idea:live:save": "npm run build:cli && KJS_TEST_LIVE=1 KJS_LIVE_SAVE=1 node scripts/idea.mjs test",

@@ -179,6 +179,8 @@ if (mode === "build") {
       const files = diagnostics ? ["src","edits.txt"] : bindings ? ["src","adapter"] : jso || typeSystem || references || store || collections || coroutines ? ["src"] : environments ? ["base.json", "host.json", "host.d.ts", "cli", "shared", "web"] : ["src", "vendor"]
       if (jso || bindings) cpSync(join(root, "examples/kvue-vite/vendor"), join(temp, "kvue-vite/vendor"), { recursive: true })
       for (const file of ["kotlin.json", ...files]) cpSync(join(demo, file), join(project, file), {recursive:true})
+      if (references && !live && process.env.KJS_TEST_KMR==="1")
+        cpSync(join(demo,"roundtrip"),join(project,"src"),{recursive:true})
       if (environments) {
         const config=join(project,"kotlin.json")
         const graph=JSON.parse(read(config)), web=graph.find(e=>e.name==="web")

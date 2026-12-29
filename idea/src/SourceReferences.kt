@@ -12,6 +12,7 @@ import com.intellij.codeInsight.navigation.actions.GotoDeclarationHandler
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.application.readAction
+import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.ProcessCanceledException
@@ -64,6 +65,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
     @Volatile private var modules = emptyMap<String,List<String>>()
     @Volatile private var owners = emptyMap<String,String>()
     @Volatile private var drafts = emptyMap<String,String>()
+    @Volatile private var projectedFiles = emptySet<String>()
     @Volatile private var snapshot:ReferenceSnapshot? = null
     @Volatile private var ready = false
     @Volatile var failure:String? = null
@@ -85,6 +87,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         modules = emptyMap()
         owners = emptyMap()
         drafts = emptyMap()
+        projectedFiles = emptySet()
         failure = null
     }
     // A lost worker cannot establish that there are no foreign usages.
@@ -138,7 +141,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         // Keep the foreign snapshot valid across both steps. The first real
         // JS/TS/Vue write (also on undo/redo) schedules the new snapshot,
         // and refresh reads the final Kotlin names after the write command.
-        if (path in files) refresh(180)
+        if (path in files || path in projectedFiles) refresh(180)
     }
     @Synchronized fun changedDeclarations(process:Process, replacements:Map<String,String>) {
         if (process !== child || replacements == drafts) return
@@ -196,6 +199,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         val hashes = mutableMapOf<String,String>()
         val links = linkedSetOf<SourceUse>()
         val parts = linkedSetOf<ExportPart>()
+        val returns = mutableListOf<ProjectedReturn>()
         val definitions = mutableMapOf<Pair<String,String>,SourceTarget>()
         val problems = mutableMapOf<String,List<String>>()
         for (result in event.getAsJsonArray("results").map { it.asJsonObject }) {
@@ -217,6 +221,13 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                 parts += ExportPart(keyOf(d) ?: continue, Span(d["file"].asString,d["start"].asInt,d["end"].asInt),
                     DeclarationRole.valueOf(d["role"].asString))
             }
+            for (value in result.getAsJsonArray("returns") ?: JsonArray()) {
+                val d = value.asJsonObject
+                val source = d["source"].asString
+                if (source !in hashes) continue
+                returns += ProjectedReturn(keyOf(d) ?: continue,source,d["export"].asString,
+                    d["projection"].asString,UsageForm.valueOf(d["edit"].asString.uppercase()))
+            }
             for (d in result.getAsJsonArray("links").map { it.asJsonObject }) {
                 val file = d["file"].asString
                 if (file !in hashes) continue
@@ -229,7 +240,38 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                 if (file in hashes) definitions[d["module"].asString to d["export"].asString] = SourceTarget(file,d["offset"].asInt)
             }
         }
-        publish(epoch,ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems,parts.toList()),null)
+        fun complete(projected: Set<String>) {
+            val index = ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems,parts.toList())
+            synchronized(this) {
+                if (process !== child || epoch != revision.get()) return
+                projectedFiles = projected
+                publish(epoch,index,null)
+            }
+        }
+        if (returns.isEmpty()) return complete(emptySet())
+        // Never wait for a K2 read action on the Node response channel.
+        val routes = bridges
+        val inputs = modules
+        scope.launch(Dispatchers.Default) {
+            try {
+                val observed = mutableSetOf<String>()
+                for ((module, members) in returns.groupBy { it.key.module }) {
+                    for (path in inputs[module].orEmpty()) {
+                        if (epoch!=revision.get() || child !== process) return@launch
+                        val hit = smartReadAction(project) {
+                            val file = project.psi(path) as? KtFile ?: return@smartReadAction null
+                            if (members.none { it.function in file.text }) return@smartReadAction null
+                            digest(file.text) to projectedReferences(file,members,routes)
+                        } ?: continue
+                        observed.add(path)
+                        hashes[path] = hit.first
+                        links.addAll(hit.second)
+                    }
+                }
+                complete(observed)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { publish(epoch,null,e.message ?: "KMR projection query failed") }
+        }
     }
 
     // Decode outside the lock. The final check and publication must be one
@@ -405,6 +447,7 @@ class KjsNavigation : GotoDeclarationHandler {
         val file = sourceElement?.containingFile ?: return null
         val links = file.project.links() ?: return null
         if (file is KtFile) {
+            file.virtualFile?.path?.let { links.goTo(it,offset) }?.let { return arrayOf(it) }
             file.project.getServiceIfCreated(ProjectSync::class.java)?.projections?.origin(sourceElement)?.let { return arrayOf(it) }
             if (!links.hasImports(file)) return null
             val name = sourceElement.getParentOfType<KtNameReferenceExpression>(false) ?: return null
