@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import test from "node:test"
+import { resolveJava } from "../lib/toolchain.js"
 import { openIdeaProject } from "../tool/idea.mjs"
 import { initialize } from "../tool/init.mjs"
 
@@ -36,17 +37,25 @@ test("CLI and IDEA import the same resolved settings and diagnose the same confi
   assert.equal(fresh.kind,"library")
   assert.equal(fresh.runtime,"auto")
   assert.match(run("--help"),/Omitted platform/)
-  write("config/base.json",{platform:"browser",output:{dir:"../out"},compilerOptions:{sourceMap:true,optIn:["A"]}})
+  const pinned = join(root,"config","local JDK")
+  mkdirSync(join(pinned,"bin"),{recursive:true})
+  symlinkSync(await resolveJava(),join(pinned,"bin","java"))
+  write("config/base.json",{java:"./local JDK",platform:"browser",output:{dir:"../out"},compilerOptions:{sourceMap:true,optIn:["A"]}})
   write("config/other.json",{compilerOptions:{optIn:["B"]},typescript:{config:"./tsconfig.json"}})
   write("config/tsconfig.json",{compilerOptions:{strict:true},include:["../src"]})
   write("kotlin.json",[{name:"app",include:["src/**"],extends:["config/base.json","config/other.json"],
     compilerOptions:{optIn:[]},output:{name:"shelf"}}])
   const inherited=await compare()
+  assert.equal(inherited.java,pinned)
   assert.equal(inherited.module,"shelf")
   assert.equal(inherited.output,join(root,"out"))
   assert.equal(inherited.typescript.config,join(root,"config/tsconfig.json"))
   assert.equal(inherited.options.sourceMap,true)
   assert.deepEqual(inherited.options.optIn,[])
+  write("kotlin.json",{platform:"kotlin",java:"./missing-java"})
+  assert.equal(JSON.parse(run("env"))[0].java,join(root,"missing-java"))
+  assert.throws(()=>run("setup"),/configured Java.*missing-java/)
+  await assert.rejects(openIdeaProject(root,()=>{}),/configured Java.*missing-java/)
   for(const [field,expected] of [[{runtime:"invalid"},/runtime/],[{compilerPlugin:[]},/kotlin.json\/0.*compilerPlugin/],
     [{output:{stdlib:"inline"}},/output.stdlib has been removed/],[{include:[]},/include/]]) {
     write("kotlin.json",[{name:"app",include:["src/**"],...field}])

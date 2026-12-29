@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -36,6 +36,29 @@ exit ${exit}
   java(bin,`java version "${minimum+1}-ea"`,0,1)
   assert.equal(await resolveJava(),first)
   assert.deepEqual(probes(),[first+" -version"])
+
+  // A configured path is authoritative even when both discovered JVMs work.
+  const pinned = join(root,"custom JDK")
+  const executable = join(pinned,"bin","java")
+  const launcher = join(root,"selected java")
+  java(join(pinned,"bin"),`openjdk version "${minimum}"`)
+  symlinkSync(executable,launcher)
+  assert.equal(await resolveJava("auto",pinned),executable)
+  assert.equal(await resolveJava("managed",launcher),launcher)
+  assert.equal(await resolveJava("system","custom JDK/bin/java",root),executable)
+  assert.deepEqual(probes().slice(-3),[executable+" -version",launcher+" -version",executable+" -version"])
+  if (process.platform==="darwin") {
+    const bundle=join(root,"Test.jdk")
+    mkdirSync(join(bundle,"Contents"),{recursive:true})
+    symlinkSync(pinned,join(bundle,"Contents/Home"))
+    assert.equal(await resolveJava("auto",bundle),join(bundle,"Contents/Home/bin/java"))
+  }
+  java(join(pinned,"bin"),'java version "17.0.1"')
+  const beforePinFailure = probes().length
+  await assert.rejects(resolveJava("auto",pinned),/Configured Java.*custom JDK.*Java 17.*required/)
+  await assert.rejects(resolveJava("auto",join(root,"missing")),/configured Java.*missing/)
+  await assert.rejects(resolveJava("auto","   "),/non-empty java path/)
+  assert.deepEqual(probes().slice(beforePinFailure),[executable+" -version"])
 
   // An old, unrecognizable, broken or missing JAVA_HOME cannot shadow PATH.
   for (const [banner,code] of [
