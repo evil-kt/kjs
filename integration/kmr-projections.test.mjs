@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs"
 import {join} from "node:path"
+import {pathToFileURL} from "node:url"
 import test from "node:test"
 import {compileProject} from "../tool/compile.mjs"
 
@@ -22,7 +23,15 @@ class Album(val title: String, val pages: Int)`)
   put("src/ReadSummary.kt",good)
   for (const name of ["Flow.kt","Pass.kt","flow.ts"])
     put("src/"+name,readFileSync(join(sample,"../flow",name),"utf8"))
+  for (const name of ["Calls.kt","CallHelpers.kt"])
+    put("src/"+name,readFileSync(join(sample,"../calls",name),"utf8"))
+  put("src/TestCalls.kt",`@file:OptIn(ExperimentalJsExport::class)
+package books
+
+@JsExport fun testCalls(flag: Boolean) = calls(Book("B", 1), Album("A", 1), flag)`)
   await compileProject(root)
+  const {testCalls} = await import(pathToFileURL(join(root,".kjs/current/books.mjs")))
+  for (const flag of [true,false]) assert.equal(testCalls(flag), "BABAABBBBBBB")
   put("src/ReadSummary.kt",good+`
 internal fun invalid(book: Book, album: Album) {
     val result = selectBook(book)

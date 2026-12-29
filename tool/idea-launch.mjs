@@ -183,6 +183,7 @@ if (mode === "build") {
       if (references && !live && process.env.KJS_TEST_KMR==="1") {
         cpSync(join(demo,"roundtrip"),join(project,"src"),{recursive:true})
         if (process.env.KJS_TEST_FLOW==="1") cpSync(join(demo,"flow"),join(project,"src"),{recursive:true})
+        if (process.env.KJS_TEST_CALLS==="1") cpSync(join(demo,"calls"),join(project,"src"),{recursive:true})
       }
       if (environments) {
         const config=join(project,"kotlin.json")
