@@ -200,6 +200,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         val links = linkedSetOf<SourceUse>()
         val parts = linkedSetOf<ExportPart>()
         val returns = mutableListOf<ProjectedReturn>()
+        val forwarders = mutableMapOf<String,MutableSet<Pair<String,String>>>()
         val definitions = mutableMapOf<Pair<String,String>,SourceTarget>()
         val problems = mutableMapOf<String,List<String>>()
         for (result in event.getAsJsonArray("results").map { it.asJsonObject }) {
@@ -229,6 +230,11 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                 returns += ProjectedReturn(keyOf(d) ?: continue,source,d["export"].asString,
                     d["projection"].asString,UsageForm.valueOf(d["edit"].asString.uppercase()))
             }
+            for (value in result.getAsJsonArray("forwarders") ?: JsonArray()) {
+                val d = value.asJsonObject
+                val source = d["source"].asString
+                if (source in hashes) forwarders.getOrPut(module) { mutableSetOf() }.add(source to d["export"].asString)
+            }
             for (d in result.getAsJsonArray("links").map { it.asJsonObject }) {
                 val file = d["file"].asString
                 if (file !in hashes) continue
@@ -241,8 +247,9 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                 if (file in hashes) definitions[d["module"].asString to d["export"].asString] = SourceTarget(file,d["offset"].asInt)
             }
         }
+        val conflicts = mutableMapOf<dev.evilkt.kmr.type.SymbolId,String>()
         fun complete(projected: Set<String>) {
-            val index = ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems,parts.toList())
+            val index = ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems,parts.toList(),conflicts)
             synchronized(this) {
                 if (process !== child || epoch != revision.get()) return
                 projectedFiles = projected
@@ -262,9 +269,13 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                         val hit = smartReadAction(project) {
                             val file = project.psi(path) as? KtFile ?: return@smartReadAction null
                             if (members.none { it.function in file.text }) return@smartReadAction null
-                            digest(file.text) to projectedReferences(file,members,routes)
+                            val facts = ProjectionFacts()
+                            val uses = projectedReferences(file,members,routes,forwarders[module].orEmpty(),facts)
+                            Triple(digest(file.text),uses,facts)
                         } ?: continue
                         observed.add(path)
+                        observed.addAll(hit.third.dependencies)
+                        conflicts.putAll(hit.third.conflicts)
                         hashes[path] = hit.first
                         links.addAll(hit.second)
                     }
@@ -342,6 +353,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         if (hit.form!=UsageForm.DIRECT && hit.form!=UsageForm.DESTRUCTURE) return null
         val target = resolve(hit.key) ?: return null
         if (!isExportedProperty(target) || target.annotation("JsName")!=null || !target.isWritable) return null
+        if (hit.key.symbol() in data.conflicts) return null
         if (data.kmr.usages(hit.key).any { it.form==UsageForm.UNCERTAIN }) return null
         return target
     }
@@ -370,8 +382,13 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         val uses = usages(element)
         if (!renameEnabled && uses.isNotEmpty())
             throw IncorrectOperationException("当前 kjs 插件无法同步重命名 JS、TS 或 Vue 中的引用。请先更新插件。")
-        if (uses.any { it.form==UsageForm.UNCERTAIN })
-            throw IncorrectOperationException("Ambiguous JavaScript or Vue usage of "+element.name)
+        uses.firstOrNull { it.form==UsageForm.UNCERTAIN }?.let {
+            throw IncorrectOperationException("Ambiguous origin of '${element.name}' in ${it.file.substringAfterLast('/')}")
+        }
+        for (key in data.kmr.keys(element.exportName() ?: return)) {
+            val problem = data.conflicts[key.symbol()] ?: continue
+            if (resolve(key)==element) throw IncorrectOperationException(problem)
+        }
         if (!newName.matches(Regex("[\\p{L}_][\\p{L}\\p{N}_]*")) || newName=="constructor")
             throw IncorrectOperationException("Unsupported JavaScript property name: "+newName)
         val owner = element.getParentOfType<KtClass>(true)
