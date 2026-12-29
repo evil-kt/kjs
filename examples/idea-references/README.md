@@ -1,5 +1,7 @@
 # 在 TypeScript 中使用 Kotlin 草稿并跨语言重命名
 
+实验分支的 [KMR 接入说明](../../docs/kmr.md) 包含 Maven Local 准备步骤。完成后用 `npm run test:idea:kmr` 验证 `Book.title` 经 TS 的 `Pick` 返回 Kotlin 并进入 Vue 的 14 处引用。下面的原始示例保留 10 处引用，作为对照。
+
 这个工程演示 IDEA 的原生跳转、查找用法、重命名和撤销。需要 IntelliJ IDEA 2026.3 和 Node.js 22.14+。在 kjs 仓库根目录执行 `npm ci` 和 `npm run idea:references`。如果使用解压后的独立示例，在本目录执行以下命令。
 
 ```sh
