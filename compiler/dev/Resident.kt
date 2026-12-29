@@ -121,8 +121,19 @@ internal class Resident(
 
     override fun createModuleArtifact(moduleName: String, fileArtifacts: List<JsSrcFileArtifact>, artifactsDir: File?,
                                       forceRebuild: Boolean, externalModuleName: String?): JsModuleArtifact {
-        artifacts.add(JsModuleArtifact(moduleName, fileArtifacts.map { archived.getValue(it) }, artifactsDir, false, externalModuleName))
-        return delegate.createModuleArtifact(moduleName, fileArtifacts, artifactsDir, forceRebuild, externalModuleName)
+        // FileEmitter relinks the entry in JS module order. Start with the
+        // same order on a cold link. A physical move inside the Kotlin package
+        // must not change the evaluation order of re-exported modules.
+        val ordered = if (granularity == JsGenerationGranularity.PER_FILE &&
+            moduleName.removeSurrounding("<",">") == System.getProperty("kjs.linkModule")) {
+            val naming = ModuleFragmentToExternalName(emptyMap())
+            fileArtifacts.map { file ->
+                val part = checkNotNull(file.loadIrFragments()).mainFragment
+                naming.getExternalNameFor(part.name,part.packageFqn,externalModuleName ?: moduleName) to file
+            }.sortedBy { it.first }.map { it.second }
+        } else fileArtifacts
+        artifacts.add(JsModuleArtifact(moduleName, ordered.map { archived.getValue(it) }, artifactsDir, false, externalModuleName))
+        return delegate.createModuleArtifact(moduleName, ordered, artifactsDir, forceRebuild, externalModuleName)
     }
 
     fun prime(js: K2JSCompiler, args: K2JSCompilerArguments, messages: MessageCollector) {
