@@ -1,0 +1,37 @@
+import assert from "node:assert/strict"
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs"
+import {join} from "node:path"
+import test from "node:test"
+import {compileProject} from "../tool/compile.mjs"
+
+test("Kotlin → TS alias → Kotlin resolves fields and readonly modifiers using only this call's class",async t=>{
+  const base=join(import.meta.dirname,"../.kjs")
+  mkdirSync(base,{recursive:true})
+  const root=mkdtempSync(join(base,"kmr-return-"))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  mkdirSync(join(root,"src"))
+  const put=(path,body)=>writeFileSync(join(root,path),typeof body==="string"?body:JSON.stringify(body))
+  put("package.json",{name:"kmr-roundtrip",type:"module"})
+  put("kotlin.json",{name:"books",platform:["kotlin","es"],typescript:{fallback:"error"}})
+  put("src/Book.kt",`package books
+class Book(val title: String, val pages: Int)
+class Album(val title: String, val pages: Int)`)
+  const sample=join(import.meta.dirname,"../examples/idea-references/roundtrip")
+  put("src/summary.ts",readFileSync(join(sample,"summary.ts"),"utf8"))
+  const good=readFileSync(join(sample,"ReadSummary.kt"),"utf8")
+  put("src/ReadSummary.kt",good)
+  await compileProject(root)
+  put("src/ReadSummary.kt",good+`
+internal fun invalid(book: Book, album: Album) {
+    val result = selectBook(book)
+    val wrong: Int = result.title
+    println(result.pages)
+    result.title = "invalid"
+    selectBook(album)
+}`)
+  await assert.rejects(compileProject(root), error=>{
+    for (const part of [/String/,/Int/,/unresolved reference 'pages'/i,/val.*reassigned|read.only/i,/Album.*Book/i])
+      assert.match(error.message,part)
+    return true
+  })
+})

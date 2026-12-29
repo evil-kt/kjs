@@ -84,7 +84,7 @@ internal class LocalCalls(
         val name = if (call.binding.signature == null) call.binding.name else "__signature"
         val overloads = plan.bindings[name]?.parts ?: return Outcome.Unsupported("no local declaration for $name")
         fun evaluateSignature(signature: TsType, shared: TsType? = null): Outcome =
-            try { candidate(signature, call, TypeOperations(plan, rows, partial), shared) }
+            try { candidate(signature, call, TypeOperations(plan, rows, partial, arguments = call.arguments), shared) }
             catch (e: Mismatch) { Outcome.Invalid(e.path, e.diagnostic) }
             catch (e: NoRule) {
                 // A complicated earlier argument or output must not mask a

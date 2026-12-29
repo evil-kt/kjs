@@ -702,6 +702,22 @@ export function declarationPlan(program, file, { npm, contract, fixed, apiSymbol
     defs.set(id, node("definition", id, vars, body, node("public",exported.get(sym) ?? ""),guard,
       ...(direct ? [node("identity",imported.get(sym)?.type.view ?? "row_"+stable(id))] : [])))
   }
+  // A cycle header only knows the Kotlin ClassId. A mapped return hidden
+  // behind an alias may already have been reduced to { field: unknown }.
+  // Inspect the completed declaration graph before freezing such a result.
+  if (Object.keys(aliases).length) {
+    function dependsOnKotlin(type, seen) {
+      if (type[0] === "kotlin") return true
+      if (type[0] === "ref" && !seen.has(type[1])) {
+        seen.add(type[1])
+        const declaration = defs.get(type[1])
+        if (declaration && dependsOnKotlin(declaration[3],seen)) return true
+      }
+      return type.slice(2).some(child => dependsOnKotlin(child,seen))
+    }
+    for (const binding of bindings) for (const sig of binding.slice(2))
+      if (sig[5]?.[0]==="fixed" && dependsOnKotlin(sig[4],new Set())) sig.splice(5,1)
+  }
   attachFacts(checker, file, entries, node, exported)
   const unchecked = program.getCompilerOptions().noUncheckedIndexedAccess ? "unchecked" : ""
   return node("plan", version, node("definitions", unchecked, ...defs.values()), ...bindings, ...named.values())
