@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { unzipSync } from "fflate"
+import { checkKmrModel } from "../tool/kmr.mjs"
 
 // Validate the actual distribution rather than the build directory.
 export function verifyPlugin(archive, version, {requireJavaScript=false}={}) {
@@ -9,6 +10,7 @@ export function verifyPlugin(archive, version, {requireJavaScript=false}={}) {
   assert.deepEqual(Object.keys(entries).filter(p=>!p.endsWith("/")),["kjs/lib/kjs.jar"])
   const bytes=entries["kjs/lib/kjs.jar"]
   const files=unzipSync(bytes)
+  checkKmrModel(files)
   const xml=Buffer.from(files["META-INF/plugin.xml"]).toString("utf8")
   assert.ok(xml.includes("<id>dev.kjs.query</id>") && xml.includes("<version>"+version+"</version>"))
   assert.doesNotMatch(xml,/appStarter|kjsImportTest/)

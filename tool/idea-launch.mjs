@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
+import { kmrJar, kmrFiles } from "./kmr.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const installedHome = process.env.IDEA_HOME ?? join(homedir(), "Applications/IntelliJ IDEA.app/Contents")
@@ -68,6 +69,11 @@ const sources = [...(installed ? [] : [...paths("compiler/fir").filter(path => !
   ...(test ? [...paths("idea/test-support"), ...paths(live?"idea/live-test/src":"idea/test")] : [])]
   .filter(path=>javascript || !path.endsWith("/IdeaTypeScript.kt"))
 const fingerprint = createHash("sha256").update(home + info.buildNumber + info.minRequiredJavaVersion)
+const kmr = installed ? null : readFileSync(join(root,kmrJar))
+if (kmr) {
+  sdk.push(join(root,kmrJar))
+  fingerprint.update(kmr)
+}
 for (const src of sources) fingerprint.update(src).update(read(join(root,src)))
 let xml = read(join(root,"idea/resources/META-INF/plugin.xml"))
 const tsDescriptor = read(join(root,"idea/resources/META-INF/kjs-typescript.xml"))
@@ -93,6 +99,11 @@ if (!existsSync(stamp) || !existsSync(jar) || read(stamp) !== key) {
     "-cp", join(kotlinHome, "lib/*"), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
     "-jvm-target", String(info.minRequiredJavaVersion), "-classpath", sdk.join(delimiter),
     ...(installed ? ["-Xfriend-paths="+installedJar] : []), "-d", classes, ...sources])
+  if (kmr) for (const [name,data] of Object.entries(kmrFiles(kmr))) {
+    const file = join(classes,name)
+    mkdirSync(dirname(file),{recursive:true})
+    writeFileSync(file,data,{flag:"wx"})
+  }
   writeFileSync(join(classes, "META-INF/plugin.xml"), xml)
   if (!installed && javascript) writeFileSync(join(classes,"META-INF/kjs-typescript.xml"),tsDescriptor)
   rmSync(jar, { force: true })

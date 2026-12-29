@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs"
 import test from "node:test"
 import {strToU8,zipSync} from "fflate"
 import {verifyPlugin} from "../scripts/idea-installed.mjs"
+import {kmrStamp,kmrVersion} from "../tool/kmr.mjs"
 
 const read=path=>readFileSync(new URL("../"+path,import.meta.url))
 const {version}=JSON.parse(read("package.json"))
@@ -13,6 +14,9 @@ const main="dev/kjs/query/"
 
 function archive(edit=()=>{}) {
   const files={"META-INF/plugin.xml":xml,"META-INF/kjs-typescript.xml":js}
+  files[kmrStamp]=strToU8(kmrVersion)
+  for(const name of ["type/KSymbol","compiler/SymbolSnapshot","ide/SymbolEdits"])
+    files["dev/evilkt/kmr/"+name+".class"]=Buffer.from("cafebabe","hex")
   for(const name of ["PackageActivity","ProjectSync","ProjectRegistrar","EditorBridge","IdeaTypeScript"])
     files[main+name+".class"]=Buffer.from("cafebabe","hex")
   edit(files)
@@ -29,6 +33,8 @@ test("the release plugin matches the CLI and contains JavaScript support",()=>{
 })
 
 test("a ZIP with a test starter, compiler classes or a broken importer cannot ship",()=>{
+  assert.throws(()=>verifyPlugin(archive(f=>delete f[kmrStamp]),version,release),/KMR/)
+  assert.throws(()=>verifyPlugin(archive(f=>delete f["dev/evilkt/kmr/ide/SymbolEdits.class"]),version,release),/KMR/)
   for (const name of [main+"ShelfStarter.class","org/jetbrains/kotlin/Foo.class"])
     assert.throws(()=>verifyPlugin(archive(files=>{files[name]=new Uint8Array()}),version,release))
   const injected=archive(files=>{

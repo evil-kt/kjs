@@ -11,6 +11,7 @@ import { cacheRoot, runtimeVersions } from "../lib/toolchain.js"
 import { fixtureRegistry } from "./runtime-registry.mjs"
 import { packRuntimes } from "./runtime-release.mjs"
 import { languageJar, verifyLanguage } from "./language-runtime.mjs"
+import { kmrFiles, kmrJar } from "../tool/kmr.mjs"
 import { checkReleaseCompatibility } from "../tool/idea-compatibility.mjs"
 
 const root = resolve(import.meta.dirname, "..")
@@ -65,7 +66,7 @@ async function pack() {
       if (path==="package.json" || path==="README.md") continue
       assert.ok(path==="LICENSE" || pkg.files.some(p=>path===p || path.startsWith(p+"/")),path)
       assert.ok(!path.split("/").some(p=>p.startsWith(".") || p==="node_modules"),path)
-      if (path !== languageJar) assert.doesNotMatch(path,/\.(log|pem|key|tgz|zip|jar|iml|map|klib)$/i)
+      if (path !== languageJar && path !== kmrJar) assert.doesNotMatch(path,/\.(log|pem|key|tgz|zip|jar|iml|map|klib)$/i)
       assert.ok(!path.startsWith("compiler/overlay/"),path)
       assert.ok(!path.startsWith("compiler/stdlib/dist/") && !path.startsWith("packages/coroutines/src/"),path)
       const src=join(root,path),dest=join(stage,path)
@@ -102,6 +103,7 @@ async function verify() {
     const manifest=json(join(contents,"package.json"))
     assert.deepEqual(manifest,expected)
     verifyLanguage(readFileSync(join(contents,languageJar)),manifest)
+    kmrFiles(readFileSync(join(contents,kmrJar)))
     const paths=[manifest.bin.kjs,manifest.types,"LICENSE","THIRD_PARTY_NOTICES.md","packages/stdlib/NOTICE",
       "packages/coroutines/NOTICE","packages/coroutines/artifacts.lock.json","lib/runtime.lock.json",
       "bin/install.mjs","compiler/fir/PublicInterop.kt","compiler/fir/ObjectLiterals.kt",
