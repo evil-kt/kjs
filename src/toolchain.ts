@@ -27,6 +27,8 @@ export interface ToolchainOptions {
   kotlin?: string
   ksp?: string
   runtime?: Runtime
+  /** Pin the Java executable or the JDK/JRE home for this environment. */
+  java?: string
   projectRoot?: string
   coroutines?: boolean
   packages?: KotlinPackages
@@ -114,10 +116,10 @@ function pathJava() {
   }
 }
 
-function probeJava(java: string, fromPath: boolean) {
+function probeJava(java: string, ignoreJavaHome: boolean) {
   // The macOS launcher consults JAVA_HOME itself. Once that installation
   // failed, ask the launcher for its independent default and use it directly.
-  const launcher = fromPath && process.platform === "darwin" && java === "/usr/bin/java" && !!process.env.JAVA_HOME
+  const launcher = ignoreJavaHome && process.platform === "darwin" && java === "/usr/bin/java" && !!process.env.JAVA_HOME
   const probe = spawnSync(java, launcher ? ["-XshowSettings:properties","-version"] : ["-version"], {
     encoding:"utf8", timeout:10000, killSignal:"SIGKILL",
     env: launcher ? {...process.env, JAVA_HOME:undefined} : process.env
@@ -140,7 +142,26 @@ function probeJava(java: string, fromPath: boolean) {
   return { java, major }
 }
 
-export async function resolveJava(mode: Runtime = "auto"): Promise<string> {
+function configuredJava(path: string, root: string) {
+  if (typeof path !== "string" || !path.trim() || path.includes("\0")) throw Error("Expected a non-empty java path")
+  const location = resolve(root,path)
+  let executable = location
+  if (statSync(location,{throwIfNoEntry:false})?.isDirectory()) {
+    executable = join(location,"bin",javaBin)
+    if (process.platform === "darwin" && !existsSync(executable)) {
+      const bundled = join(location,"Contents/Home/bin",javaBin)
+      if (existsSync(bundled)) executable = bundled
+    }
+  }
+  const result = probeJava(executable,true)
+  if (!result) throw Error(`Cannot start or identify configured Java at ${executable}. Check the java path and executable permissions (Java ${versions.runtime}+ required).`)
+  if (result.major < versions.runtime)
+    throw Error(`Configured Java at ${executable} is Java ${result.major}. Java ${versions.runtime}+ required.`)
+  return result.java
+}
+
+export async function resolveJava(mode: Runtime = "auto", path?: string, root = process.cwd()): Promise<string> {
+  if (path !== undefined) return configuredJava(path,root)
   if (mode !== "managed") {
     if (mode !== "auto" && mode !== "system") throw Error("Expected runtime 'auto', 'managed' or 'system'")
     const home = process.env.JAVA_HOME
@@ -288,6 +309,8 @@ export async function provisionLibraries(options: ToolchainOptions) {
 
 export async function provision(options: ToolchainOptions = {}) {
   validateVersions(options)
+  // Fail on a bad pin before provisioning libraries or starting downloads.
+  const pinnedJava = options.java === undefined ? undefined : await resolveJava(options.runtime,options.java,options.projectRoot)
   const managed = await provisionLibraries(options)
   const packages = options.packages ?? []
   const kotlinVersion = options.kotlin ?? versions.kotlin
@@ -328,7 +351,7 @@ export async function provision(options: ToolchainOptions = {}) {
       } else if (name !== "kotlin-stdlib-js" || !native) files.set(name, await mavenArtifact(id, hash))
     }
   }
-  const [java] = await Promise.all([resolveJava(options.runtime), ...Array.from({ length: 4 }, download)])
+  const [java] = await Promise.all([pinnedJava ?? resolveJava(options.runtime), ...Array.from({ length: 4 }, download)])
   function get(name: string) {
     const file = files.get(name)
     if (!file) throw new Error("Unknown toolchain artifact: " + name)

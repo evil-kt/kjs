@@ -86,6 +86,7 @@ export function readEnvironment(file, raw, root, trace) {
       env[key] = strings(env[key], key).map(s => relative(root, resolve(dir, s)).split(sep).join("/"))
     }
     if (env.localKlibs !== undefined) env.localKlibs = strings(env.localKlibs,"localKlibs").map(v=>resolve(dir,v))
+    if (env.java !== undefined) env.java = resolve(dir,env.java)
     if (env.platform !== undefined) {
       env.platform = strings(env.platform, "platform", true).map(v => v.startsWith(".") ? resolve(dir, v) : v)
     }

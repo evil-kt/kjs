@@ -185,6 +185,11 @@
           "type": "boolean",
           "description": "Add the kjs-managed kotlinx.coroutines libraries and JS adapters. Basic suspend and Promise interop do not require this. Disabled by default unless required by a dependency."
         },
+        "java": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Path to a Java executable or JDK/JRE home. Relative paths resolve against this configuration file. Overrides runtime without fallback."
+        },
         "runtime": {
           "enum": [
             "auto",

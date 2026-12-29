@@ -247,6 +247,8 @@ export interface KotlinEnvironment {
   friends?: string[]
   /** Default auto tries JAVA_HOME, then PATH, then the managed JRE. */
   runtime?: "auto" | "managed" | "system"
+  /** Java executable or JDK/JRE home, relative to the declaring config. Overrides runtime without fallback. */
+  java?: string
   /** Enable the pinned kotlinx.coroutines libraries and kjs adapters for this environment. */
   coroutines?: boolean
   dependencies?: string[]
