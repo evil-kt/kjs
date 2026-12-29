@@ -1,15 +1,16 @@
 package dev.kjs.dev
 
 import java.io.File
+import dev.evilkt.kmr.compiler.LookupIndex
+import dev.evilkt.kmr.compiler.LookupName
 import org.jetbrains.kotlin.incremental.components.LookupTracker
 import org.jetbrains.kotlin.incremental.components.Position
 import org.jetbrains.kotlin.incremental.components.ScopeKind
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
 
-internal data class Lookup(val scope: String, val name: String) {
-    val fqName get() = if (scope.isEmpty()) name else "$scope.$name"
-}
+internal typealias Lookup = LookupName
+internal val Lookup.fqName get() = if (scope.isEmpty()) name else "$scope.$name"
 
 // K2 also records names considered during resolution. This catches new
 // overloads, aliases and members shadowing a previously selected extension.
@@ -135,6 +136,7 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
 
     private val shapes = mutableMapOf<File,Shape>()
     private val uses = mutableMapOf<File,Set<Lookup>>()
+    private val lookups = LookupIndex<File>()
     data class Plan(
         val files: LinkedHashSet<File>,
         val edits: Map<File,Shape>,
@@ -208,11 +210,9 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     fun includeUsers(plan: Plan) {
         if (plan.names.isEmpty()) return
         if (uses.isNotEmpty() && uses.values.none { it.isNotEmpty() }) throw Rebuild("No compiler lookup records")
-        for ((file,s) in shapes) {
-            if (file !in plan.removed && plan.names.any { key ->
-                key in uses.getValue(file) || key in s.explicit || key in s.declared
-            }) plan.files.add(file)
-        }
+        val affected = lookups.users(plan.names)
+        // Keep compilation order independent of which lookup changed first.
+        for (file in shapes.keys) if (file in affected && file !in plan.removed) plan.files.add(file)
     }
 
     fun inferredChange(plan: Plan, file: File, name: Lookup) {
@@ -232,7 +232,7 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     }
 
     fun commit(plan: Plan, tracker: SourceLookups) {
-        for (file in plan.removed) { shapes.remove(file); uses.remove(file) }
+        for (file in plan.removed) { shapes.remove(file); uses.remove(file); lookups.remove(file) }
         shapes.putAll(plan.edits)
         install(plan.files,tracker)
     }
@@ -245,6 +245,11 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     }
 
     private fun install(files: Collection<File>, tracker: SourceLookups) {
-        for (file in files) uses[file] = tracker.byFile[file].orEmpty()
+        for (file in files) {
+            val observed = tracker.byFile[file].orEmpty()
+            uses[file] = observed
+            val shape = shapes.getValue(file)
+            lookups.replace(file, observed + shape.explicit + shape.declared)
+        }
     }
 }
