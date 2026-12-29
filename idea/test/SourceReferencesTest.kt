@@ -40,8 +40,16 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     }
     val initial = awaitIndex()
     val roundtrip = File(root,"src/ReadSummary.kt").isFile
-    val extra = if (roundtrip) listOf("summary.ts","ReadSummary.kt","SummaryCard.vue") else emptyList()
-    val projectedCount = if (roundtrip) 12 else 8
+    val flow = File(root,"src/Flow.kt").isFile
+    val bookReads = if (flow) listOf("initial.title","forward(initial).title","selected.title","chosen.title",
+        "val after = current.title","copied.title","val assigned = current.title","identity(live).title") else emptyList()
+    val albumReads = if (flow) listOf("val before = other.title","val reset = other.title",
+        "val albumOnly = other.title","return rejected.title") else emptyList()
+    val extra = buildList {
+        if (roundtrip) addAll(listOf("summary.ts","ReadSummary.kt","SummaryCard.vue"))
+        if (flow) addAll(listOf("Flow.kt","Pass.kt","flow.ts"))
+    }
+    val projectedCount = (if (roundtrip) 12 else 8) + (if (flow) 1 + bookReads.size else 0)
     verifyNpmNavigation(project,root)
     println("[references] mapped ${initial.uses.groupingBy { it.key.owner+"."+it.key.name }.eachCount()} issues=${initial.problems}")
     check(initial.problems.isEmpty())
@@ -77,6 +85,10 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     check(draft.revision > initial.revision)
     val before = docs.mapValues { it.value.text }
     val picks = draft.uses.filter { it.key.owner=="Book" && it.key.name=="title" }
+    if (flow) for (hit in draft.uses.filter { it.file.endsWith("/Flow.kt") }) {
+        val line = before.getValue("Flow.kt").take(hit.start).substringAfterLast('\n').trim()
+        println("[flow] $line${hit.key.name} -> ${hit.key.firKey} ${hit.form}")
+    }
     check(picks.size==projectedCount) { picks }
     val origin = picks.first().key.symbol()
     if (roundtrip) check(picks.all { it.key.firKey=="books.Book.title" }) { "Missing KMR FIR identity: $origin" }
@@ -105,6 +117,87 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         }.exceptionOrNull()
         check(issue is com.intellij.util.IncorrectOperationException && expected in issue.message.orEmpty()) { "$issue" }
         println("[references] blocked: "+issue.message)
+    }
+    if (flow) {
+        suspend fun replace(name: String, text: String): ReferenceSnapshot {
+            val document = docs.getValue(name)
+            val old = awaitIndex().revision
+            withContext(Dispatchers.EDT) {
+                WriteCommandAction.runWriteCommandAction(project) { document.setText(text) }
+                check(sync.references.current==null) { "Stale KMR index after $name changed" }
+                manager.commitDocument(document)
+            }
+            return awaitIndex().also { check(it.revision>old && it.problems.isEmpty()) }
+        }
+        val path = files.getValue("Flow.kt").virtualFile.path
+        val changed = before.getValue("Flow.kt") + """
+            |private fun ambiguous(book: Book, album: Album, flag: Boolean, i: Int): String {
+            |    val either = if (flag) selectBook(book) else albumView(album)
+            |    val choice = when (i) { 1 -> identity(bookView(book)); else -> albumView(album) }
+            |    var current = selectBook(book)
+            |    if (flag) current = albumView(album)
+            |    val branch = current.title
+            |    current = selectBook(book)
+            |    val definite = current.title
+            |    var escaped = selectBook(book)
+            |    val update = { escaped = albumView(album) }
+            |    if (flag) update()
+            |    val capture = escaped.title
+            |    fun <T> opaque(x: T): T { println(x); return x }
+            |    val partial = if (flag) selectBook(book) else opaque(albumView(album))
+            |    val unknown = partial.title
+            |    return either.title + choice.title + branch + definite
+            |}
+            """.trimMargin()
+        val mixed = replace("Flow.kt",changed)
+        for (expr in listOf("either.title","choice.title","val branch = current.title","escaped.title")) {
+            val offset = changed.lastIndexOf(expr) + expr.indexOf("title")
+            val matches = mixed.uses.filter { it.file==path && it.start==offset }
+            check(matches.map { it.key.owner }.toSet()==setOf("Book","Album") &&
+                matches.all { it.form==UsageForm.UNCERTAIN }) { "$expr: $matches" }
+            check(mixed.at(path,offset)==null)
+            readAction { check(sync.references.goTo(path,offset)==null) }
+        }
+        val partial = changed.indexOf("partial.title")+8
+        check(mixed.at(path,partial)==null && mixed.uses.any { it.file==path && it.start==partial &&
+            it.form==UsageForm.UNCERTAIN && it.key.owner=="Book" })
+        check(mixed.at(path,changed.lastIndexOf("current.title")+8)?.key?.owner=="Book")
+        withContext(Dispatchers.EDT) {
+            assertOption("Flow.kt","either.title","title")
+            assertOption("Flow.kt","choice.title","title")
+            blocked("displayName","Ambiguous")
+        }
+        check(docs.getValue("Flow.kt").text==changed)
+        // Reads can be unambiguous even though renaming would make a later
+        // write incompatible with the initial type inferred for the variable.
+        val storage = before.getValue("Flow.kt") + """
+            |private fun overwrite(book: Book, album: Album, flag: Boolean): String {
+            |    var slot = albumView(album)
+            |    val original = slot
+            |    slot = selectBook(book)
+            |    val first = slot.title
+            |    val saved = original.title
+            |    if (flag) {
+            |        slot = albumView(album)
+            |        return slot.title
+            |    }
+            |    return first + saved + slot.title
+            |}
+            """.trimMargin()
+        val reassigned = replace("Flow.kt",storage)
+        for ((line,owner) in listOf("val first = slot.title" to "Book","val saved = original.title" to "Album",
+            "return slot.title" to "Album","return first + saved + slot.title" to "Book")) {
+            val at = storage.lastIndexOf(line)+line.indexOf("title")
+            check(reassigned.at(path,at)?.key?.owner==owner) { line }
+        }
+        withContext(Dispatchers.EDT) { blocked("displayName","Inferred type of 'slot'") }
+        check(docs.getValue("Flow.kt").text==storage)
+        replace("Flow.kt",before.getValue("Flow.kt"))
+        val opaque = replace("Pass.kt",before.getValue("Pass.kt").replace("return value","println(value); return value"))
+        val offset = before.getValue("Flow.kt").indexOf("initial.title")+8
+        check(opaque.at(path,offset)==null) { "The old generic forwarding proof survived a change in another file" }
+        check(replace("Pass.kt",before.getValue("Pass.kt")).at(path,offset)?.key?.owner=="Book")
+        println("[flow] ambiguous if/when/stores blocked, strong update and unsaved identity proof recovered")
     }
     withContext(Dispatchers.EDT) {
         WriteCommandAction.runWriteCommandAction(project) {
@@ -141,6 +234,8 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
             assertOption("ReadSummary.kt","selectBook(other).title","title")
             assertOption("SummaryCard.vue","summary.title","title","Book.title")
         }
+        for (expr in bookReads) assertOption("Flow.kt",expr,"title","Book.title")
+        for (expr in albumReads) assertOption("Flow.kt",expr,"title","Album.title")
         println("[references] name isolation, local symbols, fixed names and caret boundaries passed")
     }
     val found = readAction {
@@ -150,17 +245,40 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
             name
         }
     }
+    if (flow) {
+        val album = readAction {
+            val cls = (files.getValue("Book.kt") as KtFile).declarations.filterIsInstance<KtClass>().single { it.name=="Album" }
+            cls.primaryConstructorParameters.single { it.name=="title" }
+        }
+        val hits = readAction {
+            ReferencesSearch.search(album).findAll().filter { it.element.containingFile.name=="Flow.kt" }
+                .map { it.rangeInElement.startOffset }.toSet()
+        }
+        val text = before.getValue("Flow.kt")
+        check(hits==albumReads.map { text.indexOf(it)+it.indexOf("title") }.toSet()) { "Unexpected Album usages: $hits" }
+        withContext(Dispatchers.EDT) {
+            val editor = EditorFactory.getInstance().createEditor(docs.getValue("Flow.kt"),project)
+            try {
+                for (at in hits) {
+                    val targets=GotoDeclarationAction.findAllTargetElements(project,editor,at+1).orEmpty()
+                    check(album in targets && field !in targets)
+                }
+            } finally { EditorFactory.getInstance().releaseEditor(editor) }
+        }
+        println("[flow] Album navigation and Find Usages isolated ${hits.size} reads")
+    }
     for ((path,count) in mapOf("catalog.ts" to 5,"reader.js" to 1,"BookCard.vue" to 2))
         check(found.count { it==path }==count) { "$path $found" }
     if (roundtrip) check(found.count { it=="ReadSummary.kt" }==2 && found.count { it=="SummaryCard.vue" }==1 &&
         found.count { it=="summary.ts" }==1) { found }
+    if (flow) check(found.count { it=="Flow.kt" }==bookReads.size && found.count { it=="flow.ts" }==1) { found }
     withContext(Dispatchers.EDT) {
         val more = if (roundtrip) listOf("ReadSummary.kt" to "summary.title","SummaryCard.vue" to "summary.title") else emptyList()
-        for ((name,pattern) in listOf("catalog.ts" to "preview.title","reader.js" to "book.title","BookCard.vue" to "book.title","Book.kt" to "decorate(title)") + more) {
+        for ((name,pattern) in listOf("catalog.ts" to "preview.title","reader.js" to "book.title","BookCard.vue" to "book.title","Book.kt" to "decorate(title)") + more + bookReads.map { "Flow.kt" to it }) {
             val doc = docs.getValue(name)
             val editor = EditorFactory.getInstance().createEditor(doc,project)
             try {
-                val at = doc.text.lastIndexOf(pattern)+if (name=="Book.kt") 2 else pattern.indexOf('.')+2
+                val at = doc.text.lastIndexOf(pattern)+if (name=="Book.kt") 2 else pattern.lastIndexOf('.')+2
                 val targets = GotoDeclarationAction.findAllTargetElements(project,editor,at).orEmpty()
                 println("[references] goto $name → "+targets.map { it.toString()+"@"+it.containingFile.name })
                 if (name=="Book.kt") check(targets.any { it.containingFile.name=="labels.ts" })
@@ -186,6 +304,13 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         manager.commitAllDocuments()
     }
     val after = docs.mapValues { it.value.text }
+    if (flow) {
+        val expected = bookReads.fold(before.getValue("Flow.kt")) { text, expr ->
+            text.replace(expr,expr.replace(".title",".displayName"))
+        }
+        check(after.getValue("Flow.kt")==expected) { after.getValue("Flow.kt") }
+        check(after.getValue("flow.ts")==before.getValue("flow.ts").replace("Pick<Book, \"title\">","Pick<Book, \"displayName\">"))
+    }
     for ((key,src) in after) println("[references] $key = "+src.take(440).replace("\n"," "))
     check("val displayName:" in after.getValue("Book.kt"))
     check("book.displayName" in after.getValue("Reader.kt") && "album.title" in after.getValue("Reader.kt"))
@@ -275,7 +400,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
                     options
                 }
                 println("[references] $name $expr at $psiAtCaret candidates "+candidates.map { it.presentableText })
-                val option = if (file is KtFile && name!="ReadSummary.kt") candidates.single()
+                val option = if (file is KtFile && name!="ReadSummary.kt" && name!="Flow.kt") candidates.single()
                     else candidates.single { it.presentableText=="Rename Kotlin property 'Book.$from'" }
                 var dialogs = 0
                 UiInterceptors.registerPossible(lifetime,
@@ -359,7 +484,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         "BookCard.vue" to "props.book.title", "BookCard.vue" to "{{ book.title",
         "catalog.ts" to "book[\"title\"]", "catalog.ts" to "Volume, \"title\"",
         "catalog.ts" to "{ title }", "catalog.ts" to "book.title", "Book.kt" to "val title", "Reader.kt" to "book.title"
-    ) + back) {
+    ) + back + bookReads.map { "Flow.kt" to it }) {
         renameFrom(name,expr,"title","displayName",after)
         undoRename("displayName","title",before)
         println("[references] $name $expr → Kotlin and all consumers, undo passed")

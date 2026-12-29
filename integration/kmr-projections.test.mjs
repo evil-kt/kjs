@@ -20,6 +20,8 @@ class Album(val title: String, val pages: Int)`)
   put("src/summary.ts",readFileSync(join(sample,"summary.ts"),"utf8"))
   const good=readFileSync(join(sample,"ReadSummary.kt"),"utf8")
   put("src/ReadSummary.kt",good)
+  for (const name of ["Flow.kt","Pass.kt","flow.ts"])
+    put("src/"+name,readFileSync(join(sample,"../flow",name),"utf8"))
   await compileProject(root)
   put("src/ReadSummary.kt",good+`
 internal fun invalid(book: Book, album: Album) {
