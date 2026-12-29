@@ -196,6 +196,23 @@ test("KMR identities follow the original exported declaration across unsaved ren
   assert.equal(after.firKey,before.firKey)
 })
 
+test("only a proven generic pass-through exports a forwarding edge, even after unsaved edits",t=>{
+  const {make,service}=fixture(t)
+  const code=`export function forward<T>(input: T): T { return (input) }
+export const relay = <T>(x:T):T => x
+export function identity<T>(x:T):T { return {...x} }
+export function other<T>(x:T,y:T):T { return y }
+export function replace<T>(x:T):T { x = {...x}; return x }
+export function promise<T>(x:T):Promise<T> {return Promise.resolve(x)}
+export declare function unknown<T>(x:T):T`
+  const file=make("helpers.ts",code)
+  const api=service({},file)
+  const names=overlays=>api.index(overlays).forwarders.map(f=>f.export).sort()
+  assert.deepEqual(names(),["forward","relay"])
+  assert.deepEqual(names(new Map([[file,code.replace("(input)","{...input}")]])),["relay"])
+  assert.deepEqual(names(),["forward","relay"])
+})
+
 test("Vue template and unsaved JS edits use the same UTF-16 offsets and release stale mappings",t=>{
   const {make,service}=fixture(t)
   const js=make("consumer.js",'import {current} from "virtual:kotlin"; current().title')

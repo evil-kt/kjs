@@ -9,6 +9,28 @@ import { ScriptSnapshots } from "./snapshots.mjs"
 const read = file => readFileSync(file,"utf8").replace(/\r\n?/g,"\n")
 const digest = text => createHash("sha256").update(text).digest("hex")
 
+// Generic shape alone is insufficient: a function can return a different
+// object of T. Require the exact parameter symbol and a body that only returns it.
+function forwardsArgument(checker, signature) {
+  const fn = signature.getDeclaration()
+  if (!fn || !(ts.isFunctionDeclaration(fn)||ts.isArrowFunction(fn)||ts.isFunctionExpression(fn)) ||
+      !fn.body || fn.asteriskToken || fn.modifiers?.some(m=>m.kind===ts.SyntaxKind.AsyncKeyword) ||
+      fn.parameters.length!==1 || fn.typeParameters?.length!==1) return false
+  const parameter=fn.parameters[0]
+  if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer ||
+      parameter.questionToken || !parameter.type) return false
+  const type=checker.getTypeAtLocation(parameter.type)
+  if (!(type.flags & ts.TypeFlags.TypeParameter) || type!==signature.getReturnType()) return false
+  let result=fn.body
+  if (ts.isBlock(result)) {
+    if (result.statements.length!==1 || !ts.isReturnStatement(result.statements[0])) return false
+    result=result.statements[0].expression
+  }
+  while (result && ts.isParenthesizedExpression(result)) result=result.expression
+  const parameterSymbol=checker.getSymbolAtLocation(parameter.name)
+  return result && ts.isIdentifier(result) && parameterSymbol && checker.getSymbolAtLocation(result)===parameterSymbol
+}
+
 // Only replace declarations with an identifiable owner. Keep Kotlin's own
 // preamble, imports, private helpers and other exports verbatim. The offsets
 // are UTF-16, relative to the immutable, LF-normalized compiler output.
@@ -183,7 +205,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     const program = service.getProgram()
     const checker = program.getTypeChecker()
     const targets = new Map(), names = new Set()
-    const allLinks = [], allNavigation = [], parts = [], returns = [], next = new Map()
+    const allLinks = [], allNavigation = [], parts = [], returns = [], forwarders = [], next = new Map()
     for (const [path,kotlin] of output) {
       const file = program.getSourceFile(path)
       if (!file) { problems.push("Missing Kotlin export declarations: "+path); continue }
@@ -242,6 +264,10 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
         if (!fn.valueDeclaration) continue
         const signatures=checker.getTypeOfSymbolAtLocation(fn,fn.valueDeclaration).getCallSignatures()
         if (!signatures.length) continue
+        if (signatures.length===1 && forwardsArgument(checker,signatures[0])) {
+          forwarders.push({source:source.fileName,export:entry.name})
+          continue
+        }
         const found=new Map()
         for (const sig of signatures) {
           const result=checker.getNonNullableType(sig.getReturnType())
@@ -346,7 +372,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       previous = next
       lastRenames = renameKey
     }
-    return {module:p.name,problems,links:allLinks,navigation:allNavigation,parts,returns,
+    return {module:p.name,problems,links:allLinks,navigation:allNavigation,parts,returns,forwarders,
       documents:[...current.values()].map(({file,digest})=>({file,digest}))}
   }
   return {module:p.name,layout,index,get scanned(){return lastScanned},dispose(){
