@@ -5,7 +5,7 @@ package dev.kjs.query
 import java.io.IOException
 import java.io.File
 import java.security.MessageDigest
-import java.util.Collections
+import dev.evilkt.kmr.compiler.ProjectionSession
 import org.jetbrains.kotlin.KtRealSourceElementKind
 import org.jetbrains.kotlin.descriptors.Visibilities
 import org.jetbrains.kotlin.fir.FirSession
@@ -402,7 +402,7 @@ internal class Inference(private val endpoint: String?,
             TypePlan(emptyMap(),emptyMap()),editorNames,false)
         else LanguageInput(snapshot.module,snapshot.projections,snapshot.views,snapshot.lowerings,
             snapshot.plan,editorNames,System.getenv("KJS_FIR_BINDINGS")!=null)
-        language.create(input,::expand)
+        KmrProjection(input,language.create(input,::expand))
     }
 
     // Export the parsed rule, never a particular call's instantiation. The
@@ -469,9 +469,7 @@ internal class Inference(private val endpoint: String?,
     // Installed by the IDE only. A compiler or an older host uses the original plan.
     internal var liveKeys: (() -> Map<String,String>)? = null
     private data class RequestKey(val call: TypeCall, val carrier: NativeResult?, val renames: Map<String,String>)
-    private val cache = Collections.synchronizedMap(object : LinkedHashMap<RequestKey, Outcome>(128, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<RequestKey, Outcome>?) = size > 512
-    })
+    private val calls by lazy { ProjectionSession<RequestKey,Outcome>("kjs", snapshot.environment) }
     private val trace = System.getenv("KJS_INFERENCE_TRACE")?.let(::File)
 
     private fun traceCall(call: TypeCall, site: CallSite, route: String, category: String, micros: Long, why: String) {
@@ -589,14 +587,21 @@ internal class Inference(private val endpoint: String?,
             val renames = if (liveKeys!=null && call.binding.signature==null && call.arguments.any { it.kind=="kotlin" })
                 liveKeys?.invoke().orEmpty() else emptyMap()
             val key = RequestKey(call, carrier, renames)
-            cache[key] ?: run {
-                val query = Query(snapshot.environment, call, site)
+            val query = Query(snapshot.environment, call, site)
+            calls.resolve(projection.binding(call.binding,query.environment),key,local = {
                 val outcome = when {
                     compare -> Outcome.Unsupported("checker comparison")
                     carrier != null -> Outcome.Unsupported("native result declaration identity")
                     else -> local(query,renames)
                 }
-                val answer = if (outcome is Outcome.Unsupported) {
+                route = when {
+                    outcome is Outcome.Resolved && outcome.precomputed -> "prepared"
+                    outcome is Outcome.Invalid && outcome.projection -> "projection"
+                    else -> "local"
+                }
+                outcome
+            }, fallback = { outcome ->
+                if (outcome is Outcome.Unsupported) {
                     route = snapshot.fallback
                     why = outcome.reason
                     when (route) {
@@ -605,17 +610,8 @@ internal class Inference(private val endpoint: String?,
                         else -> Outcome.Invalid(outcome.path, "kjs: " + call.binding.name + " needs TypeScript (" + why +
                             "). typescript.fallback is error")
                     }
-                } else {
-                    route = when {
-                        outcome is Outcome.Resolved && outcome.precomputed -> "prepared"
-                        outcome is Outcome.Invalid && outcome.projection -> "projection"
-                        else -> "local"
-                    }
-                    outcome
-                }
-                if (answer !is Outcome.Failure) cache[key] = answer
-                answer
-            }
+                } else null
+            }, reusable = { it !is Outcome.Failure })
         } catch (e: InferenceProblem) {
             Outcome.Failure(e.message.orEmpty())
         } catch (e: IOException) {

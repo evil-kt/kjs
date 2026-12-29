@@ -115,19 +115,20 @@ export async function researchPlugin(){
   const fir=join(repo,"compiler/fir")
   const path=join(work,"Inference.kt")
   let body=read(join(fir,"Inference.kt"))
-  body=replaceOne(body,"val outcome = if (compare)", "val original = if (compare)")
-  body=replaceOne(body,"val answer = if (outcome is Outcome.Unsupported)",
-    "val outcome = Audit.observe(snapshot,projection,query,original)\n                val answer = if (outcome is Outcome.Unsupported)")
+  body=replaceOne(body,"val outcome = when {\n                    compare ->", "val original = when {\n                    compare ->")
+  body=replaceOne(body,"route = when {\n                    outcome is Outcome.Resolved",
+    "val outcome = Audit.observe(snapshot,projection,query,original)\n                route = when {\n                    outcome is Outcome.Resolved")
   writeFileSync(path,body)
   const sources=readdirSync(fir).filter(f=>f.endsWith(".kt")&&f!=="Inference.kt").map(f=>join(fir,f)).sort()
   const renderer=join(work,"Probe.kt")
   writeFileSync(renderer,replaceOne(read(source("../Probe.kt")),"private fun view(","internal fun view("))
   sources.push(path,source("Audit.kt"),source("Compare.kt"),renderer)
-  const dir=join(work,"plugin-"+hash(tools.kotlinVersion+sources.map(read).join("\n")).slice(0,16))
+  const model=join(repo,"lib/kjs-kmr.jar")
+  const dir=join(work,"plugin-"+hash(tools.kotlinVersion+hash(readFileSync(model))+sources.map(read).join("\n")).slice(0,16))
   const registrar=join(dir,"META-INF/services/org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar")
   if (!existsSync(registrar)) {
     mkdirSync(join(dir,"META-INF/services"),{recursive:true})
-    await compilePlugin(sources,dir,tools)
+    await compilePlugin(sources,dir,{...tools,compiler:[...tools.compiler,model]})
     writeFileSync(registrar,"dev.kjs.query.QueryCliRegistrar\n")
   }
   return dir
@@ -172,8 +173,9 @@ export async function compileBatch(rows,label,snapshot,{mode="stock",emit=false,
     if (service) assert.equal(hash(read(service.endpoint+".ir")),hash(data),"live/offline snapshots differ")
     const connection={socket:service?.endpoint??endpoint}
     if(!production)connection.shapes=join(dir,"vueAudit.shapes.kt")
+    const host=mode==="stock"?tools:{...tools,compiler:[...tools.compiler,join(repo,"lib/kjs-kmr.jar")]}
     await compileKotlin([...generated,src],"vueAudit",dir,join(dir,"out"),plugin,connection,
-      {...tools,tools,kind:application?"library":"klib",discoverOnly:!emit})
+      {...host,tools:host,kind:application?"library":"klib",discoverOnly:!emit})
   } catch(e) { error=e.message }
   finally { if (service) await service.close() }
   writeFileSync(join(dir,"diagnostics.log"),error)

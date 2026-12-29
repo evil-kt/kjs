@@ -204,7 +204,8 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
     private val types = session.tsTypes()
     private val registry = view.registry
     private val template = registry.bindingRecords.byId[view.id]
-    private val fields by lazy { (template?.record ?: registry.row(view.id)).parts.associateBy { Name.identifier(it.text) } }
+    private val fields by lazy { (registry as KmrProjection).scope(view.id) }
+    private val names by lazy { fields.names.mapTo(linkedSetOf(), Name::identifier) }
     private val props = ConcurrentHashMap<Name,FirPropertySymbol>()
     private val functions = ConcurrentHashMap<Pair<Name,Int>,FirNamedFunctionSymbol>()
     private val key = MemberKey(view.id)
@@ -220,12 +221,9 @@ internal class RowScope(private val base: FirTypeScope, private val session: Fir
         if (input!=null && session.hasNativeLists()) listOf(direct,binding to input.text) else listOf(direct)
     }
     private val invokeName = Name.identifier("invoke")
-    override fun getCallableNames() = (base.getCallableNames() + fields.keys).let { if (invocation == null) it else it + invokeName }
-    override fun mayContainName(name: Name) = name in fields || (name == invokeName && invocation != null) || base.mayContainName(name)
-    private fun member(name: Name): TsType? {
-        val f = fields[name] ?: return null
-        return if (f.kind == "pending") registry.member(view.id,f.text) else f
-    }
+    override fun getCallableNames() = (base.getCallableNames() + names).let { if (invocation == null) it else it + invokeName }
+    override fun mayContainName(name: Name) = name.asString() in fields.names || (name == invokeName && invocation != null) || base.mayContainName(name)
+    private fun member(name: Name) = registry.member(view.id,name.asString())
 
     override fun processPropertiesByName(name: Name, processor: (FirVariableSymbol<*>) -> Unit) {
         val f = member(name) ?: return base.processPropertiesByName(name,processor)

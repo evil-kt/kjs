@@ -37,7 +37,8 @@ internal suspend fun checkProjectLanguages(a:Project,root:File,verify:suspend (P
         val client=checkNotNull(sync.client)
         val loader=runtime.runtime.javaClass.classLoader
         check(loader !== LanguageRuntime::class.java.classLoader)
-        check(loader === client.projection.javaClass.classLoader)
+        check(client.projection.javaClass.classLoader === ProjectSync::class.java.classLoader)
+        check(loader === client.projection.engineLoader)
         check(loader === client.projection.operations().javaClass.classLoader)
         check(loader === client.projection.named.javaClass.classLoader)
         return loader
