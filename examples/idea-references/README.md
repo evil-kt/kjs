@@ -6,6 +6,8 @@
 
 运行 `npm run test:idea:calls` 可验证 [跨文件调用和闭包](calls/Calls.kt) 中的 `let`、`run`、`also`、自定义函数和捕获变量，合计 34 处 `Book.title` 引用。实验目录只在相应的隔离测试工程中加入 `src`。
 
+运行 `npm run test:idea:higher` 可验证 [同一闭包的多次调用、传参和延迟执行](higher/Higher.kt)，合计 44 处 `Book.title` 引用。对比 `remember(current)` 和 `postpone(read)`，前者保存当时传入的值，后者在调用时读取 `current`。
+
 这个工程演示 IDEA 的原生跳转、查找用法、重命名和撤销。需要 IntelliJ IDEA 2026.3 和 Node.js 22.14+。在 kjs 仓库根目录执行 `npm ci` 和 `npm run idea:references`。如果使用解压后的独立示例，在本目录执行以下命令。
 
 ```sh

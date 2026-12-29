@@ -16,9 +16,10 @@ npm run test:idea:references
 npm run test:idea:kmr
 npm run test:idea:flow
 npm run test:idea:calls
+npm run test:idea:higher
 ```
 
-[制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.3-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。
+[制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.4-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。
 
 ## Book.title
 
@@ -44,12 +45,30 @@ npm run test:idea:calls
 
 - KMR 将辅助函数的返回值归约为具体来源和参数位置。K2 在每个调用点给出实际声明与实参映射，支持命名参数、局部不可变别名、简单分支及嵌套调用。修改辅助函数后，使用该摘要的文件重新分析。
 - [InvocationFlows](../idea/src/InvocationFlows.kt) 使用解析后的标准库符号和 K2 的 `EXACTLY_ONCE` 契约连接闭包的控制流。`let` 和 `run` 取闭包结果，`also` 保留进入闭包前的接收者。作用域内的参数和隐式接收者按对应的函数绑定。
-- 局部无参闭包只有一个已知调用位置且没有其他引用时，按该位置追踪读写。分支合并、提前返回或回调逃逸导致来源无法确定时，禁止基于该位置自动改名。同形赋值冲突单独检查。
+- 分支合并、提前返回或回调逃逸导致来源无法确定时，禁止基于该位置自动改名。同形赋值冲突单独检查。
 - 连续改名期间，IDE 依据已跟踪的 Kotlin 声明更新类型计划中的索引键和 `keyof` 约束键。未保存的草稿不写回磁盘上的声明。
+
+## 多次调用和高阶函数
+
+`npm run test:idea:higher` 加入 [Higher.kt](../examples/idea-references/higher/Higher.kt) 和 [HigherHelpers.kt](../examples/idea-references/higher/HigherHelpers.kt)，新增 10 处 `Book.title` 和 3 处 `Album.title`。在 IDEA 中查找 `Book.title` 共得到 44 处引用，包含 Kotlin、JS、TS 和 Vue。重复调用同一闭包只算一次闭包体内的源码引用。
+
+[CallbackPlanner](../idea/src/CallbackPlanner.kt) 根据 K2 解析出的函数和实参，识别局部 `val`、回调参数、顺序调用和返回闭包。KMR 的 `InvocationGraph` 为每次调用分配独立的控制流位置。调用之间共用捕获变量，每次执行重新分配闭包内部的局部变量。
+
+| 写法 | 来源判断 |
+| --- | --- |
+| `val read = { slot }`，分别读取两处 `read().title` | 每处读取使用调用时的 `slot`，可以分别跳到 Book 和 Album |
+| `invokeNow(read)`、`twice(read)` | 按辅助函数体内的实际调用顺序传播读写，取返回的那次结果 |
+| `forwardMap(a) { value -> identity(value) }` | 辅助函数按名称重排参数并转交给 `mapValue`，仍从 `a` 追踪到 Book |
+| `remember(slot)` | 保存创建闭包时传入的值 |
+| `postpone(read)`、`wrap(read)` | 在返回的回调被调用时读取捕获变量 |
+| `val shared = { slot.title }` | 合并同一源码位置的所有执行结果。来源不唯一或不完整时禁止自动改名 |
+
+[IDEA 测试](../idea/test/HigherScopesTest.kt) 还会在未保存的文件中替换高阶函数体，确认旧的调用结论失效。另一个反例将闭包加入队列，修改捕获变量后再取出执行。闭包体内同一处 `slot.title` 可能指向 Book 或 Album，不能安全地只改其中一个。即使两处调用各有唯一导航目标，如果改名会破坏变量赋值的类型兼容性，仍会阻止改名。
 
 ## 边界
 
 - Kotlin 2.5.0 的编辑器首次反向声明生成在现有 Kotlin/JS FIR 会话中调用 KMR 的 `FirSnapshots.capture`。临时文件只用于导入。Kotlin 2.4.21 以及缺少 FIR 声明的入口继续使用导出键。CLI 的 K2 适配类不会打入 IDEA 插件。
 - Node 在现有 TS 6 Program 中提取声明部分和派生成员，IDEA 用官方 K2 验证实际调用目标，KMR 负责来源查询与编辑预检。原生 Kotlin 重构处理器执行写入和撤销。
-- 函数摘要限于当前模块中可检查的顶层或局部 Kotlin 源码函数。递归、虚调用、任意跨函数副作用、复杂泛型变换、动态键和 KLIB 跨包调用尚无完整来源追踪。多个调用点或执行时机不明确的捕获写入保守处理。
+- 函数摘要限于当前模块中可检查的顶层或局部 Kotlin 源码函数。递归、虚调用、任意跨函数副作用、复杂泛型变换、动态键和 KLIB 跨包调用尚无完整来源追踪。
+- 对交给未知调度器的回调，保留捕获变量的可能来源，无法确定的读取不提供唯一跳转。不会猜测异步队列或协程恢复顺序。嵌套重复调用超过分析预算时，本次索引失效，避免使用残缺结果改名。
 - 此实验不替换 TypeScript 类型求值、Kotlin/JS 后端、常驻编译服务或 Vite HMR。
