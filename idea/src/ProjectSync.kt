@@ -511,7 +511,11 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                             language=activeRuntime.language?.runtime ?: ProjectLanguage(),
                             editorNames=record.getAsJsonObject("typeNames")?.entrySet()?.associate { e->e.key to e.value.asString }.orEmpty(),
                             checkCancelled = { com.intellij.openapi.progress.ProgressManager.checkCanceled() }
-                        ).also { client -> client.projection.operations() }
+                        ).also { client ->
+                            val module = nextModels[index].name
+                            client.liveKeys = { references.liveKeys(module) }
+                            client.projection.operations()
+                        }
                     }
                 }
             } catch (e: LinkageError) {

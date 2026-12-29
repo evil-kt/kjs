@@ -29,7 +29,8 @@ import org.jetbrains.kotlin.psi.KtProperty
  * A read inside a copied expression keeps its own point in the graph.
  */
 internal class KotlinFlow private constructor(private val graph: ControlFlowGraph?) {
-    private val nodes = graph?.nodes.orEmpty().filterNot { it.isDead }
+    val invocations = InvocationFlows(graph)
+    private val nodes = invocations.nodes
     private val slots = mutableMapOf<FirProperty,Int>()
     private val reads = mutableMapOf<KtExpression,FlowValue.Read>()
 
@@ -48,6 +49,7 @@ internal class KotlinFlow private constructor(private val graph: ControlFlowGrap
     }
 
     fun read(expression: KtExpression) = reads[expression]
+    fun returns(tail: KtExpression) = graph?.returnValues(tail) ?: emptyList()
 
     fun <T: Any> connect(
         value: (KtExpression?) -> FlowValue<T>, checkStorage: (String, Set<T>) -> Unit
@@ -57,7 +59,7 @@ internal class KotlinFlow private constructor(private val graph: ControlFlowGrap
         // A write in a closure is not an ordinary predecessor of its caller.
         // Keep all known candidates but never assume the closure ran exactly once.
         val captures = mutableMapOf<Int,MutableList<FlowValue<T>>>()
-        val nested = ArrayDeque(graph?.subGraphs.orEmpty())
+        val nested = ArrayDeque(invocations.deferred)
         val seen = mutableSetOf<ControlFlowGraph>()
         while (nested.isNotEmpty()) {
             val child = nested.removeLast()
@@ -71,7 +73,8 @@ internal class KotlinFlow private constructor(private val graph: ControlFlowGrap
             }
         }
         val points = nodes.map { node ->
-            val predecessors = node.previousNodes.mapNotNull { previous ->
+            val predecessors = invocations.predecessor(node)?.let { listOfNotNull(order[it]) }
+                ?: node.previousNodes.mapNotNull { previous ->
                 val edge = node.edgeFrom(previous).kind
                 if (edge.usedInCfa && !edge.isDead) order[previous] else null
             }

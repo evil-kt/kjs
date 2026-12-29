@@ -73,6 +73,16 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         private set
     private var delayed:Job? = null
     val current get() = snapshot?.takeIf { it.revision == revision.get() }
+    fun liveKeys(module:String): Map<String,String> {
+        if (tracked.isEmpty()) return emptyMap()
+        val names = mutableMapOf<String,String>()
+        for ((key,pointer) in tracked) {
+            if (key.module!=module || key.firKey==null || key.original!=key.declared) continue
+            val now = pointer.element?.exportName() ?: continue
+            if (now!=key.original) names[key.firKey] = now
+        }
+        return names
+    }
     fun hasImports(file:KtFile) = bridges.isNotEmpty() && modules.values.any { file.virtualFile?.path in it }
     @Synchronized fun reset() {
         renameEnabled=false
@@ -280,14 +290,21 @@ internal class SourceReferences(private val project:Project,private val scope:Co
             try {
                 val observed = mutableSetOf<String>()
                 for ((module, members) in returns.groupBy { it.key.module }) {
-                    for (path in inputs[module].orEmpty()) {
+                    val sources = inputs[module].orEmpty().toSet()
+                    val names = members.flatMapTo(mutableSetOf()) { listOf(it.function,it.key.name) }
+                    for (path in sources) {
                         if (epoch!=revision.get() || child !== process) return@launch
                         val hit = smartReadAction(project) {
                             val file = project.psi(path) as? KtFile ?: return@smartReadAction null
-                            if (members.none { it.function in file.text }) return@smartReadAction null
+                            // A caller can receive a projection through a helper declared
+                            // in another source file, with no TS import at this site.
+                            val text = file.text
+                            if (names.none { it in text } && "var " !in text) return@smartReadAction null
                             val facts = ProjectionFacts()
-                            val uses = projectedReferences(file,members,routes,forwarders[module].orEmpty(),facts)
-                            Triple(digest(file.text),uses,facts)
+                            val uses = projectedReferences(file,members,routes,forwarders[module].orEmpty(),facts,sources)
+                            if (uses.isEmpty() && facts.dependencies.isEmpty() && facts.conflicts.isEmpty() &&
+                                members.none { it.function in text }) return@smartReadAction null
+                            Triple(digest(text),uses,facts)
                         } ?: continue
                         observed.add(path)
                         observed.addAll(hit.third.dependencies)
