@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { compileKotlin, compilePlugin, kotlinVersion } from "../lib/kotlin.js"
-import { cacheRoot } from "../lib/toolchain.js"
+import { cacheRoot, provision } from "../lib/toolchain.js"
 import { withInference } from "./service.mjs"
 import { embedProjections } from "./klib.mjs"
 import { publicValues, linkValues, applyValues } from "./export-values.mjs"
@@ -29,6 +29,7 @@ export function emitPublicModule(out, name, index, libraries, generateDts = true
 const service = "META-INF/services/org.jetbrains.kotlin.compiler.plugin.CompilerPluginRegistrar"
 
 export async function pluginDir(tools, runner = false, observe = false) {
+  tools ??= await provision()
   const sources = runner ? ["Incremental.kt", "Resident.kt", "FileEmitter.kt", "FirWorkspace.kt", "Contract.kt", "SourceAbi.kt", "MemberHmr.kt"].map(file => join(import.meta.dirname, "../compiler/dev", file)) :
     readdirSync(join(import.meta.dirname, "../compiler/fir")).filter(f => f.endsWith(".kt")).sort().map(file =>
       join(import.meta.dirname, "../compiler/fir", file))
@@ -37,12 +38,10 @@ export async function pluginDir(tools, runner = false, observe = false) {
   sources.push(join(import.meta.dirname,"../compiler/cli/Frontend.kt"))
   if (!runner) for (const file of ["Standalone.kt","ImportPhase.kt","CompilerMessages.kt",lightTree]) sources.push(join(import.meta.dirname,"../compiler/cli",file))
   const hash = createHash("sha256").update(tools?.kotlinVersion ?? kotlinVersion)
-  const bridge = observe ? join(import.meta.dirname,"..",kmrJar) : null
-  const model = bridge && readFileSync(bridge)
-  if (model) {
-    sources.push(join(import.meta.dirname,"../compiler/cli/KmrCapture.kt"))
-    hash.update(model)
-  }
+  const bridge = join(import.meta.dirname,"..",kmrJar)
+  const model = readFileSync(bridge)
+  hash.update("kmr-host-v1").update(model)
+  if (observe) sources.push(join(import.meta.dirname,"../compiler/cli/KmrCapture.kt"))
   for (const file of sources) hash.update(readFileSync(file))
   const cache = join(cacheRoot, "plugins")
   mkdirSync(cache, { recursive: true })
@@ -51,19 +50,19 @@ export async function pluginDir(tools, runner = false, observe = false) {
   if (existsSync(marker)) return dest
   const temp = mkdtempSync(join(cache, "plugin-stage-"))
   try {
-    await compilePlugin(sources, temp, bridge ? {...tools,compiler:[...tools.compiler,bridge]} : tools)
-    if (model) {
+    await compilePlugin(sources, temp, {...tools,compiler:[...tools.compiler,bridge]})
+    // A resident process already loads the plugin. Keep one copy of the
+    // shared model and only install the ABI-specific K2 reader on demand.
+    if (!runner) {
       for (const [file,bytes] of Object.entries(kmrFiles(model))) {
         if (!file.startsWith("dev/evilkt/kmr/") || file.startsWith("dev/evilkt/kmr/ide/")) continue
+        if (!observe && file.startsWith("dev/evilkt/kmr/k2/")) continue
         const target=join(temp,file)
         mkdirSync(dirname(target),{recursive:true})
         writeFileSync(target,bytes,{flag:"wx"})
       }
       mkdirSync(join(temp,"META-INF/services"),{recursive:true})
-      writeFileSync(join(temp,"META-INF/services/dev.kjs.query.FirObserver"),"dev.kjs.query.KmrCapture\n")
-    }
-    if (!runner) {
-      mkdirSync(join(temp, "META-INF/services"), { recursive: true })
+      if (observe) writeFileSync(join(temp,"META-INF/services/dev.kjs.query.FirObserver"),"dev.kjs.query.KmrCapture\n")
       writeFileSync(join(temp,"META-INF/services/dev.kjs.cli.Frontend"),"dev.kjs.query.StandaloneFrontend\n")
       writeFileSync(join(temp, service), "dev.kjs.query.QueryCliRegistrar\ndev.kjs.query.JsFileRegistrar\n")
     }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { zipSync, unzipSync, strToU8 } from "fflate"
 import { kmrClass, kmrFiles, kmrJar, kmrStamp, kmrVersion } from "../tool/kmr.mjs"
 
@@ -30,3 +31,5 @@ export function prepareKmr(repo = process.env.KJS_MAVEN_LOCAL ?? join(homedir(),
   finally { rmSync(temp,{force:true}) }
   console.log("[kmr] assembled",kmrVersion,bytes.length,"bytes from Maven Local")
 }
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) prepareKmr()
