@@ -91,7 +91,7 @@ export async function jsBackend(tools: Toolchain) {
 }
 
 export async function compileKotlin(files: string[], name: string, work: string, out: string, pluginDir?: string,
-                                    inference?: { socket: string, index?: string },
+                                    inference?: { socket: string, index?: string, kmrOutput?: string },
                                     extra: { libraries?: string[], plugins?: string[], tools?: Toolchain, componentIndex?: string,
                                       discoverOnly?: boolean, kind?: string } = {}) {
   const tools = extra.tools ?? await provision()
@@ -107,6 +107,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
       KJS_KLIB_INDEX: phase === "frontend" ? inference.index : undefined } : process.env
     const result = spawnSync(java, [
       "--enable-native-access=ALL-UNNAMED",
+      ...(phase==="frontend" && inference?.kmrOutput ? ["-Dkjs.kmrOutput="+inference.kmrOutput] : []),
       ...(phase === "link" ? ["-Dkjs.linkModule="+name,...jsBackendProperties(tools)] : []),
       ...(flags.perFile && pluginDir && phase === "frontend" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
       ...(extra.componentIndex && phase !== "link" ? ["-Dkjs.componentIndex=" + extra.componentIndex,

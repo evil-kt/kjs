@@ -35,6 +35,7 @@ test("the release plugin matches the CLI and contains JavaScript support",()=>{
 test("a ZIP with a test starter, compiler classes or a broken importer cannot ship",()=>{
   assert.throws(()=>verifyPlugin(archive(f=>delete f[kmrStamp]),version,release),/KMR/)
   assert.throws(()=>verifyPlugin(archive(f=>delete f["dev/evilkt/kmr/ide/SymbolEdits.class"]),version,release),/KMR/)
+  assert.throws(()=>verifyPlugin(archive(f=>{f["dev/evilkt/kmr/k2/FirSnapshots.class"]=new Uint8Array()}),version,release),/KMR/)
   for (const name of [main+"ShelfStarter.class","org/jetbrains/kotlin/Foo.class"])
     assert.throws(()=>verifyPlugin(archive(files=>{files[name]=new Uint8Array()}),version,release))
   const injected=archive(files=>{

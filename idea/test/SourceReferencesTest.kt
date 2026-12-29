@@ -79,11 +79,18 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     val picks = draft.uses.filter { it.key.owner=="Book" && it.key.name=="title" }
     check(picks.size==projectedCount) { picks }
     val origin = picks.first().key.symbol()
+    if (roundtrip) check(picks.all { it.key.firKey=="books.Book.title" }) { "Missing KMR FIR identity: $origin" }
     val graph = draft.kmr.graph
+    if (roundtrip) {
+        val fixed = draft.uses.first { it.key.name=="code" }
+        check(fixed.key.firKey=="books.Book.inventoryId")
+        check(graph.trace(graph.at(fixed.file,fixed.start).single()).naming==dev.evilkt.kmr.compiler.NamingPolicy.FIXED)
+    }
     check(graph.revision==draft.revision && graph.usages(origin).size==projectedCount)
     val derived = picks.first { it.projection!=null }
     val mapped = graph.at(derived.file,derived.start).single()
     check(graph.trace(mapped).unique==origin)
+    check(graph.binding(checkNotNull(mapped.binding))==mapped.target)
     check(graph.relations(mapped.target).single().kind==dev.evilkt.kmr.compiler.RelationKind.DERIVED)
     check(graph.parts(graph.relations(mapped.target).single().to).isNotEmpty())
     println("[references] KMR: ${picks.size} mapped references, ${picks.count { it.file.endsWith(".kt") }} Kotlin projections")

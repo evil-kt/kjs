@@ -182,6 +182,20 @@ export function native(book:Book):Book { return book }`
   assert.deepEqual(links(api.index()),[["pick","Book","title","direct"]])
 })
 
+test("KMR identities follow the original exported declaration across unsaved renames",t=>{
+  const {root,make,service}=fixture(t)
+  const kotlin=join(root,"src/Book.kt")
+  const script=make("use.ts",'import {current} from "./Book.kt"; current().title')
+  const api=service({origins:[[kotlin,"Book","property","title","books.Book.title","title"]]})
+  const before=api.index().links.find(l=>l.kind==="property")
+  assert.equal(before.firKey,"books.Book.title")
+  const changes=[{module:"books",kotlin,owner:"Book",from:"title",to:"displayName"}]
+  const after=api.index(new Map([[script,'import {current} from "./Book.kt"; current().displayName']]),changes)
+    .links.find(l=>l.kind==="property")
+  assert.equal(after.name,"displayName")
+  assert.equal(after.firKey,before.firKey)
+})
+
 test("Vue template and unsaved JS edits use the same UTF-16 offsets and release stale mappings",t=>{
   const {make,service}=fixture(t)
   const js=make("consumer.js",'import {current} from "virtual:kotlin"; current().title')

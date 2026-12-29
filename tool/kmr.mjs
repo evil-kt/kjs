@@ -3,7 +3,7 @@ import { unzipSync, strFromU8 } from "fflate"
 export const kmrVersion = "0.1.0-kjs.1-SNAPSHOT"
 export const kmrJar = "lib/kjs-kmr.jar"
 export const kmrStamp = "META-INF/kjs-kmr.version"
-export const kmrClass = /^dev\/evilkt\/kmr\/(?:compiler|type|ide)\/[A-Za-z0-9_$-]+\.class$/
+export const kmrClass = /^dev\/evilkt\/kmr\/(?:compiler|type|ide|k2)\/[A-Za-z0-9_$-]+\.class$/
 
 export function checkKmrModel(files) {
   if (strFromU8(files[kmrStamp] ?? new Uint8Array()) !== kmrVersion) throw Error("Incompatible KMR model")
@@ -23,5 +23,6 @@ export function kmrFiles(bytes) {
       throw Error("Unexpected KMR entry: "+path)
   }
   checkKmrModel(files)
+  if (!files["dev/evilkt/kmr/k2/FirSnapshots.class"]) throw Error("Missing KMR K2 bridge")
   return files
 }

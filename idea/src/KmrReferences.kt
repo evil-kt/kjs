@@ -10,8 +10,8 @@ import dev.evilkt.kmr.type.SymbolId
 /** Positions in a declaration snapshot. Never a destination for an editor write. */
 internal data class ExportPart(val key: ExportKey, val token: Span, val role: DeclarationRole)
 
-private fun ExportKey.link() = LinkName(module, "kotlin", listOf(owner).filter(String::isNotEmpty), kind, original)
-internal fun ExportKey.symbol() = link().symbol()
+private fun ExportKey.link() = LinkName(module, "kotlin", listOf(owner).filter(String::isNotEmpty), kind, original, firKey.orEmpty())
+internal fun ExportKey.symbol() = firKey?.let { SymbolId(module,it) } ?: link().symbol()
 
 /**
  * Join a single generation of detached checker facts. Native PSI stays with the
@@ -31,18 +31,21 @@ internal class KmrReferences(
         val occurrences = linkedMapOf<SymbolUsage,MutableList<SourceUse>>()
         val keys = (parts.map { it.key } + uses.map { it.key }).distinct()
         exports = keys.groupBy { it.name }
+        val classes = keys.filter { it.kind=="class" }.groupBy { Triple(it.module,it.kotlin,it.name) }
         val entries = keys.associateWith { key ->
             val link = key.link()
-            val source = link.symbol()
+            val source = key.symbol()
             val owner = key.owner.takeIf(String::isNotEmpty)?.let {
-                val id = LinkName(key.module,"kotlin",emptyList(),"class",it).symbol()
+                val id = classes[Triple(key.module,key.kotlin,it)]?.singleOrNull()?.symbol()
+                    ?: LinkName(key.module,"kotlin",emptyList(),"class",it).symbol()
                 symbols[id] = KSymbol(id,it,"class")
                 id
             }
-            symbols[source] = KSymbol(source,key.original,key.kind,owner)
+            symbols[source] = KSymbol(source,key.declared,key.kind,owner)
             val projected = link.copy(namespace="typescript").symbol()
             symbols[projected] = KSymbol(projected,key.name,key.kind,owner)
-            edges += SymbolRelation(projected,source,RelationKind.PROJECTION,NamingPolicy.FOLLOW)
+            edges += SymbolRelation(projected,source,RelationKind.PROJECTION,
+                if (key.original==key.declared) NamingPolicy.FOLLOW else NamingPolicy.FIXED)
             val binding = BindingId(ExternalId("kjs",key.module,link),"export")
             bindings[binding] = projected
             binding
@@ -69,8 +72,9 @@ internal class KmrReferences(
                 UsageForm.NAVIGATE -> NamingPolicy.FIXED
                 UsageForm.UNCERTAIN -> NamingPolicy.UNKNOWN
             }
-            val usage = SymbolUsage(target,Span(use.file,use.start,use.end),key.name,use.role,policy,
-                if (target == entry) binding else null)
+            val selected = if (target == entry) binding else binding.copy(entry = "projection/"+use.projection)
+            bindings[selected] = target
+            val usage = SymbolUsage(target,Span(use.file,use.start,use.end),key.name,use.role,policy,selected)
             occurrences.getOrPut(usage) { mutableListOf() }.add(use)
         }
         physical = occurrences

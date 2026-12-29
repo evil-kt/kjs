@@ -100,6 +100,7 @@ if (!existsSync(stamp) || !existsSync(jar) || read(stamp) !== key) {
     "-jvm-target", String(info.minRequiredJavaVersion), "-classpath", sdk.join(delimiter),
     ...(installed ? ["-Xfriend-paths="+installedJar] : []), "-d", classes, ...sources])
   if (kmr) for (const [name,data] of Object.entries(kmrFiles(kmr))) {
+    if (name.startsWith("dev/evilkt/kmr/k2/")) continue // CLI compiler ABI, never IDEA's
     const file = join(classes,name)
     mkdirSync(dirname(file),{recursive:true})
     writeFileSync(file,data,{flag:"wx"})

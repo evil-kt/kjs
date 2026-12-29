@@ -8,7 +8,7 @@ import { kmrClass, kmrFiles, kmrJar, kmrStamp, kmrVersion } from "../tool/kmr.mj
 // Build-side only. The published CLI and the IDEA ZIP must work without ~/.m2.
 export function prepareKmr(repo = process.env.KJS_MAVEN_LOCAL ?? join(homedir(),".m2/repository")) {
   const files = {[kmrStamp]:strToU8(kmrVersion)}
-  for (const module of ["type","compiler","ide"]) {
+  for (const module of ["type","compiler","ide","k2"]) {
     const id = "kmr-"+module
     const path = join(repo,"com/evil-kt/kmr",id,kmrVersion,id+"-"+kmrVersion+".jar")
     if (!existsSync(path))

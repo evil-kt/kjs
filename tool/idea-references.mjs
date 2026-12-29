@@ -38,8 +38,13 @@ export const documentAdapters = {".vue":vueDocuments}
 // A session owns the compiler objects. Only real file ranges, digests and
 // exported declaration keys cross into IntelliJ. Do not use TsView IDs as
 // symbol IDs: two independent classes can have identical structural types.
-export function sourceProvider(p, scripts, types, entries, {adapters = documentAdapters,missing = false} = {}) {
+export function sourceProvider(p, scripts, types, entries, {adapters = documentAdapters,missing = false,origins=[]} = {}) {
   const {options:settings,roots} = typeContext(p)
+  const fir = new Map()
+  for (const [file,owner,kind,name,firKey,declared] of origins) {
+    const route = JSON.stringify([p.perFile ? file : null,owner,kind,name])
+    fir.set(route,fir.has(route) ? null : {firKey,declared})
+  }
   const localApis = new Set([p.api,...(p.imports?.entries ?? []).map(entry=>entry.source)].filter(Boolean))
   const base = types ? dirname(types) : p.cache
   const rootDirs = [p.root,join(base,"kt"),...(settings.rootDirs ?? []).filter(dir =>
@@ -188,7 +193,8 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
         const symbol = checker.getSymbolAtLocation(n.name)
         if (symbol) {
           const original = properties.find(r=>r.kotlin===kotlin && r.owner===owner && r.to===name)?.from ?? name
-          const target = {kotlin,owner,name,kind,original}
+          const origin = fir.get(JSON.stringify([kotlin,owner,kind,original]))
+          const target = {kotlin,owner,name,kind,original,...origin}
           targets.set(symbol,target)
           // Multiple accessors, overloads and merged declarations contribute
           // distinct source tokens to the same logical export.

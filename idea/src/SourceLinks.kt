@@ -5,7 +5,7 @@ import dev.evilkt.kmr.compiler.UsageRole
 // Session-local values only. A declaration key is scoped to a target and
 // source module. A projected type ID cannot identify a declaration.
 internal data class ExportKey(val module: String, val kotlin: String?, val owner: String, val name: String, val kind: String,
-                              val original: String = name)
+                              val original: String = name, val firKey: String? = null, val declared: String = original)
 internal enum class UsageForm { DIRECT, DESTRUCTURE, NAVIGATE, UNCERTAIN }
 internal data class SourceUse(
     val key: ExportKey, val file: String, val start: Int, val end: Int, val form: UsageForm,

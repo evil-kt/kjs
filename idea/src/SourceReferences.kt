@@ -214,7 +214,8 @@ internal class SourceReferences(private val project:Project,private val scope:Co
             fun keyOf(d: JsonObject): ExportKey? {
                 val source = d["kotlin"].takeUnless { it.isJsonNull }?.asString
                 if (source != null && source !in sources) return null
-                return ExportKey(module,source,d["owner"].asString,d["name"].asString,d["kind"].asString,d["original"].asString)
+                return ExportKey(module,source,d["owner"].asString,d["name"].asString,d["kind"].asString,
+                    d["original"].asString,d["firKey"]?.asString,d["declared"]?.asString ?: d["original"].asString)
             }
             for (value in result.getAsJsonArray("parts") ?: JsonArray()) {
                 val d = value.asJsonObject
