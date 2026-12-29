@@ -136,9 +136,33 @@ function untyped(value:any) { return value.title }`
   const hits=index.links.filter(x=>x.name==="title")
   assert.deepEqual(hits.map(h=>h.edit),["destructure",...Array(7).fill("direct"),"uncertain"])
   assert.ok(hits.every(h=>h.owner==="Book" && source.slice(h.start,h.end)==="title"))
+  assert.ok(hits.find(h=>h.start===source.indexOf("view.title")+5).projection)
+  assert.equal(hits.filter(h=>h.role==="TYPE").length,2)
   assert.equal(hits.at(-1).start,source.indexOf("value.title")+6)
   assert.ok(index.links.some(x => x.kind==="class" && x.name==="Book" && x.edit==="navigate" &&
     x.start===source.indexOf('Volume, "title"')))
+})
+
+test("KMR keeps merged declaration parts and distinguishes derived, fresh and ambiguous properties",t=>{
+  const {make,put,service}=fixture(t)
+  put(".kjs-idea/Book.export.d.mts",`export interface Book { title: string }
+export interface Book { title: string; pages: number }
+export class Album { get title(): string; set title(value: string) }`)
+  const code=`import type {Book, Album} from "./Book.kt"
+declare const book: Book, preview: Pick<Book,"title">, mixed: Book | Album
+const summary = { title: book.title }
+console.log(preview.title, summary.title, mixed.title)`
+  make("references.ts",code)
+  const result=service().index()
+  const parts=owner=>result.parts.filter(p=>p.owner===owner && p.name==="title")
+  assert.equal(new Set(parts("Book").map(x=>x.start)).size,2)
+  assert.deepEqual(parts("Album").map(x=>x.role),["READ","WRITE"])
+  const where=expr=>result.links.filter(l=>l.start===code.indexOf(expr)+expr.indexOf(".")+1)
+  assert.deepEqual(where("summary.title"),[])
+  assert.ok(where("preview.title")[0].projection)
+  const mixed=where("mixed.title")
+  assert.deepEqual(mixed.map(x=>x.owner).sort(),["Album","Book"])
+  assert.ok(mixed.every(x=>x.edit==="uncertain" && x.projection===mixed[0].projection))
 })
 
 test("Vue template and unsaved JS edits use the same UTF-16 offsets and release stale mappings",t=>{

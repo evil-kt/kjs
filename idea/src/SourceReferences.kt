@@ -1,6 +1,10 @@
 package dev.kjs.query
 
 import com.google.gson.JsonObject
+import dev.evilkt.kmr.compiler.DeclarationRole
+import dev.evilkt.kmr.compiler.UsageRole
+import dev.evilkt.kmr.compiler.Span
+import dev.evilkt.kmr.ide.DocumentVersion
 import dev.kjs.dev.jsEntry
 import dev.kjs.dev.publicJsMember
 import com.google.gson.JsonArray
@@ -191,6 +195,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         event["error"]?.asString?.let { publish(epoch,null,it); return }
         val hashes = mutableMapOf<String,String>()
         val links = linkedSetOf<SourceUse>()
+        val parts = linkedSetOf<ExportPart>()
         val definitions = mutableMapOf<Pair<String,String>,SourceTarget>()
         val problems = mutableMapOf<String,List<String>>()
         for (result in event.getAsJsonArray("results").map { it.asJsonObject }) {
@@ -202,20 +207,29 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                 val path = d["file"].asString
                 if (path in files) hashes[path] = d["digest"].asString
             }
+            fun keyOf(d: JsonObject): ExportKey? {
+                val source = d["kotlin"].takeUnless { it.isJsonNull }?.asString
+                if (source != null && source !in sources) return null
+                return ExportKey(module,source,d["owner"].asString,d["name"].asString,d["kind"].asString,d["original"].asString)
+            }
+            for (value in result.getAsJsonArray("parts") ?: JsonArray()) {
+                val d = value.asJsonObject
+                parts += ExportPart(keyOf(d) ?: continue, Span(d["file"].asString,d["start"].asInt,d["end"].asInt),
+                    DeclarationRole.valueOf(d["role"].asString))
+            }
             for (d in result.getAsJsonArray("links").map { it.asJsonObject }) {
                 val file = d["file"].asString
                 if (file !in hashes) continue
-                val source = d["kotlin"].takeUnless { it.isJsonNull }?.asString
-                if (source != null && source !in sources) continue
-                val key = ExportKey(module,source,d["owner"].asString,d["name"].asString,d["kind"].asString,d["original"].asString)
-                links.add(SourceUse(key,file,d["start"].asInt,d["end"].asInt,UsageForm.valueOf(d["edit"].asString.uppercase())))
+                links.add(SourceUse(keyOf(d) ?: continue,file,d["start"].asInt,d["end"].asInt,
+                    UsageForm.valueOf(d["edit"].asString.uppercase()),d["projection"]?.asString,
+                    d["role"]?.asString?.let(UsageRole::valueOf) ?: UsageRole.REFERENCE))
             }
             for (d in result.getAsJsonArray("navigation").map { it.asJsonObject }) {
                 val file = d["file"].asString
                 if (file in hashes) definitions[d["module"].asString to d["export"].asString] = SourceTarget(file,d["offset"].asInt)
             }
         }
-        publish(epoch,ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems),null)
+        publish(epoch,ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems,parts.toList()),null)
     }
 
     // Decode outside the lock. The final check and publication must be one
@@ -285,7 +299,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         if (hit.form!=UsageForm.DIRECT && hit.form!=UsageForm.DESTRUCTURE) return null
         val target = resolve(hit.key) ?: return null
         if (!isExportedProperty(target) || target.annotation("JsName")!=null || !target.isWritable) return null
-        if (data.byName[hit.key.name].orEmpty().any { it.key==hit.key && it.form==UsageForm.UNCERTAIN }) return null
+        if (data.kmr.usages(hit.key).any { it.form==UsageForm.UNCERTAIN }) return null
         return target
     }
 
@@ -293,9 +307,8 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         val data = current ?: return emptyList()
         if (!isExportedProperty(element)) return emptyList()
         val name = element.exportName() ?: return emptyList()
-        val uses = data.byName[name] ?: return emptyList()
-        val keys = uses.map { it.key }.distinct().filter { it.kind=="property" && resolve(it)==element }
-        return uses.filter { it.key in keys }
+        val keys = data.kmr.keys(name).filter { it.kind=="property" && resolve(it)==element }
+        return keys.flatMap(data.kmr::usages)
     }
 
     fun isExportedProperty(element:KtNamedDeclaration):Boolean {
@@ -322,10 +335,22 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         if (owner!=null && (owner.sourceProperties() + owner.declarations.filterIsInstance<KtNamedFunction>())
                 .any { it!=element && it.exportName()==newName })
             throw IncorrectOperationException("JavaScript property '"+newName+"' already exists in "+owner.name)
+        val documents = mutableMapOf<String,DocumentVersion>()
         for (path in uses.map { it.file }.distinct()) {
             val file = project.psi(path)
             if (file==null || !file.isWritable || digest(file.text)!=data.digests[path])
                 throw IncorrectOperationException("Stale or read-only JavaScript reference in "+path)
+            documents[path] = DocumentVersion(file.modificationStamp,file.text)
+        }
+        try {
+            for (key in uses.map { it.key }.distinct()) {
+                val preview = data.kmr.preview(key,newName,documents) ?: continue
+                preview.verify { path -> project.psi(path)?.let { DocumentVersion(it.modificationStamp,it.text) } }
+            }
+        } catch (e: IllegalArgumentException) {
+            throw IncorrectOperationException(e.message ?: "Ambiguous KMR reference")
+        } catch (e: IllegalStateException) {
+            throw IncorrectOperationException(e.message ?: "Stale KMR reference")
         }
         if (current !== data) throw IncorrectOperationException("kjs references changed. Retry after indexing.")
         for (key in uses.map { it.key }.distinct()) {

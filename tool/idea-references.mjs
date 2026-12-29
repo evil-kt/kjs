@@ -49,7 +49,14 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
   const output = new Map(Object.entries(entries).map(([file,entry])=>
     [join(base,entry.replace(/\.mjs$/,".d.mts")),join(p.root,file)]))
   if (types && !p.perFile) output.set(types,null)
-  let revision = 0
+  let revision = 0, nextProjection = 0
+  // Ephemeral keys for checker-created members. Cached results and newly
+  // scanned documents can coexist; never recycle a key inside this provider.
+  const projections = new WeakMap()
+  function projectionOf(symbol) {
+    if (!projections.has(symbol)) projections.set(symbol,String(++nextProjection))
+    return projections.get(symbol)
+  }
   const mappers = new Map(), files = new Map(), current = new Map(), declarations = new Map()
   const layout = []
   // A property can be renamed and undone before Kotlin is saved. Keep the
@@ -68,7 +75,8 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     declarations.set(file,{text,kotlin,members:members.reverse(),version:0,snapshot:ts.ScriptSnapshot.fromString(text)})
   }
   function propertyDeclaration(n) {
-    return ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n) || ts.isPropertyDeclaration(n)
+    return ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n) || ts.isPropertyDeclaration(n) ||
+      ts.isPropertySignature(n)
   }
   const get = file=>files.get(file) ?? declarations.get(file)
   const disk = new ScriptSnapshots().open()
@@ -169,7 +177,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     const program = service.getProgram()
     const checker = program.getTypeChecker()
     const targets = new Map(), names = new Set()
-    const allLinks = [], allNavigation = [], next = new Map()
+    const allLinks = [], allNavigation = [], parts = [], next = new Map()
     for (const [path,kotlin] of output) {
       const file = program.getSourceFile(path)
       if (!file) { problems.push("Missing Kotlin export declarations: "+path); continue }
@@ -179,12 +187,18 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
         const symbol = checker.getSymbolAtLocation(n.name)
         if (symbol) {
           const original = properties.find(r=>r.kotlin===kotlin && r.owner===owner && r.to===name)?.from ?? name
-          targets.set(symbol,{kotlin,owner,name,kind,original})
+          const target = {kotlin,owner,name,kind,original}
+          targets.set(symbol,target)
+          // Multiple accessors, overloads and merged declarations contribute
+          // distinct source tokens to the same logical export.
+          parts.push({...target,file:path,start:n.name.getStart(file),end:n.name.end,
+            role:ts.isGetAccessorDeclaration(n)?"READ":ts.isSetAccessorDeclaration(n)?"WRITE":
+              ts.isFunctionDeclaration(n)?"CALL":"CONTRIBUTION"})
           names.add(name)
         }
       }
       for (const declaration of file.statements) {
-        if (ts.isClassDeclaration(declaration) && declaration.name) {
+        if ((ts.isClassDeclaration(declaration)||ts.isInterfaceDeclaration(declaration)) && declaration.name) {
           register(declaration,"","class")
           for (const prop of declaration.members) {
             if (propertyDeclaration(prop)) register(prop,declaration.name.text,"property")
@@ -255,7 +269,10 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
           const edit = ambiguous || !range.editable ? "uncertain" :
             (target.kind==="property" && target.name===n.text ? form : "navigate")
           const key = JSON.stringify([doc.file,range.start,range.end,target])
-          links.set(key,{...target,file:doc.file,start:range.start,end:range.end,edit})
+          const derived = origins.length>1 || !(symbol.flags & ts.SymbolFlags.Alias) && symbol!==s
+          links.set(key,{...target,file:doc.file,start:range.start,end:range.end,edit,
+            ...(derived ? {projection:projectionOf(symbol)} : {}),
+            ...(string && ts.isLiteralTypeNode(n.parent) ? {role:"TYPE"} : {})})
         }
       }
       function property(type,n,form) {
@@ -295,7 +312,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       previous = next
       lastRenames = renameKey
     }
-    return {module:p.name,problems,links:allLinks,navigation:allNavigation,
+    return {module:p.name,problems,links:allLinks,navigation:allNavigation,parts,
       documents:[...current.values()].map(({file,digest})=>({file,digest}))}
   }
   return {module:p.name,layout,index,get scanned(){return lastScanned},dispose(){
