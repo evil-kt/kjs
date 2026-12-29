@@ -27,7 +27,7 @@ npx kjs --version
 
 ## 运行示例
 
-需要 Node.js 22.14+ 和 npm，支持 macOS 与 Linux。首次构建会下载并校验 JRE 21、Kotlin 编译器和所需依赖。无需预装 Java、Gradle 或 Webpack。
+需要 Node.js 22.14+ 和 npm，支持 macOS 与 Linux。kjs 默认依次检查 `JAVA_HOME` 和 `PATH` 中的 Java，优先使用本机的 Java 21 或更高版本。两者都不满足要求时，复用缓存或下载锁定的 JRE 21。无需预装 Java、Gradle 或 Webpack。
 
 ```sh
 git clone https://github.com/evil-kt/kjs.git

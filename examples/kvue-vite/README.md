@@ -1,6 +1,6 @@
 # 拾页 · KVUE + Vite
 
-用 Node.js 22.14+ 和 npm 在 macOS 或 Linux 上运行。独立模板的 `vendor/` 内含 kjs 和 KVUE 本地 npm 包。共享版由 kjs 通过项目包管理器自动获取标准库。首次编译需要联网下载 Kotlin 工具链、私有 JRE 21 和 KSP 引擎，无需预装 Java、Kotlin、Gradle、Maven 或 Webpack。
+用 Node.js 22.14+ 和 npm 在 macOS 或 Linux 上运行。独立模板的 `vendor/` 内含 kjs 和 KVUE 本地 npm 包。共享版由 kjs 通过项目包管理器自动获取标准库。首次编译需要准备 Kotlin 工具链和 KSP 引擎。kjs 优先使用本机 Java 21 或更高版本，缺少兼容的 Java 时自动准备托管 JRE。无需预装 Java、Kotlin、Gradle、Maven 或 Webpack。
 
 ```sh
 npm ci

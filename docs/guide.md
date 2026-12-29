@@ -248,7 +248,7 @@ node bin/kjs.mjs check examples/environments --env web
 | `compilerOptions` | 默认 Kotlin 2.5.0、ES2015、ESM、生成声明、关闭源码映射。平台默认值可覆盖这些初值，显式环境设置优先。`version` 也可选 2.4.21。另有 `languageVersion`、`apiVersion`、`optIn`、`freeCompilerArgs`、`target`、`moduleKind`、`main`、`generateDts`、`sourceMap`。插件自身的版本要求仍生效 |
 | `typescript` | `config` 指向 tsconfig 文件，`types` 补充声明，`files` 可指定参与检查的脚本，`api` 暴露本地 TS/JS 模块，`npm` 选择包及具名导出。`fallback` 可选 `typescript`、`error`、`dynamic`，默认 `typescript` |
 | `output` | `type` 可选 `klib`、`library`、`application` 和 `check`。默认 `library`，`application` 默认调用 main。`name` 设置产物名，`dir` 复制发布文件，`check` 只检查 |
-| `runtime` | 默认 `managed`，按锁文件管理 Zulu 21。`system` 使用 `JAVA_HOME` 或 PATH，需要兼容的 Java |
+| `runtime` | 默认 `auto`，依次尝试 `JAVA_HOME`、`PATH` 和托管 JRE。`system` 只使用本机 Java，`managed` 只使用锁定的 Zulu 21 |
 | `libraries` | 兼容额外的 Maven KLIB，使用 `{"group:artifact:version":"64位SHA256"}` 显式锁定 |
 
 运行 `kjs env` 可查看与 IDEA 导入模型共享的解析结果。`kotlin` 列出源文件，`kotlinVersion` 表示编译器版本。旧配置需要删除 `output.stdlib`，支持的 ESM 环境自动共享标准库。
@@ -328,7 +328,7 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 
 ## 构建过程
 
-1. [工具链](../src/toolchain.ts) 按 [toolchain.lock.json](../toolchain.lock.json) 校验 JRE、编译器和按需启用的 KSP 引擎，缺失项从 Maven Central 或 Azul 下载。Kotlin 2.5.0 原生标准库及可选协程包通过项目选定的包管理器获取。应用 KLIB 和插件由 npm 安装。显式添加的 Maven KLIB 仍需提供固定版本和摘要。
+1. [工具链](../src/toolchain.ts) 默认先检查本机 Java 的版本。需要托管 JRE 时按 [toolchain.lock.json](../toolchain.lock.json) 复用缓存或从 Azul 下载并校验。编译器和按需启用的 KSP 引擎从 Maven Central 获取。Kotlin 2.5.0 原生标准库及可选协程包通过项目选定的包管理器获取。应用 KLIB 和插件由 npm 安装。显式添加的 Maven KLIB 仍需提供固定版本和摘要。
 2. [TS 前端](../tool/api.mjs) 提取声明、解析 npm 类型，生成 Kotlin 外部入口。遇到双向依赖，先提取独立声明，链接后再用真实类型执行完整检查。
 3. [KSP](../tool/ksp.mjs) 调用 `KSPJsMain` 处理组件。[独立编译器](stock-compiler.md)在原版 K2 会话内注册 FIR 符号和作用域，调用 JVM 求值器，复杂调用按配置向 TS 6 工作线程请求帮助。单轮 FIR 完成后，[IR 插件](../compiler/fir/LowerJsMembers.kt)将临时属性和方法调用改写为 JS 操作。
 4. Kotlin 后端链接出 ESM 和 `.d.mts`，kjs 根据 [TsType 和泛型签名](../tool/declarations.mjs)补全显式导出的结构类型。TS 检查通过后才替换产物。KVUE 开发构建写入 `.kjs/dev/`，检查和生产构建写入 `.kjs/current/`。组件注册与版本数据只进入开发构建。Vite 解析 Kotlin 导入的 TS 入口，负责浏览器模块、样式、开发服务器和生产产物。
@@ -339,7 +339,7 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 先运行 `kjs env` 检查环境与版本，再运行 `kjs setup --env app` 预取并检查实际依赖。保留这两个入口可以分别检查配置和实际取包，当前不新增 `doctor` 命令。
 
 - CLI 要求 Node.js 22.14 或更高版本。系统完全缺少 Node 时 shell 无法启动 CLI。运行 `node --version` 核对安装，IDEA 可通过 `KJS_NODE` 指定可执行文件。
-- `runtime: "system"` 启动失败时检查 `JAVA_HOME` 和 `java -version`，推荐 JDK 21。也可改回 `managed`。
+- `auto` 和 `system` 先运行 `$JAVA_HOME/bin/java -version`，启动失败、无法识别版本或低于锁文件中 `versions.runtime` 的要求时，再检查 `PATH` 中的 `java`。当前最低版本为 Java 21。两者均不合格时，`system` 报错，`auto` 使用托管 JRE。若希望在开发机与 CI 上固定使用同一版本，可显式配置 `"runtime": "managed"`。
 - Kotlin 2.5.0 最低语言与 API 级别为 2.2，2.4.21 最低为 2.0。优先使用当前编译器的稳定版本。API 级别不得高于语言级别。KSP 与编译器插件按包声明的版本校验，KLIB 还需满足 ABI 要求。
 - 缓存缺失或校验失败时，核对 `KJS_CACHE` 后用同一缓存联网执行 `kjs setup`。镜像拒绝认证时检查包管理器的 `@evil-kt` 作用域和读取权限。不要把认证信息贴入日志。恢复后执行 `kjs compile`，IDEA 中执行 `Tools → Sync kjs Project`。
 
@@ -376,7 +376,7 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 | `npm run test:vite` | 打包 npm 工具，在仓库外安装并构建 KVUE，检查二次缓存及错误处理 |
 | `npm run test:overlay` | 通过真实 Vite 和 WebSocket 检查首次报错、修复、撤销及生产构建失败 |
 | `npm run test:idea:overlay` | 通过 Vite 的文件链接端点，检查无界面 IDEA 中选中的 Kotlin 文件和光标位置 |
-| `KJS_COLD=1 npm run test:vite` | 使用空工具缓存和新 HOME 下载 JRE、Kotlin、KSP。KVUE 从本地 npm 包安装。系统 Java、Gradle、Maven 与 Webpack 都放置失败哨兵 |
+| `KJS_COLD=1 npm run test:vite` | 使用空工具缓存和新 HOME 下载 JRE、Kotlin、KSP。KVUE 从本地 npm 包安装。模拟的系统 Java 17 只允许查询版本，调用它编译或运行 Gradle、Maven、Webpack 都会使测试失败 |
 | `npm run bench:hmr` | 隔离测量开发构建中的文案更新、文件级增量、错误恢复 |
 | `npm run bench:shelf` | [书架对照](../benchmarks/kvue-esm/README.md)，对比按模块与按文件输出的生产体积和增量耗时 |
 | `npm run bench:shelf:live -- file` | 通过浏览器测量写文件到 Vue 回执的时间，换为 `module` 可测按模块输出 |

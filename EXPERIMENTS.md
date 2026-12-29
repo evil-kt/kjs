@@ -4,7 +4,7 @@
 
 ## 运行
 
-使用 Node.js 22.14+、npm 和 JDK 17+。CLI 优先使用 `JAVA_HOME`，否则在 `PATH` 上找 `java`。无需安装 Gradle、Maven 或全局 `tsc`。
+使用 Node.js 22.14+ 和 npm。CLI 默认依次检查 `JAVA_HOME` 和 `PATH` 中的 Java，版本须达到 21。找不到合适的 Java 时自动准备托管 JRE。无需安装 Gradle、Maven 或全局 `tsc`。
 
 ```sh
 npm ci
