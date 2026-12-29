@@ -110,7 +110,7 @@ internal class LiveDeclarations(
                 try {
                     refresh(work)
                 } catch (e:PendingExport) {
-                    if (isCurrent(work)) report(e.message)
+                    failed(work,e.message ?: "Incomplete Kotlin declarations")
                 } catch (e:ProcessCanceledException) {
                     currentCoroutineContext().ensureActive()
                     if (isCurrent(work)) wake.trySend(Unit)
@@ -119,7 +119,7 @@ internal class LiveDeclarations(
                     if (isCurrent(work)) wake.trySend(Unit)
                 } catch (e:Exception) {
                     log.warn("Cannot update TypeScript declarations",e)
-                    if (isCurrent(work)) report("Cannot update TypeScript declarations. Sync the project.")
+                    failed(work,"Cannot update TypeScript declarations. Sync the project.")
                 } finally {
                     slow.cancelAndJoin()
                     if (updating) {
@@ -155,6 +155,7 @@ internal class LiveDeclarations(
 
     @Synchronized fun edited(path:String) {
         if (!hasSource(path)) return
+        owner?.let { references.declarationPending(it,path) }
         revision++
         pending.add(path)
         wake.trySend(Unit)
@@ -172,6 +173,12 @@ internal class LiveDeclarations(
     }
 
     private fun isCurrent(work:Work) = !project.isDisposed && owner===work.child && revision==work.revision
+
+    @Synchronized private fun failed(work: Work, message: String) {
+        if (!isCurrent(work)) return
+        references.declarationFailed(work.child,message)
+        report(message)
+    }
 
     private fun report(message:String?) {
         if (failure==message) return

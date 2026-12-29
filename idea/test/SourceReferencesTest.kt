@@ -461,7 +461,11 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
             } finally { TestDialogManager.setTestDialog(previous) }
         }
         check(docs.mapValues { it.value.text }==expected)
-        check(awaitIndex().uses.count { it.key.name==from && it.key.owner=="Book" }==projectedCount)
+        val restored = awaitIndex()
+        check(restored.uses.count { it.key.name==from && it.key.owner=="Book" }==projectedCount) {
+            "References after undo $to → $from at revision ${restored.revision}: "+
+                restored.uses.groupingBy { it.key.owner+"."+it.key.name }.eachCount()
+        }
     }
 
     // Rename twice without saving. In-place Kotlin editing rolls back a

@@ -65,6 +65,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
     @Volatile private var modules = emptyMap<String,List<String>>()
     @Volatile private var owners = emptyMap<String,String>()
     @Volatile private var drafts = emptyMap<String,String>()
+    @Volatile private var awaitingDeclaration = false
     @Volatile private var projectedFiles = emptySet<String>()
     @Volatile private var snapshot:ReferenceSnapshot? = null
     @Volatile private var ready = false
@@ -87,6 +88,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         modules = emptyMap()
         owners = emptyMap()
         drafts = emptyMap()
+        awaitingDeclaration = false
         projectedFiles = emptySet()
         failure = null
     }
@@ -143,8 +145,22 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         // and refresh reads the final Kotlin names after the write command.
         if (path in files || path in projectedFiles) refresh(180)
     }
+    // During consecutive renames and undo the previous FIR draft may still
+    // name the property differently from every physical consumer. Don't
+    // publish that intermediate join. Keep the in-place renamer's current
+    // snapshot until the first real consumer write invalidates it.
+    @Synchronized fun declarationPending(process: Process, path: String) {
+        if (process === child && tracked.keys.any { it.kotlin==null || it.kotlin==path })
+            awaitingDeclaration = true
+    }
+    @Synchronized fun declarationFailed(process: Process, message: String) {
+        if (process !== child || !awaitingDeclaration) return
+        awaitingDeclaration = false
+        publish(revision.incrementAndGet(),null,message)
+    }
     @Synchronized fun changedDeclarations(process:Process, replacements:Map<String,String>) {
-        if (process !== child || replacements == drafts) return
+        if (process !== child || (!awaitingDeclaration && replacements == drafts)) return
+        awaitingDeclaration = false
         drafts = replacements
         refresh(0)
     }
@@ -183,7 +199,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                     })
                 }
             }
-            if (epoch != revision.get() || child !== target) return@launch
+            if (epoch != revision.get() || child !== target || awaitingDeclaration) return@launch
             try {
                 synchronized(target) {
                     target.outputStream.write((message.toString()+"\n").toByteArray())
@@ -251,7 +267,7 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         fun complete(projected: Set<String>) {
             val index = ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems,parts.toList(),conflicts)
             synchronized(this) {
-                if (process !== child || epoch != revision.get()) return
+                if (process !== child || epoch != revision.get() || awaitingDeclaration) return
                 projectedFiles = projected
                 publish(epoch,index,null)
             }
