@@ -4,10 +4,7 @@
 
 package dev.kjs.query
 
-import dev.evilkt.kmr.compiler.FlowPoint
-import dev.evilkt.kmr.compiler.FlowStore
-import dev.evilkt.kmr.compiler.FlowValue
-import dev.evilkt.kmr.compiler.OriginFlow
+import dev.evilkt.kmr.compiler.*
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.low.level.api.fir.api.getResolutionFacade
 import org.jetbrains.kotlin.analysis.low.level.api.fir.api.resolveToFirSymbol
@@ -23,93 +20,100 @@ import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
 
-/**
- * Read the existing K2 graph while its session is alive. KMR receives only
- * dense point/slot numbers, live control flow edges and detached value facts.
- * A read inside a copied expression keeps its own point in the graph.
- */
-internal class KotlinFlow private constructor(private val graph: ControlFlowGraph?) {
-    val invocations = InvocationFlows(graph)
-    private val nodes = invocations.nodes
-    private val slots = mutableMapOf<FirProperty,Int>()
-    private val reads = mutableMapOf<KtExpression,FlowValue.Read>()
+/** Captures share the lexical slot. Locals declared by a closure get a fresh
+ * slot per invocation, even though K2 shares the declaration and CFG. */
+internal class KotlinFlow private constructor(val invocations: InvocationFlows) {
+    private val slots = mutableMapOf<Pair<CallFrame,FirProperty>,Int>()
+    private val reads = mutableMapOf<ValueSite,FlowValue.Read>()
+    private val writes = mutableMapOf<Pair<CallFrame,KtProperty>,MutableList<ValueSite>>()
 
-    private fun slot(property: FirProperty): Int = slots.getOrPut(property) { slots.size }
+    private fun slot(frame: CallFrame, property: FirProperty): Int {
+        val local = property.source?.psi as? KtProperty
+        val owner = local?.let(frame::ownerOf) ?: frame
+        return slots.getOrPut(owner to property) { slots.size }
+    }
     private fun local(access: FirQualifiedAccessExpression?): FirProperty? {
         val target = (access?.calleeReference as? FirResolvedNamedReference)?.resolvedSymbol?.fir
         return (target as? FirProperty)?.takeIf { it.isLocal && it.delegate == null }
     }
 
     init {
-        for ((index,node) in nodes.withIndex()) if (node is QualifiedAccessNode) {
-            val variable = local(node.fir) ?: continue
-            val source = node.fir.source?.psi as? KtExpression ?: continue
-            reads[source] = FlowValue.Read(slot(variable),index)
+        for (frame in invocations.frames) {
+            val graph = frame.graph ?: continue
+            for ((index,node) in graph.nodes.withIndex()) {
+                if (node.isDead) continue
+                if (node is QualifiedAccessNode) {
+                    val variable = local(node.fir) ?: continue
+                    val source = node.fir.source?.psi as? KtExpression ?: continue
+                    reads[ValueSite(source,frame)] = FlowValue.Read(slot(frame,variable),frame.layout!!.point(index))
+                }
+                if (node is VariableAssignmentNode) {
+                    val variable = local(node.fir.lValue as? FirQualifiedAccessExpression) ?: continue
+                    val declaration = variable.source?.psi as? KtProperty ?: continue
+                    val value = node.fir.rValue.source?.psi as? KtExpression ?: continue
+                    writes.getOrPut(frame.ownerOf(declaration) to declaration) { mutableListOf() }.add(ValueSite(value,frame))
+                }
+            }
         }
     }
 
-    fun read(expression: KtExpression) = reads[expression]
-    fun returns(tail: KtExpression) = graph?.returnValues(tail) ?: emptyList()
+    fun read(site: ValueSite) = reads[site]
+    fun writes(frame: CallFrame, variable: KtProperty) = writes[frame.ownerOf(variable) to variable].orEmpty()
+    fun returns(tail: KtExpression) = invocations.root.graph?.returnValues(tail) ?: emptyList()
 
     fun <T: Any> connect(
-        value: (KtExpression?) -> FlowValue<T>, checkStorage: (String, Set<T>) -> Unit
+        value: (KtExpression?,CallFrame) -> FlowValue<T>, checkStorage: (String, Set<T>) -> Unit
     ): OriginFlow<T> {
-        val order = nodes.withIndex().associate { it.value to it.index }
         val inferred = mutableMapOf<Int,String>()
-        // A write in a closure is not an ordinary predecessor of its caller.
-        // Keep all known candidates but never assume the closure ran exactly once.
+        // Unproved execution order: preserve all candidate writes without
+        // assuming any one of them was applied.
         val captures = mutableMapOf<Int,MutableList<FlowValue<T>>>()
         val nested = ArrayDeque(invocations.deferred)
-        val seen = mutableSetOf<ControlFlowGraph>()
+        val seen = mutableSetOf<Pair<CallFrame,ControlFlowGraph>>()
         while (nested.isNotEmpty()) {
-            val child = nested.removeLast()
-            if (!seen.add(child)) continue
-            nested.addAll(child.subGraphs)
+            val item = nested.removeLast()
+            if (!seen.add(item)) continue
+            val (frame,child) = item
+            for (sub in child.subGraphs) nested.add(frame to sub)
             for (node in child.nodes) if (node is VariableAssignmentNode && !node.isDead) {
                 val target = local(node.fir.lValue as? FirQualifiedAccessExpression) ?: continue
-                val index = slots[target] ?: continue
+                val index = slot(frame,target)
                 captures.getOrPut(index) { mutableListOf(FlowValue.Unknown) }
-                    .add(value(node.fir.rValue.source?.psi as? KtExpression))
+                    .add(value(node.fir.rValue.source?.psi as? KtExpression,frame))
             }
         }
-        val points = nodes.map { node ->
-            val predecessors = invocations.predecessor(node)?.let { listOfNotNull(order[it]) }
-                ?: node.previousNodes.mapNotNull { previous ->
-                val edge = node.edgeFrom(previous).kind
-                if (edge.usedInCfa && !edge.isDead) order[previous] else null
-            }
-            val store = when (node) {
-                is VariableDeclarationExitNode -> {
-                    val property = node.fir
-                    val declaration = property.source?.psi as? KtProperty
-                    if (property.isLocal && declaration != null && property.delegate == null) {
-                        val slot = slot(property)
-                        if (declaration.isVar && declaration.typeReference == null && declaration.initializer != null)
+        val stores = mutableMapOf<Int,FlowStore<T>>()
+        for (frame in invocations.frames) {
+            val graph = frame.graph ?: continue
+            for ((index,node) in graph.nodes.withIndex()) {
+                if (node.isDead) continue
+                val store = when (node) {
+                    is VariableDeclarationExitNode -> {
+                        val property = node.fir
+                        val declaration = property.source?.psi as? KtProperty ?: continue
+                        if (!property.isLocal || property.delegate != null) continue
+                        val slot = slot(frame,property)
+                        if (declaration.isVar && declaration.typeReference==null && declaration.initializer!=null)
                             inferred[slot] = property.name.asString()
-                        FlowStore(slot,value(declaration.initializer))
-                    } else null
-                }
-                is VariableAssignmentNode -> {
-                    val assignment = node.fir
-                    local(assignment.lValue as? FirQualifiedAccessExpression)?.let {
-                        FlowStore(slot(it),value(assignment.rValue.source?.psi as? KtExpression))
+                        FlowStore(slot,value(declaration.initializer,frame))
                     }
+                    is VariableAssignmentNode -> {
+                        val variable = local(node.fir.lValue as? FirQualifiedAccessExpression) ?: continue
+                        FlowStore(slot(frame,variable),value(node.fir.rValue.source?.psi as? KtExpression,frame))
+                    }
+                    else -> continue
                 }
-                else -> null
+                val captured = captures[store.slot]
+                stores[frame.layout!!.point(index)] = if (captured == null) store
+                    else store.copy(value=FlowValue.Choice(captured + store.value))
             }
-            val captured = store?.let { captures[it.slot] }
-            val write = if (store == null || captured == null) store
-                else store.copy(value=FlowValue.Choice(captured + store.value))
-            FlowPoint(predecessors,write)
         }
-        val flow = OriginFlow(points)
-        // A reaching write replaces a value but cannot change the inferred
-        // type of a local. Check the storage contract separately from reads.
+        val flow = OriginFlow(invocations.layout.points(stores))
         if (inferred.isNotEmpty()) {
-            val stores = points.mapNotNull { it.store }.groupBy { it.slot }
+            val bySlot = stores.values.groupBy { it.slot }
             for ((slot,name) in inferred) {
-                val writes = stores.getValue(slot)
-                if (writes.size > 1) checkStorage(name,
+                val writes = bySlot.getValue(slot)
+                if (writes.size > 1 || slot in captures) checkStorage(name,
                     flow.origins(FlowValue.Choice(writes.map { it.value })).candidates)
             }
         }
@@ -118,12 +122,13 @@ internal class KotlinFlow private constructor(private val graph: ControlFlowGrap
 
     companion object {
         context(session: KaSession)
-        fun of(owner: KtNamedFunction?): KotlinFlow {
-            if (owner == null) return KotlinFlow(null)
-            val facade = session.useSiteModule.getResolutionFacade(owner.project)
-            val function = owner.resolveToFirSymbol(facade,FirResolvePhase.BODY_RESOLVE).fir as? FirNamedFunction
-            val graph = function?.controlFlowGraphReference?.controlFlowGraph
-            return KotlinFlow(graph)
+        fun of(owner: KtNamedFunction?, planner: CallbackPlanner): KotlinFlow {
+            val graph = owner?.let {
+                val facade = session.useSiteModule.getResolutionFacade(it.project)
+                val function = it.resolveToFirSymbol(facade,FirResolvePhase.BODY_RESOLVE).fir as? FirNamedFunction
+                function?.controlFlowGraphReference?.controlFlowGraph
+            }
+            return KotlinFlow(InvocationFlows(planner).also { it.build(graph) })
         }
     }
 }

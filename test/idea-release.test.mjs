@@ -15,7 +15,7 @@ const main="dev/kjs/query/"
 function archive(edit=()=>{}) {
   const files={"META-INF/plugin.xml":xml,"META-INF/kjs-typescript.xml":js}
   files[kmrStamp]=strToU8(kmrVersion)
-  for(const name of ["type/KSymbol","compiler/SymbolSnapshot","compiler/OriginFlow","compiler/FlowSummary","ide/SymbolEdits"])
+  for(const name of ["type/KSymbol","compiler/SymbolSnapshot","compiler/OriginFlow","compiler/FlowSummary","compiler/InvocationGraph","ide/SymbolEdits"])
     files["dev/evilkt/kmr/"+name+".class"]=Buffer.from("cafebabe","hex")
   for(const name of ["PackageActivity","ProjectSync","ProjectRegistrar","EditorBridge","IdeaTypeScript"])
     files[main+name+".class"]=Buffer.from("cafebabe","hex")

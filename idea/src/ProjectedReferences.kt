@@ -44,6 +44,7 @@ private class ProjectionReader(
     val sources: Set<String>, val facts: ProjectionFacts
 ) {
     private val byCallee = returns.groupBy { it.source to it.function }
+    val callbacks = CallbackPlanner(sources,facts)
     private val summaries = mutableMapOf<KtNamedFunction, FlowSummary<Members>?>()
 
     // Only summarize source bodies whose result is structurally visible.
@@ -59,7 +60,7 @@ private class ProjectionReader(
         if ((!fn.isTopLevel && !fn.isLocal) || fn.receiverTypeReference != null ||
             fn.valueParameters.any { it.isVarArg }) return null
         val body = fn.bodyExpression ?: return null
-        val scope = Body(fn,KotlinFlow.of(fn))
+        val scope = Body(fn,KotlinFlow.of(fn,callbacks))
         val results = if (fn.hasBlockBody()) {
             val lines = (body as? KtBlockExpression)?.statements.orEmpty()
             if (lines.dropLast(1).any {
@@ -76,31 +77,34 @@ private class ProjectionReader(
     }
 
     inner class Body(private val owner: KtNamedFunction?, val cfg: KotlinFlow) {
-        private val cache = mutableMapOf<KtExpression,Value>()
+        private val cache = mutableMapOf<ValueSite,Value>()
 
         context(_: KaSession)
-        fun connect() = cfg.connect({ source(it) }) { variable, inputs ->
+        fun connect() = cfg.connect({ expr, frame -> source(expr,frame) }) { variable, inputs ->
             facts.storage(owner?.containingFile?.name.orEmpty(),variable,inputs)
         }
 
         context(_: KaSession)
-        fun source(expression: KtExpression?): Value {
+        fun source(expression: KtExpression?, frame: CallFrame = cfg.invocations.root): Value {
             val value = expression?.let(KtPsiUtil::deparenthesize) ?: return FlowValue.Unknown
-            cache[value]?.let { return it }
-            cache[value] = FlowValue.Unknown
-            val result = cfg.invocations.value(value)?.let { paths -> FlowValue.Choice(paths.map { source(it) }) } ?: when (value) {
-                is KtIfExpression -> alternatives(listOf(value.then,value.`else`))
-                is KtWhenExpression -> alternatives(value.entries.map { it.expression })
-                is KtNameReferenceExpression -> cfg.read(value) ?: reference(value)
-                is KtCallExpression -> call(value)
+            val site = ValueSite(value,frame)
+            cache[site]?.let { return it }
+            cache[site] = FlowValue.Unknown
+            val result = frame.values[value]?.let { paths -> FlowValue.Choice(paths.map {
+                if (it == null) FlowValue.Unknown else source(it.expression,it.frame)
+            }) } ?: when (value) {
+                is KtIfExpression -> alternatives(listOf(value.then,value.`else`),frame)
+                is KtWhenExpression -> alternatives(value.entries.map { it.expression },frame)
+                is KtNameReferenceExpression -> cfg.read(site) ?: reference(value,frame)
+                is KtCallExpression -> call(value,frame)
                 else -> FlowValue.Unknown
             }
-            cache[value] = result
+            cache[site] = result
             return result
         }
 
         context(_: KaSession)
-        private fun reference(value: KtNameReferenceExpression): Value {
+        private fun reference(value: KtNameReferenceExpression, frame: CallFrame): Value {
             val symbol = value.resolveToCall()?.singleVariableAccessCall()?.signature?.symbol?.psi
             if (symbol is KtParameter && owner != null) {
                 val index = owner.valueParameters.indexOf(symbol)
@@ -108,20 +112,25 @@ private class ProjectionReader(
             }
             // Captured immutable locals can sit outside this function's CFG.
             val local = symbol as? KtProperty ?: return FlowValue.Unknown
-            if (!local.isLocal || local.isVar || local.hasDelegate() || local.typeReference!=null) return FlowValue.Unknown
-            return source(local.initializer)
+            if (!local.isLocal || local.hasDelegate() || local.typeReference!=null) return FlowValue.Unknown
+            val initial = source(local.initializer,frame.ownerOf(local))
+            if (!local.isVar) return initial
+            // A deferred read has no execution point. Do not mistake
+            // capture time for invocation time.
+            return FlowValue.Choice(listOf(FlowValue.Unknown,initial) +
+                cfg.writes(frame,local).map { source(it.expression,it.frame) })
         }
 
         context(_: KaSession)
-        private fun alternatives(branches: List<KtExpression?>): Value {
+        private fun alternatives(branches: List<KtExpression?>, frame: CallFrame): Value {
             val results = branches.map { if (it is KtBlockExpression) it.statements.lastOrNull() else it }
                 .filterNot { it is KtReturnExpression || it is KtThrowExpression ||
                     it is KtBreakExpression || it is KtContinueExpression }
-            return FlowValue.Choice(results.map { source(it) })
+            return FlowValue.Choice(results.map { source(it,frame) })
         }
 
         context(_: KaSession)
-        private fun call(value: KtCallExpression): Value {
+        private fun call(value: KtCallExpression, frame: CallFrame): Value {
             val resolved = value.resolveToCall()?.singleFunctionCallOrNull() ?: return FlowValue.Unknown
             val target = resolved.signature.symbol.psi as? KtNamedFunction ?: return FlowValue.Unknown
             val bridge = bridges[target.containingFile.virtualFile?.path]
@@ -129,13 +138,13 @@ private class ProjectionReader(
                 val callee = bridge to (target.name ?: return FlowValue.Unknown)
                 byCallee[callee]?.let { return FlowValue.Source(it) }
                 if (callee !in forwarders) return FlowValue.Unknown
-                return source(value.valueArguments.singleOrNull()?.getArgumentExpression())
+                return source(value.valueArguments.singleOrNull()?.getArgumentExpression(),frame)
             }
             val summary = summary(target) ?: return FlowValue.Unknown
             val args = MutableList<Value>(target.valueParameters.size) { FlowValue.Unknown }
             for ((argument, parameter) in resolved.valueArgumentMapping) {
                 val position = target.valueParameters.indexOf(parameter.symbol.psi)
-                if (position in summary.parameters) args[position] = source(argument)
+                if (position in summary.parameters) args[position] = source(argument,frame)
             }
             return summary.bind(args)
         }
@@ -161,13 +170,18 @@ internal fun projectedReferences(
         buildList {
             for ((owner, expressions) in candidates) {
                 ProgressManager.checkCanceled()
-                val scope = reader.Body(owner,KotlinFlow.of(owner))
+                val scope = reader.Body(owner,KotlinFlow.of(owner,reader.callbacks))
                 val flow = scope.connect()
                 for (selector in expressions) {
                     val expression = selector.parent as? KtQualifiedExpression
-                    val receiver = if (expression?.selectorExpression == selector) expression.receiverExpression
-                        else scope.cfg.invocations.receiver(selector) ?: continue
-                    val trace = flow.origins(scope.source(receiver))
+                    // One physical token, possibly many invocations. A rename
+                    // needs the same origin at every one of its call sites.
+                    val receivers = scope.cfg.invocations.contexts(selector).mapNotNull { frame ->
+                        if (expression?.selectorExpression == selector) scope.source(expression.receiverExpression,frame)
+                        else frame.implicit[selector]?.let { scope.source(it.expression,it.frame) }
+                    }
+                    if (receivers.isEmpty()) continue
+                    val trace = flow.origins(FlowValue.Choice(receivers))
                     val name = selector.getReferencedName()
                     val matches = trace.candidates.map { path -> path.filter { it.key.name == name } }
                     val members = matches.flatten()

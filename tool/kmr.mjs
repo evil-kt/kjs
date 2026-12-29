@@ -1,13 +1,13 @@
 import { unzipSync, strFromU8 } from "fflate"
 
-export const kmrVersion = "0.1.0-kjs.3-SNAPSHOT"
+export const kmrVersion = "0.1.0-kjs.4-SNAPSHOT"
 export const kmrJar = "lib/kjs-kmr.jar"
 export const kmrStamp = "META-INF/kjs-kmr.version"
 export const kmrClass = /^dev\/evilkt\/kmr\/(?:compiler|type|ide|k2)\/[A-Za-z0-9_$-]+\.class$/
 
 export function checkKmrModel(files) {
   if (strFromU8(files[kmrStamp] ?? new Uint8Array()) !== kmrVersion) throw Error("Incompatible KMR model")
-  for (const type of ["type/KSymbol", "compiler/SymbolSnapshot", "compiler/OriginFlow", "compiler/FlowSummary", "ide/SymbolEdits"]) {
+  for (const type of ["type/KSymbol", "compiler/SymbolSnapshot", "compiler/OriginFlow", "compiler/FlowSummary", "compiler/InvocationGraph", "ide/SymbolEdits"]) {
     const bytes = files["dev/evilkt/kmr/"+type+".class"]
     if (!bytes || Buffer.from(bytes.subarray(0,4)).toString("hex") !== "cafebabe")
       throw Error("Missing KMR class "+type)
