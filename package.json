@@ -123,6 +123,7 @@
     "test:idea:kmr": "KJS_TEST_KMR=1 npm run test:idea:references",
     "test:idea:flow": "KJS_TEST_FLOW=1 npm run test:idea:kmr",
     "test:idea:calls": "KJS_TEST_CALLS=1 npm run test:idea:flow",
+    "test:idea:higher": "KJS_TEST_HIGHER=1 npm run test:idea:calls",
     "test:idea:live": "npm run build:cli && KJS_TEST_LIVE=1 node scripts/idea.mjs test",
     "test:idea:live:module": "npm run build:cli && KJS_TEST_LIVE=1 KJS_LIVE_MODULE=1 node scripts/idea.mjs test",
     "test:idea:live:save": "npm run build:cli && KJS_TEST_LIVE=1 KJS_LIVE_SAVE=1 node scripts/idea.mjs test",

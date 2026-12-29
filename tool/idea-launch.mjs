@@ -184,6 +184,7 @@ if (mode === "build") {
         cpSync(join(demo,"roundtrip"),join(project,"src"),{recursive:true})
         if (process.env.KJS_TEST_FLOW==="1") cpSync(join(demo,"flow"),join(project,"src"),{recursive:true})
         if (process.env.KJS_TEST_CALLS==="1") cpSync(join(demo,"calls"),join(project,"src"),{recursive:true})
+        if (process.env.KJS_TEST_HIGHER==="1") cpSync(join(demo,"higher"),join(project,"src"),{recursive:true})
       }
       if (environments) {
         const config=join(project,"kotlin.json")

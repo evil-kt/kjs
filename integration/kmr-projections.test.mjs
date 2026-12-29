@@ -25,13 +25,19 @@ class Album(val title: String, val pages: Int)`)
     put("src/"+name,readFileSync(join(sample,"../flow",name),"utf8"))
   for (const name of ["Calls.kt","CallHelpers.kt"])
     put("src/"+name,readFileSync(join(sample,"../calls",name),"utf8"))
+  for (const name of ["Higher.kt","HigherHelpers.kt"])
+    put("src/"+name,readFileSync(join(sample,"../higher",name),"utf8"))
   put("src/TestCalls.kt",`@file:OptIn(ExperimentalJsExport::class)
 package books
 
-@JsExport fun testCalls(flag: Boolean) = calls(Book("B", 1), Album("A", 1), flag)`)
+@JsExport fun testCalls(flag: Boolean) = calls(Book("B", 1), Album("A", 1), flag)
+@JsExport fun testHigher() = higher(Book("B",1), Book("C",2), Album("A",1))`)
   await compileProject(root)
-  const {testCalls} = await import(pathToFileURL(join(root,".kjs/current/books.mjs")))
+  const {testCalls,testHigher} = await import(pathToFileURL(join(root,".kjs/current/books.mjs")))
   for (const flag of [true,false]) assert.equal(testCalls(flag), "BABAABBBBBBB")
+  // Before and after the write, passed/alternate, mapped/another,
+  // captured argument, delayed reads, invoked setter and independent album.
+  assert.equal(testHigher(), ["BB","CC","CA","BA","B","CCC","C","A"].join(""))
   put("src/ReadSummary.kt",good+`
 internal fun invalid(book: Book, album: Album) {
     val result = selectBook(book)
