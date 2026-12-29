@@ -15,9 +15,10 @@ node --test test/idea-references.test.mjs integration/kmr-projections.test.mjs
 npm run test:idea:references
 npm run test:idea:kmr
 npm run test:idea:flow
+npm run test:idea:calls
 ```
 
-[制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.2-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。
+[制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.3-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。
 
 ## Book.title
 
@@ -37,9 +38,18 @@ npm run test:idea:flow
 2. [KotlinFlow](../idea/src/KotlinFlow.kt) 在 IDEA 现有 K2 分析会话中读取函数控制流图。KMR 按每次读取的位置反向查找可达赋值，复制变量保留复制当时的来源。汇合时按原始符号判定是否唯一。
 3. 混合 `Book` 与 `Album` 的路径仍保留候选，禁用无法确定的跨语言改名。如果一个局部 `var` 的推断类型依赖两者具有相同字段名，单独改名会使赋值不兼容。即使各次读取都能单独导航，也应先拆开这个变量。
 
+## 跨文件调用与闭包
+
+`npm run test:idea:calls` 在前一组工程中加入 [CallHelpers.kt](../examples/idea-references/calls/CallHelpers.kt) 和 [Calls.kt](../examples/idea-references/calls/Calls.kt)。调用方只引用 Kotlin 函数。新增 11 处 `Book.title`，合计 34 处。同时检查新文件中的 4 处 `Album.title` 各自跳回 Album，重命名 Book 时保持原样。
+
+- KMR 将辅助函数的返回值归约为具体来源和参数位置。K2 在每个调用点给出实际声明与实参映射，支持命名参数、局部不可变别名、简单分支及嵌套调用。修改辅助函数后，使用该摘要的文件重新分析。
+- [InvocationFlows](../idea/src/InvocationFlows.kt) 使用解析后的标准库符号和 K2 的 `EXACTLY_ONCE` 契约连接闭包的控制流。`let` 和 `run` 取闭包结果，`also` 保留进入闭包前的接收者。作用域内的参数和隐式接收者按对应的函数绑定。
+- 局部无参闭包只有一个已知调用位置且没有其他引用时，按该位置追踪读写。分支合并、提前返回或回调逃逸导致来源无法确定时，禁止基于该位置自动改名。同形赋值冲突单独检查。
+- 连续改名期间，IDE 依据已跟踪的 Kotlin 声明更新类型计划中的索引键和 `keyof` 约束键。未保存的草稿不写回磁盘上的声明。
+
 ## 边界
 
 - Kotlin 2.5.0 的编辑器首次反向声明生成在现有 Kotlin/JS FIR 会话中调用 KMR 的 `FirSnapshots.capture`。临时文件只用于导入。Kotlin 2.4.21 以及缺少 FIR 声明的入口继续使用导出键。CLI 的 K2 适配类不会打入 IDEA 插件。
 - Node 在现有 TS 6 Program 中提取声明部分和派生成员，IDEA 用官方 K2 验证实际调用目标，KMR 负责来源查询与编辑预检。原生 Kotlin 重构处理器执行写入和撤销。
-- 返回 Kotlin 的成员追踪覆盖局部值、简单泛型透传、`if`、`when` 和函数内的直接赋值。暂不提供任意跨函数副作用、复杂泛型变换、动态键或 KLIB 跨包的完整来源追踪。
+- 函数摘要限于当前模块中可检查的顶层或局部 Kotlin 源码函数。递归、虚调用、任意跨函数副作用、复杂泛型变换、动态键和 KLIB 跨包调用尚无完整来源追踪。多个调用点或执行时机不明确的捕获写入保守处理。
 - 此实验不替换 TypeScript 类型求值、Kotlin/JS 后端、常驻编译服务或 Vite HMR。
