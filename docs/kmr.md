@@ -14,9 +14,10 @@ npm run build:cli
 node --test test/idea-references.test.mjs integration/kmr-projections.test.mjs
 npm run test:idea:references
 npm run test:idea:kmr
+npm run test:idea:flow
 ```
 
-[制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.1-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。
+[制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.2-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。
 
 ## Book.title
 
@@ -28,9 +29,17 @@ npm run test:idea:kmr
 
 同时验证类型错误、只读约束、无关同名字段、歧义拒绝、固定外部名、连续改名、撤销、重做和改名后的重新编译。
 
+## 穿过泛型和局部赋值
+
+`npm run test:idea:flow` 将 [flow](../examples/idea-references/flow) 追加到往返示例中。`Book.title` 增加 1 处 TS 类型键和 8 处 Kotlin 读取，共 23 处。打开 [Flow.kt](../examples/idea-references/flow/Flow.kt) 可以对比 `Book` 和 `Album` 的同形投影。
+
+1. K2 和 TS Checker 分别验证被调用的单参数泛型函数是否原样返回该参数。别名和函数名不影响判断。只有签名、返回新对象或改变参数的函数不能证明透传。
+2. [KotlinFlow](../idea/src/KotlinFlow.kt) 在 IDEA 现有 K2 分析会话中读取函数控制流图。KMR 按每次读取的位置反向查找可达赋值，复制变量保留复制当时的来源。汇合时按原始符号判定是否唯一。
+3. 混合 `Book` 与 `Album` 的路径仍保留候选，禁用无法确定的跨语言改名。如果一个局部 `var` 的推断类型依赖两者具有相同字段名，单独改名会使赋值不兼容。即使各次读取都能单独导航，也应先拆开这个变量。
+
 ## 边界
 
 - Kotlin 2.5.0 的编辑器首次反向声明生成在现有 Kotlin/JS FIR 会话中调用 KMR 的 `FirSnapshots.capture`。临时文件只用于导入。Kotlin 2.4.21 以及缺少 FIR 声明的入口继续使用导出键。CLI 的 K2 适配类不会打入 IDEA 插件。
 - Node 在现有 TS 6 Program 中提取声明部分和派生成员，IDEA 用官方 K2 验证实际调用目标，KMR 负责来源查询与编辑预检。原生 Kotlin 重构处理器执行写入和撤销。
-- 返回 Kotlin 的成员追踪目前限定为能证明来源的本地函数、直接调用或未显式标注类型的不可变局部变量。未实现任意控制流、任意泛型键或 KLIB 跨包的全量来源追踪。动态访问不参与自动编辑。
+- 返回 Kotlin 的成员追踪覆盖局部值、简单泛型透传、`if`、`when` 和函数内的直接赋值。暂不提供任意跨函数副作用、复杂泛型变换、动态键或 KLIB 跨包的完整来源追踪。
 - 此实验不替换 TypeScript 类型求值、Kotlin/JS 后端、常驻编译服务或 Vite HMR。
