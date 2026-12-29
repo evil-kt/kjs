@@ -248,10 +248,13 @@ node bin/kjs.mjs check examples/environments --env web
 | `compilerOptions` | 默认 Kotlin 2.5.0、ES2015、ESM、生成声明、关闭源码映射。平台默认值可覆盖这些初值，显式环境设置优先。`version` 也可选 2.4.21。另有 `languageVersion`、`apiVersion`、`optIn`、`freeCompilerArgs`、`target`、`moduleKind`、`main`、`generateDts`、`sourceMap`。插件自身的版本要求仍生效 |
 | `typescript` | `config` 指向 tsconfig 文件，`types` 补充声明，`files` 可指定参与检查的脚本，`api` 暴露本地 TS/JS 模块，`npm` 选择包及具名导出。`fallback` 可选 `typescript`、`error`、`dynamic`，默认 `typescript` |
 | `output` | `type` 可选 `klib`、`library`、`application` 和 `check`。默认 `library`，`application` 默认调用 main。`name` 设置产物名，`dir` 复制发布文件，`check` 只检查 |
-| `runtime` | 默认 `auto`，依次尝试 `JAVA_HOME`、`PATH` 和托管 JRE。`system` 只使用本机 Java，`managed` 只使用锁定的 Zulu 21 |
+| `java` | 固定使用指定的 Java 可执行文件或 JDK/JRE 安装目录。相对路径以声明该字段的配置文件为准。优先于 `runtime` |
+| `runtime` | 未指定 `java` 时默认 `auto`，依次尝试 `JAVA_HOME`、`PATH` 和托管 JRE。`system` 只使用本机 Java，`managed` 只使用锁定的 Zulu 21 |
 | `libraries` | 兼容额外的 Maven KLIB，使用 `{"group:artifact:version":"64位SHA256"}` 显式锁定 |
 
-运行 `kjs env` 可查看与 IDEA 导入模型共享的解析结果。`kotlin` 列出源文件，`kotlinVersion` 表示编译器版本。旧配置需要删除 `output.stdlib`，支持的 ESM 环境自动共享标准库。
+在 `kotlin.json` 的环境中设置 `"java": "./tools/jdk-21"`，kjs 会使用该目录下的 `bin/java`。也可以直接写 `"java": "/opt/jdk-21/bin/java"`。macOS 还支持包含 `Contents/Home` 的 JDK 包目录。每个环境可以指定不同的 Java。指定路径无效、无法启动或版本低于 Java 21 时，`kjs setup` 会报错，不会切换到其他 JVM 或下载托管 JRE。
+
+运行 `kjs env` 可查看与 IDEA 导入模型共享的解析结果。`java` 显示配置路径解析出的绝对路径，查询本身不会执行该文件。`kotlin` 列出源文件，`kotlinVersion` 表示编译器版本。旧配置需要删除 `output.stdlib`，支持的 ESM 环境自动共享标准库。
 
 `dependencies`、`ksp`、`compilerPlugins` 各自独立。省略时扫描全部适用的包，`[]` 禁用该类，非空数组只选列出的包。`compilerPlugins: []` 也关闭内置 TS 调用投影和组件级 HMR。禁用某个库不会自动关闭独立选择的处理器，需自行确保类路径兼容。
 
