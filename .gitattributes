@@ -4,3 +4,4 @@ benchmarks/vue-types/**/*.csv text eol=crlf
 *.tgz binary
 *.jar binary
 *.klib binary
+vendor/kmr/** text eol=lf
