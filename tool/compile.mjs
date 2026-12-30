@@ -156,7 +156,7 @@ function builtinHints() {
   return builtinContracts
 }
 
-export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sources(p).kotlin) {
+export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sources(p).kotlin, processing) {
   const gen = join(work, "bindings")
   mkdirSync(gen)
   api.files = []
@@ -193,7 +193,8 @@ export function prepareInputs(p, api, tools, work, reuse = false, kotlin = sourc
   // classifier/companion pair and a private import of the real JS value.
   let components=[]
   if (tools.processors.length) {
-    if (!reuse) components=processKotlin(p.root, [...kotlin, gen], p.module, work, tools)
+    if (processing) components=processing.run(kotlin,gen)
+    else if (!reuse) components=processKotlin(p.root, [...kotlin, gen], p.module, work, tools)
     else {
       const generated = join(work, "generated")
       cpSync(join(p.output, "generated"), generated, { recursive: true })
