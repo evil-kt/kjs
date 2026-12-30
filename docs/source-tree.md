@@ -38,12 +38,27 @@ fun title(value: String, tag: String = "!"): String = value + tag
 
 ## 实现与出错恢复
 
-- [工作线程](../tool/incremental.mjs) 每轮向编译器传递本环境的 Kotlin 源码和固定的绑定、KSP 输入。JVM 将当前列表和上一轮成功输入比较。新增文件可以参与本轮解析，已删除文件会从本轮可见范围中排除。没有调用方的文件删除时，允许重编文件数为零。
+- [工作线程](../tool/incremental.mjs) 每轮向编译器传递本环境的 Kotlin 源码和绑定及当前有效的 KSP 输出。JVM 将当前列表和上一轮成功输入比较。新增文件可以参与本轮解析，已删除文件会从本轮可见范围中排除。没有调用方的文件删除时，允许重编文件数为零。
 - [SourceAbi.kt](../compiler/dev/SourceAbi.kt) 对照类声明、方法与属性签名。K2 的名字查找记录包含所属包或类型，能够区分不同类的同名成员。新增重载也会让之前查询过该名字的调用方重新选择候选。常见标量推断结果变化时，继续向下游传播。默认参数、成员删除和属性类型变更都有对应的回归测试。
 - [FirWorkspace.kt](../compiler/dev/FirWorkspace.kt) 按路径维护当前有效的 FIR。未修改的声明可复用，旧源码路径从符号提供器和增量数据中移除。[IR 后端](../compiler/dev/Resident.kt) 同步替换类、方法、属性、默认参数和继承符号，防止之后的增量编译重新选中已删除成员。
 - [FileEmitter.kt](../compiler/dev/FileEmitter.kt) 使用 Kotlin 自己的包名和文件名规则生成新 ESM。移动文件但保留声明时，可以复用调用方的 JS 片段重链接。只改目录且输出字节不变时，保留原有 JS。启用源码映射时，文件路径变化也可能更新映射文件。
 - 新增或移除公开的标量 `@JsExport` 函数时，同时更新 JS 实现、导出模块、`.d.mts`、逐文件 `.d.kt.ts` 和 `kt-modules.json`。先检查新的 TypeScript 导入，再发布整批修改。保留旧 TS 导入而移动源文件会得到 `TS2307`，修正调用方即可继续。独立库的 `output.dir` 只清理同一目录下与上次生成内容一致的旧文件。
 - [Vite 插件](../tool/vite.mjs) 使用 `hotUpdate` 处理创建、更新与删除。新建和删除事件有 24 ms 的短等待，以便把同一次移动观察为一个文件集合。移除过期模块的引用，交给 Vite 实际改写的 ESM。仅移动同名组件源码时可更新 Vue 的 `__file`，无需重新挂载。`api.lastBuildStats()` 保留最近一次实际编译的统计，包括 `added`、`removed`、`sourcePaths`、`outputs` 和 `deleted`。
+
+## KSP 生成文件归属
+
+分文件开发工程中，未提供组件 HMR 契约的处理器使用 [KSP 会话](../tool/ksp.mjs)。首次运行向 KSP 提供所有源文件，后续把变化和删除的源文件传给 KSP 自己的增量引擎。它负责依赖传播和恢复未变化的输出。每次运行都清空私有生成目录，避免把已删除输入的产物留给编译器。KSP 使用独立的源绑定，FIR 的二次改写不会反馈给它。
+
+只有 KSP 的来源记录能关联全部 Kotlin 输出时才允许复用。聚合处理器、无来源输出、未知日志格式或与其他 HMR 处理器混用时重新构建。日志仅供判定与统计，不使用日志给出的路径写入磁盘。提供既有 HMR 契约的 KVUE 书架继续走组件更新路径。
+
+[实际处理器测试](../integration/ksp.test.mjs)从本地 npm 包发现一个 [JVM 处理器](../integration/ksp/Generator.kt)。检查 `stats.ksp.owners` 和 `stats.ksp.processed`、生成源码、未动文件的时间戳和最终 JS 的执行结果。KSP 或 Kotlin 失败时，保留最后一次成功的生成文件和应用。工作目录里的缓存可能已经前移，失败后重新建立。
+
+```sh
+npm run build:cli
+KJS_VERIFY_FIR=1 node --test integration/ksp.test.mjs
+```
+
+普通运行中一次单文件编辑只重编 `Book.kt` 和 `BookGenerated.kt`。本机本次用时约 1.4 秒，包含启动独立 KSP JVM。KSP 尚未常驻。开启上述全量对照时不做测速。
 
 ## 复测
 

@@ -180,7 +180,7 @@ check(received == 7)
 | 上游 Kotlin/JS 编译出的 KLIB | 原工具链对照 | 核对标准库替换、inline、继承及成员引用 |
 | kjs 编译出的 KLIB | 验证是否依赖 kjs 专有声明、ABI 或插件 | 验证索引、共享运行时、JS 与 TS 消费 |
 
-同一桥接层通过验证后再研究反向消费。kjs 生成的 KLIB 能否交给传统 Kotlin/JS、公开发布时如何标注变体，分别由 KMP-01、KMP-02 和 REL-01 跟踪。
+[同一份 KLIB 的双向验收](docs/kmp-compatibility.md)已覆盖 Kotlin 2.5.0 的六种组合。原版 KMP 和关闭插件的 kjs 产物可以直接交叉消费。默认 kjs 产物需要在传统 Kotlin/JS 端补齐 `dev.kjs.runtime`。KMP-02 继续验证插件生成的公共契约与身份，REL-01 再决定发布变体。
 
 ## 目前能用到哪里
 
@@ -208,11 +208,11 @@ check(received == 7)
 
 [工作清单](TODO.md#ksymbol-与跨语言语义) · [公共核心的边界](docs/evil-kt-core.md) · [现有 IDEA 来源记录](idea/src/SourceLinks.kt)
 
-`TsType` 回答表达式具有什么类型。`KSymbol` 回答一处引用最终来自哪个逻辑声明、这个名字由谁决定。前者可以复用同形结构，后者必须保留来源。当前目标是[让 KMR 承载 kjs 0.0.7 的完整功能](docs/kmr.md#完整验收)。先验证单运行时下的所有现有入口，保留 Kotlin/JS、TS、Vite 和 IDE 各自的宿主职责。
+`TsType` 回答表达式具有什么类型。`KSymbol` 回答一处引用最终来自哪个逻辑声明、这个名字由谁决定。前者可以复用同形结构，后者必须保留来源。单运行时接入已[按组对照 kjs 0.0.7](docs/kmr.md#本地验收记录)。当前以 [Book.title 的 65 处用法](docs/kmr.md#集合vue-和作用域插槽) 检查声明、类型键、Kotlin 容器、泛型插槽和 Vue 虚拟文档的来源。
 
 | 层次 | 职责 |
 | --- | --- |
-| `KSymbol`、`SymbolId`、`DeclarationId`（计划） | 区分模块、环境、容器、重载及真实声明位置。一次改名事务可跟踪身份，跨构建公开键允许变化 |
+| `KSymbol`、`SymbolId`、`DeclarationId`（已接入单工程） | 区分模块、环境、容器、重载及真实声明位置。一次改名事务可跟踪身份，跨构建公开键允许变化 |
 | `TsSymbol` 与宿主符号 | 对接 TS 的类型、值、命名空间以及 Kotlin FIR / PSI 声明。会话外只交换可序列化的身份、位置、文档版本和关系 |
 | `KotlinBinding` 与 `TsView` | 描述 Kotlin 可见的签名、调用能力、适用上下文和当前表达式的视图。绑定或视图相同不能证明两个声明相同 |
 | 引用与依赖 | 分开记录实际引用、查找过的名字与作用域、依赖的类型契约、生成文件归属。分别判断能否导航、改名、重新分析和热替换 |
@@ -250,7 +250,7 @@ CLI 和 IDEA 使用相同的 FIR 符号生成与作用域规则。`jsinfer` 与 
 
 [工作清单](TODO.md#编译服务与增量更新) · [快照复用](benchmarks/ts-snapshots/README.md) · [源码增量边界](docs/source-tree.md)
 
-目前 Vite 的 FIR 和 IR 可以常驻。计划先推迟 TS 查询工作线程的启动，测量启动时间、重复读取、内存和服务恢复，再决定是否引入可选的 `kjs daemon`。如果引入，CLI、Vite、IDEA 和未来的 VS Code 客户端按需交换分析结果，仍允许单个工程独立编译。
+目前 Vite 的 FIR 和 IR 可以常驻。已有独立声明快照且无需构造 TS Program 时，kjs 在第一次实际查询时启动 TS Worker，同一会话合并相同的并发请求。仍需测量带 TS 工程的启动成本、重复读取和内存，再决定是否引入可选的 `kjs daemon`。
 
 | 持有者 | 可以共享 | 留在本地 |
 | --- | --- | --- |
