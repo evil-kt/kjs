@@ -21,15 +21,17 @@ export async function withInference(header, action, base, context) {
 // The Vite owner survives compiler replacement. Each socket and its .ir
 // sidecar still describe exactly one immutable environment. A failed new
 // compiler cannot change the old compiler's rows, requests or file versions.
-export function inferenceHost() {
+export function inferenceHost({queryTimeoutMs=2500}={}) {
   let worker, sequence=0, closed=false
-  const pending=new Map(), directories=new Set()
+  const pending=new Map(), directories=new Set(), local=new Map()
+  const counters={workers:0,queries:0,joined:0,cancelled:0}
   function connect() {
     if (closed) throw Error("TypeScript inference host is closed")
     if (worker) return worker
     const thread=worker=new Worker(new URL(import.meta.url),{
       execArgv:[],workerData:{kjsInference:true}
     })
+    counters.workers++
     const fail=error=>{
       if (thread!==worker) return
       worker=undefined
@@ -39,6 +41,7 @@ export function inferenceHost() {
     thread.on("error",fail)
     thread.once("exit",code=>fail(Error("TypeScript inference worker stopped: "+code)))
     thread.on("message",({id,value,error})=>{
+      if (thread!==worker) return
       const task=pending.get(id)
       if (!task) return
       pending.delete(id)
@@ -47,37 +50,98 @@ export function inferenceHost() {
     })
     return thread
   }
-  function request(thread,data) {
+  function request(thread,data,signal) {
     const id=++sequence
+    const cancel=()=>{
+      const task=pending.get(id)
+      if (task && pending.delete(id)) task.reject(signal.reason)
+    }
     return new Promise((resolve,reject)=>{
       if (thread!==worker || closed) return reject(Error("TypeScript inference worker is unavailable"))
       pending.set(id,{resolve,reject})
+      signal?.addEventListener("abort",cancel,{once:true})
       try { thread.postMessage({id,...data}) }
       catch(error) { pending.delete(id); reject(error) }
-    })
+    }).finally(()=>signal?.removeEventListener("abort",cancel))
   }
   function remove(dir) {
     if (directories.delete(dir)) rmSync(dir,{force:true,recursive:true})
   }
   return {
+    stats:()=>({...counters}),
     async open(header,base,context) {
-      const thread=connect()
+      if (closed) throw Error("TypeScript inference host is closed")
+      let thread
       const dir=mkdtempSync("/tmp/kjs-")
       directories.add(dir)
       const endpoint=join(dir,"ts.sock")
       const send=(op,data)=>request(thread,{op,endpoint,...data})
       try {
-        const snapshots=await send("open",{header,base,context})
-        return {endpoint,snapshots,versions:()=>send("versions"),async close(){
+        let snapshots=null
+        if (hasLocalPlan(header,context)) {
+          // The JVM reads this snapshot directly. Keep an idle endpoint for
+          // late signatures, but do not create a worker or a checker yet.
+          const seed=structuredClone({header,base,context,endpoint})
+          const active=new Map()
+          const session=await listen(seed,undefined,async (input,client)=>{
+            if (!directories.has(dir)) throw Error("TypeScript inference session closed")
+            const key=JSON.stringify(input)
+            let job=active.get(key)
+            if (job) counters.joined++
+            else {
+              const current=connect()
+              const initialize=thread!==current
+              thread=current
+              counters.queries++
+              const controller=new AbortController()
+              const answer=request(thread,{op:"query",endpoint,input,seed:initialize ? seed : undefined},controller.signal)
+              job={answer,controller,readers:0}
+              active.set(key,job)
+            }
+            // A cancelled editor read must not cancel a CLI reader sharing
+            // the same answer. Retire the request id with its last reader.
+            job.readers++
+            const cancel=()=>{
+              counters.cancelled++
+              if (--job.readers===0 && active.get(key)===job) {
+                active.delete(key)
+                job.controller.abort()
+              }
+            }
+            client.addEventListener("abort",cancel,{once:true})
+            try { return await job.answer }
+            finally {
+              client.removeEventListener("abort",cancel)
+              if (active.get(key)===job) active.delete(key)
+            }
+          },queryTimeoutMs)
+          if (closed) {
+            await session.close()
+            throw Error("TypeScript inference host is closed")
+          }
+          local.set(dir,session)
+        } else {
+          thread=connect()
+          snapshots=await send("open",{header,base,context})
+        }
+        return {endpoint,snapshots,versions:async()=>thread ? send("versions") : [],async close(){
           if (!directories.has(dir)) return
-          try { if (thread===worker && !closed) await send("release") }
+          const session=local.get(dir)
+          local.delete(dir)
+          try {
+            await session?.close()
+            if (thread && thread===worker && !closed) await send("release")
+          }
           finally { remove(dir) }
         }}
       } catch(error) { remove(dir); throw error }
     },
     async close() {
       closed=true
-      try { await worker?.terminate() }
+      try {
+        await Promise.all([worker?.terminate(), ...[...local.values()].map(s=>s.close())])
+        local.clear()
+      }
       finally { for (const dir of directories) remove(dir) }
     }
   }
@@ -102,6 +166,11 @@ if (!isMainThread && workerData?.kjsInference) {
         const session=await listen(request,snapshots)
         sessions.set(endpoint,session)
         value=session.stats()
+      } else if (op==="query") {
+        if (request.seed) sessions.set(endpoint,checkerSession(request.seed,snapshots))
+        const session=sessions.get(endpoint)
+        if (!session) throw Error("Unknown TypeScript inference session")
+        value=session.evaluate(request.input)
       } else {
         const session=sessions.get(endpoint)
         if (!session) throw Error("Unknown TypeScript inference session")
@@ -116,22 +185,43 @@ if (!isMainThread && workerData?.kjsInference) {
   })
 }
 
-async function listen({header,base,context,endpoint},snapshots) {
-  let instance, server
+function hasLocalPlan(header,context) {
+  return !!context?.projectionModule && !header && !context.contracts?.length && !context.roots?.length
+}
+
+function checkerSession({header,base,context},snapshots) {
+  let instance
+  const inference = () => instance ??= createInference(header,base,context,snapshots)
+  return {
+    inference,
+    evaluate(input) {
+      const compiler=inference()
+      return input.op==="plan" ? compiler.contractPlan(input.signature) : checkerCall(compiler,input)
+    },
+    stats:()=>instance?.scripts.stats() ?? null,
+    versions:()=>instance?.scripts.versions() ?? [],
+    close:()=>instance?.dispose()
+  }
+}
+
+async function listen(data,snapshots,query,queryTimeoutMs) {
+  const {header,context,endpoint}=data
+  const checker=checkerSession(data,snapshots)
+  let server
   const clients = new Set()
   async function close() {
     for (const socket of clients) socket.destroy()
     if (server?.listening) await new Promise(resolve=>server.close(resolve))
-    instance?.dispose()
+    checker.close()
   }
   try {
     // A pure KLIB consumer already has every declaration and rule it needs.
     // Leave the TS Program uncreated until an actual miss or an unsaved local
     // @JsSignature needs to be parsed. No producer source paths are reopened.
-    const inference = () => instance ??= createInference(header,base,context,snapshots)
+    const {inference}=checker
     const { environment = "main", fallback = "typescript", contracts = [], projectionModule = "", libraries = [] } = context ?? {}
     const { exactOptionalPropertyTypes = false, noUncheckedIndexedAccess } = context?.options ?? {}
-    const plan = projectionModule && !header && !contracts.length && !context.roots?.length
+    const plan = hasLocalPlan(header,context)
       ? node("plan", version, node("definitions", noUncheckedIndexedAccess ? "unchecked" : ""))
       : inference().plan()
     const imports = Object.entries(context?.imports ?? {}).map(([pkg,alias])=>node("import",pkg,node("alias",alias)))
@@ -144,15 +234,24 @@ async function listen({header,base,context,endpoint},snapshots) {
     writeFileSync(endpoint + ".ir", checksum + "\n" + payload, { mode: 0o600 })
     server = createServer(socket => {
       clients.add(socket)
-      socket.once("close",()=>clients.delete(socket))
-      socket.setTimeout(2500, () => socket.destroy())
+      const client=new AbortController()
+      socket.once("close",()=>{
+        clients.delete(socket)
+        client.abort()
+      })
+      const idle=()=>socket.destroy()
+      socket.setTimeout(2500,idle)
       socket.on("error", () => socket.destroy())
       socket.setEncoding("utf8")
       let request = ""
-      socket.on("data", chunk => {
+      socket.on("data", async function receive(chunk) {
         request += chunk
         if (request.length > 65536) return socket.destroy()
         if (!request.endsWith("\n")) return
+        // One request per connection. Keep reading EOF so that an editor
+        // disconnect is observed while the worker is still computing.
+        socket.off("data",receive)
+        let timer
         try {
           const input = JSON.parse(request)
           if (input.version !== version || input.environment !== environment) throw new Error("Mismatched TS snapshot")
@@ -162,20 +261,22 @@ async function listen({header,base,context,endpoint},snapshots) {
               node("space",context.importLabels?.[input.name]?.[name.replaceAll("`","")] ?? ""))))))
             return
           }
-          const compiler = inference()
-          const result = input.op === "plan" ? compiler.contractPlan(input.signature) : checkerCall(compiler, input)
-          socket.end(encodeTree(result))
+          if (query) {
+            socket.setTimeout(0)
+            timer=setTimeout(()=>{
+              client.abort()
+              if (!socket.destroyed) socket.end(encodeTree(node("failure","TS query timed out")))
+            },queryTimeoutMs)
+          }
+          const result = query ? await query(input,client.signal) : checker.evaluate(input)
+          if (!socket.destroyed && !client.signal.aborted) socket.end(encodeTree(result))
         } catch (e) {
-          socket.end(encodeTree(node("failure", e.message)))
-        }
+          if (!socket.destroyed && !client.signal.aborted) socket.end(encodeTree(node("failure", e.message)))
+        } finally { clearTimeout(timer) }
       })
     })
     server.listen(endpoint)
     await once(server,"listening")
-    return {
-      close,
-      stats:()=>instance?.scripts.stats() ?? null,
-      versions:()=>instance?.scripts.versions() ?? []
-    }
+    return {close,stats:checker.stats,versions:checker.versions}
   } catch(error) { await close(); throw error }
 }
