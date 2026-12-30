@@ -90,7 +90,15 @@ export function fingerprint(project, kotlin, api) {
     ...project.tools.platformLibraries.map(lib=>lib.path), ...project.tools.packages.flatMap(pkg=>pkg.libraries.map(lib=>lib.path)),
     ...typeContext(project).snapshotInputs.filter(file=>!project.configInputs.includes(file))])) {
     add(file)
-    if (existsSync(file)) add(file.endsWith(".klib")?inspectLibrary(file).sha256:readFileSync(file))
+    const dep=api.dependencyTypes?.get(file)
+    if (dep && existsSync(file)) {
+      const text=readFileSync(file,"utf8")
+      // An edit racing with compilation invalidates the old snapshot even
+      // if no second checker has produced a declaration for it yet.
+      if (text===dep.text) { add("TS declaration"); add(dep.types) }
+      else { add("TS source changed"); add(text) }
+    }
+    else if (existsSync(file)) add(file.endsWith(".klib")?inspectLibrary(file).sha256:readFileSync(file))
     else add("<missing>")
   }
   for (const file of ["toolchain.lock.json", "package.json", "lib/kotlin.js", "lib/toolchain.js", "lib/packages.js", "tool/compiler.mjs",

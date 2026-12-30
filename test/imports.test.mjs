@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path"
 import { projectAt, importSources } from "../tool/project.mjs"
 import { kotlinImports, completeImport, importCatalog, npmValues } from "../tool/imports.mjs"
 import { projectApi } from "../tool/api.mjs"
+import { fingerprint } from "../tool/compile.mjs"
 import { createInference } from "../tool/infer.mjs"
 
 test("only Kotlin import directives create requests, retaining original names, source lines and aliases",()=>{
@@ -68,6 +69,38 @@ function fixture(t) {
   put("src/catalog.ts","export interface Item { key:string }; export const total=4; export function item(): Item { return { key:'a' }}")
   return {root,put}
 }
+
+test("TS barrel dependencies watch bodies, hash inferred declarations and keep failed lookups live",t=>{
+  const {root,put}=fixture(t)
+  put("src/Main.kt","import local.public.find\nfun call() = find(1)")
+  put("src/public.ts",'export { item as find } from "./catalog.js"')
+  const item="export function item(i: number) { return i+1 }"
+  put("src/catalog.ts",item)
+  const inspect=()=>{
+    const p=projectAt(root,{dev:true})
+    const {kotlin}=importSources(p)
+    const api=projectApi(p)
+    const key=()=>fingerprint(p,kotlin,api).shared
+    return {api,key,initial:key()}
+  }
+  const path=join(root,"src/catalog.ts")
+  const first=inspect()
+  assert.ok(first.api.inputs.includes(path))
+  assert.match(first.api.dependencyTypes.get(path).types,/item\(i: number\): number/)
+  put("src/catalog.ts",item.replace("+1","+2"))
+  assert.notEqual(first.key(),first.initial) // changed between analysis and publish
+  assert.equal(inspect().initial,first.initial)
+  put("src/catalog.ts",item.replace("i+1","i.toString()"))
+  assert.notEqual(inspect().initial,first.initial)
+  put("src/catalog.ts","export function item(i: number): number\nexport function item(i: string): string\nexport function item(i: any) { return i }")
+  assert.notEqual(inspect().initial,first.initial)
+  put("src/catalog.ts",item.replace("item","other"))
+  assert.throws(inspect,/no exported member|has no exported member/)
+  put("src/catalog.ts",item+"\ndeclare global { interface Window { item: number } }")
+  assert.ok(!inspect().api.dependencyTypes.has(path))
+  put("src/catalog.ts",item)
+  assert.equal(inspect().initial,first.initial)
+})
 
 test("star imports expose types without runtime values and retain the legacy API",t=>{
   const {root,put}=fixture(t)

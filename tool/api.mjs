@@ -114,6 +114,7 @@ export function projectApi(p, previous, { idea = false, watch } = {}) {
     { base: p.src, kotlin: "", header: "", npm: new Map(), inputs: [...tsContext.inputs, ...tsContext.roots],
       context: tsContext, empty: true } :
     generate(p.api ?? join(p.root, "__empty.ts"), p.npm, { vite: true, empty: !p.api,
+      trackTypes:!idea && p.hmr && p.perFile && !p.imports.plugins.length,
       context: tsContext, globals: p.globals, suffix: p.multi ? "/" + p.name : "", sidecar: p.sidecar,
       previous:p.imports.plugins.length ? undefined : previous, modules, idea, watch, plugins:p.imports.plugins,
       kotlin:p.imports.kotlin, usedGlobals:p.imports.globals, owner:(p.manifestData.name ?? "")+"/"+p.module, projection:p.tools.projection })
@@ -168,7 +169,7 @@ function cycleHeader(text,path,boundary,files,aliases,refs,locations) {
   return text
 }
 
-export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals, vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], plugins = [], idea = false, owner = "", projection = true, watch } = {}) {
+export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals, vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], plugins = [], idea = false, owner = "", projection = true, watch, trackTypes=false } = {}) {
   if (!ts.version.startsWith("6.")) throw new Error("Expected TypeScript 6")
   const base = dirname(source)
   const options = { ...(context?.options ?? defaultOptions) }
@@ -241,7 +242,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     // Reuse only the isolated first pass. The worker still fingerprints its
     // dependencies and checks the updated implementation against Kotlin.
     header=cycleHeader(header,source,join(base,"__kjs_boundary__.d.ts"),classNames,aliases,refs)
-    if (!refs.length && !modules.length && previous?.cycle && previous.declaration === header) return previous
+    if (!refs.length && !modules.length && previous?.cycle && !previous.dependencyTypes?.size && previous.declaration === header) return previous
     source = join(base, "__kjs_exports.d.ts")
   }
   host.getSourceFile = (path, ...args) => {
@@ -268,6 +269,20 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     if (entry) throw importError(entry.sites.values().next().value,ts.flattenDiagnosticMessageText(d.messageText," "))
   }
   checkDiagnostics("Invalid TS API", diagnostics)
+  // Keep watching the real implementation and checking it on each edit.
+  // For transitive ES modules the Kotlin compiler consumes the declared
+  // surface. Global augmentation, plugins and third-party packages may
+  // depend on more than that surface, so retain their full fingerprints.
+  const dependencyTypes = new Map()
+  if (trackTypes && context?.root && !options.stripInternal) for (const path of inputs) {
+    if (!path.startsWith(context.root+sep) || path.includes("/node_modules/") || !/\.m?ts$/.test(path)) continue
+    const dep = program.getSourceFile(path)
+    if (!dep || dep.isDeclarationFile || !ts.isExternalModule(dep) || dep.moduleAugmentations?.length) continue
+    let types
+    const result=program.emit(dep,(out,text)=>{ if (/\.d\.m?ts$/.test(out)) types=text },undefined,true)
+    if (types && !result.emitSkipped && !result.diagnostics.length)
+      dependencyTypes.set(path,{text:dep.text,types})
+  }
   const checker = program.getTypeChecker()
   const file = program.getSourceFile(source)
   const exports = checker.getExportsOfModule(checker.getSymbolAtLocation(file))
@@ -438,5 +453,5 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     js: vite ? undefined : js, declaration: originalHeader ?? header, refs, header: [header,...globalHeader,...boundary].join("\n")+"\n",
     npm, base, cycle, cycles, completions, symbols, context: { ...(context ?? {options:defaultOptions}), npm:namespaces, owner, aliases, apiSymbols, declarations, importLabels,
       imports:Object.fromEntries(modules.map(m=>[m.pkg,m.alias])) },
-    inputs: [...new Set([...inputs,...manifests,...(context?.inputs ?? [])])] }
+    dependencyTypes, inputs: [...new Set([...inputs,...manifests,...(context?.inputs ?? [])])] }
 }
