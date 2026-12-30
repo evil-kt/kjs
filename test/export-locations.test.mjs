@@ -17,17 +17,22 @@ function fixture(t) {
   writeFileSync(join(root,"package.json"),JSON.stringify({dependencies:{catalog:"*"}}))
   writeFileSync(join(root,"kotlin.json"),JSON.stringify({platform:"browser"}))
   writeFileSync(join(root,"src/Navigation.kt"),navigationKotlin)
+  writeFileSync(join(root,"src/publication.ts"),"export function printing() { return { publisher: 'press' } }\n")
   function inspect(){
     const api=projectApi(projectAt(root),undefined,{idea:true})
     const targets=Array.from(api.navigation.values()).flat()
-    return {targets,caption:targets.find(t=>t.name==="caption"),files:[...api.navigationInputs]}
+    return {targets,members:[...api.memberNavigation.values()].flat(),caption:targets.find(t=>t.name==="caption"),files:[...api.navigationInputs]}
   }
   return {root,dir,inspect,...setup}
 }
 
 test("npm export navigation follows aliased barrels, retains overloads and uses LF-normalized UTF-16 offsets",t=>{
   const {root,dir,code,inspect}=fixture(t)
-  const {targets,caption,files}=inspect()
+  const {targets,members,caption,files}=inspect()
+  const headline=members.find(m=>m.name==="fetchEntry" && m.member==="headline")
+  assert.equal(headline.source.file,join(dir,"src/author.ts"))
+  assert.equal(headline.source.offset,code.replaceAll("\r\n","\n").indexOf("headline"))
+  assert.equal(members.find(m=>m.name==="details" && m.member==="edition").file,join(dir,"dist/index.d.ts"))
   assert.equal(caption.identifier,"original")
   assert.equal(caption.source.file,join(dir,"src/author.ts"))
   assert.equal(caption.source.offset,code.replaceAll("\r\n","\n").indexOf("original"))

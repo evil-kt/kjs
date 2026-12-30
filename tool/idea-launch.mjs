@@ -185,6 +185,7 @@ if (mode === "build") {
         if (process.env.KJS_TEST_FLOW==="1") cpSync(join(demo,"flow"),join(project,"src"),{recursive:true})
         if (process.env.KJS_TEST_CALLS==="1") cpSync(join(demo,"calls"),join(project,"src"),{recursive:true})
         if (process.env.KJS_TEST_HIGHER==="1") cpSync(join(demo,"higher"),join(project,"src"),{recursive:true})
+        if (process.env.KJS_TEST_CONTAINERS==="1") cpSync(join(demo,"containers"),join(project,"src"),{recursive:true})
       }
       if (environments) {
         const config=join(project,"kotlin.json")
@@ -268,12 +269,21 @@ fun invalid() = choose(false)
         sample.devDependencies["@kjs-example/kvue-editor"]="file:./editor"
       }
       if (references && !live) {
+        if (process.env.KJS_TEST_SLOTS==="1") {
+          cpSync(join(demo,"slots"),join(project,"src"),{recursive:true})
+          cpSync(join(root,"examples/vue-bindings/adapter"),join(project,"adapter"),{recursive:true})
+          const kvue="icecreamqaq-kvue-0.0.2.tgz"
+          cpSync(join(root,"examples/kvue-vite/vendor",kvue),join(project,kvue))
+          sample.dependencies["@icecreamqaq/kvue"]="file:./"+kvue
+          sample.devDependencies["@kjs-example/vue-bindings"]="file:./adapter"
+        }
         const {navigationFixture,navigationKotlin}=await import("../scripts/navigation-fixture.mjs")
         const library=join(temp,"catalog")
         navigationFixture(library)
         invoke("npm",["pack","--silent","--ignore-scripts","--pack-destination",temp],{cwd:library})
         sample.dependencies.catalog="file:../catalog-1.0.0.tgz"
         writeFileSync(join(project,"src/Navigation.kt"),navigationKotlin)
+        writeFileSync(join(project,"src/publication.ts"),"export function printing() { return { publisher: 'press' } }\n")
       }
       if (store) {
         sample.devDependencies.vue = "3.5.44"

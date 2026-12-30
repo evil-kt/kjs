@@ -25,7 +25,8 @@ const groups={
   idea:ide.map(npm),
   packages:[npm("pack:idea:installed"),node("scripts/npm-release.mjs","verify"),node("scripts/idea-release.mjs"),
     tests("integration/preview"),installed({}),installed({KJS_TEST_EDITOR:"1"}),installed({KJS_TEST_LANGUAGE:"1"}),
-    installed({KJS_TEST_REFERENCES:"1",KJS_TEST_KMR:"1",KJS_TEST_FLOW:"1",KJS_TEST_CALLS:"1",KJS_TEST_HIGHER:"1"})]
+    installed({KJS_TEST_REFERENCES:"1",KJS_TEST_KMR:"1",KJS_TEST_FLOW:"1",KJS_TEST_CALLS:"1",KJS_TEST_HIGHER:"1",
+      KJS_TEST_CONTAINERS:"1",KJS_TEST_SLOTS:"1"})]
 }
 const requested=process.argv.slice(2)
 if (requested.length===1 && requested[0]==="--list") {

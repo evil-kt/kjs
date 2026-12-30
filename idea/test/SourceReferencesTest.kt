@@ -43,6 +43,17 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     val flow = File(root,"src/Flow.kt").isFile
     val calls = File(root,"src/Calls.kt").isFile
     val higher = File(root,"src/Higher.kt").isFile
+    val containers = File(root,"src/Containers.kt").isFile
+    val nativeReads = if (containers) listOf("books.first().title","state.value.title","selected.value.title")
+        .map { "NativeReads.kt" to it } else emptyList()
+    val slots = File(root,"src/RowSlots.kt").isFile
+    val slotBooks = if (slots) listOf("books, rowKey = \"title\"","text(it.title)","cell.item.title") else emptyList()
+    val slotAlbums = if (slots) listOf("albums, rowKey = \"title\"","music.title","slot.item.title") else emptyList()
+    val typeKeys = if (slots) listOf("Column<Book, \"title\"", "Book[\"title\"", "keyof Book = \"title\"", "volume, \"title\"") else emptyList()
+    val containerBooks = if (containers) listOf("books.first().title","books[0].title","headOf(books).title",
+        "it.title","keptBooks.last().title","}.first().title","item.title","state.value.title",
+        "selected.value.title","proxy.title","unref(state).title") else emptyList()
+    val containerAlbums = if (containers) listOf("other.value.title","headOf(albums).title","albums.first().title") else emptyList()
     val higherBooks = if (higher) listOf("val shared = { current.title","read().title","read.invoke().title",
         "invokeNow(read).title","forwardMap(a) { value -> identity(value) }.title","copy().title",
         "later().title","wrapped().title","twice(read).title","val changed = current.title") else emptyList()
@@ -61,13 +72,19 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         if (flow) addAll(listOf("Flow.kt","Pass.kt","flow.ts"))
         if (calls) addAll(listOf("Calls.kt","CallHelpers.kt"))
         if (higher) addAll(listOf("Higher.kt","HigherHelpers.kt"))
+        if (containers) add("Containers.kt")
+        if (slots) addAll(listOf("RowSlots.kt","keys.ts"))
     }
-    val projectedCount = (if (roundtrip) 12 else 8) + (if (flow) 1 + bookReads.size else 0) + callBooks.size + higherBooks.size
+    val projected = bookReads.map { "Flow.kt" to it } + callBooks.map { "Calls.kt" to it } +
+        higherBooks.map { "Higher.kt" to it } + containerBooks.map { "Containers.kt" to it } +
+        slotBooks.map { "RowSlots.kt" to it } + typeKeys.map { "keys.ts" to it }
+    val projectedCount = (if (roundtrip) 12 else 8) + (if (flow) 1 else 0) + projected.size
     verifyNpmNavigation(project,root)
     println("[references] mapped ${initial.uses.groupingBy { it.key.owner+"."+it.key.name }.eachCount()} issues=${initial.problems}")
     check(initial.problems.isEmpty())
     val manager = PsiDocumentManager.getInstance(project)
-    val files = (listOf("Book.kt","Reader.kt","catalog.ts","reader.js","BookCard.vue","labels.ts")+extra).associateWith {
+    val files = (listOf("Book.kt","Reader.kt","catalog.ts","reader.js","BookCard.vue","labels.ts")+extra+
+        nativeReads.map { it.first }.distinct()).associateWith {
         val path = File(root,"src/$it")
         val vf = checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByIoFile(path))
         readAction { checkNotNull(PsiManager.getInstance(project).findFile(vf)) }
@@ -98,6 +115,15 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     check(draft.revision > initial.revision)
     val before = docs.mapValues { it.value.text }
     val picks = draft.uses.filter { it.key.owner=="Book" && it.key.name=="title" }
+    if (slots) for (hit in draft.uses.filter { it.file.endsWith("/RowSlots.kt") || it.file.endsWith("/keys.ts") }) {
+        val text=before.getValue(File(hit.file).name)
+        val line=text.take(hit.start).substringAfterLast('\n').trim()
+        println("[slots] $line${hit.key.name} -> ${hit.key.firKey} ${hit.form}")
+    }
+    if (containers) for (hit in draft.uses.filter { it.file.endsWith("/Containers.kt") }) {
+        val line = before.getValue("Containers.kt").take(hit.start).substringAfterLast('\n').trim()
+        println("[containers] $line${hit.key.name} -> ${hit.key.firKey} ${hit.form}")
+    }
     if (higher) for (hit in draft.uses.filter { it.file.endsWith("/Higher.kt") }) {
         val line = before.getValue("Higher.kt").take(hit.start).substringAfterLast('\n').trim()
         println("[higher] $line${hit.key.name} -> ${hit.key.firKey} ${hit.form}")
@@ -221,6 +247,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         println("[flow] ambiguous if/when/stores blocked, strong update and unsaved identity proof recovered")
         if (calls) verifyCallScopes(files.getValue("Calls.kt").virtualFile.path,before,::replace,::blocked)
         if (higher) verifyHigherScopes(files.getValue("Higher.kt").virtualFile.path,before,::replace,::blocked)
+        if (containers) verifyContainerScopes(files.getValue("Containers.kt").virtualFile.path,before,::replace,::blocked)
     }
     withContext(Dispatchers.EDT) {
         WriteCommandAction.runWriteCommandAction(project) {
@@ -263,6 +290,11 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         for (expr in callAlbums) assertOption("Calls.kt",expr,"title","Album.title")
         for (expr in higherBooks) assertOption("Higher.kt",expr,"title","Book.title")
         for (expr in higherAlbums) assertOption("Higher.kt",expr,"title","Album.title")
+        for (expr in containerBooks) assertOption("Containers.kt",expr,"title","Book.title")
+        for (expr in containerAlbums) assertOption("Containers.kt",expr,"title","Album.title")
+        for (expr in slotBooks) assertOption("RowSlots.kt",expr,"title","Book.title")
+        for (expr in slotAlbums) assertOption("RowSlots.kt",expr,"title","Album.title")
+        for (expr in typeKeys) assertOption("keys.ts",expr,"title","Book.title")
         println("[references] name isolation, local symbols, fixed names and caret boundaries passed")
     }
     val found = readAction {
@@ -293,7 +325,8 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
             } finally { EditorFactory.getInstance().releaseEditor(editor) }
         }
         println("[flow] Album navigation and Find Usages isolated ${hits.size} reads")
-        for ((filename,reads) in listOf("Calls.kt" to callAlbums,"Higher.kt" to higherAlbums)) {
+        for ((filename,reads) in listOf("Calls.kt" to callAlbums,"Higher.kt" to higherAlbums,"Containers.kt" to containerAlbums,
+            "RowSlots.kt" to slotAlbums)) {
             if (reads.isEmpty()) continue
             val expected = reads.map { before.getValue(filename).indexOf(it)+it.indexOf("title") }.toSet()
             val actual = readAction {
@@ -320,10 +353,30 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
     if (flow) check(found.count { it=="Flow.kt" }==bookReads.size && found.count { it=="flow.ts" }==1) { found }
     if (calls) check(found.count { it=="Calls.kt" }==callBooks.size) { found }
     if (higher) check(found.count { it=="Higher.kt" }==higherBooks.size) { found }
+    if (containers) check(found.count { it=="Containers.kt" }==containerBooks.size) { found }
+    if (containers) check(found.count { it=="NativeReads.kt" }==nativeReads.size) { found }
+    if (slots) {
+        check(found.count { it=="RowSlots.kt" }==slotBooks.size)
+        check(found.count { it=="keys.ts" }==typeKeys.size)
+        withContext(Dispatchers.EDT) {
+            val doc = docs.getValue("RowSlots.kt")
+            val editor = EditorFactory.getInstance().createEditor(doc,project)
+            try {
+                for ((arg,original) in mapOf("rows" to "rows","rowKey" to "rowKey","slotCell" to "cell","onSelect" to "select")) {
+                    val at = doc.text.indexOf("$arg =").also { check(it>=0) }
+                    val targets=GotoDeclarationAction.findAllTargetElements(project,editor,at+1).orEmpty()
+                    println("[slots] $arg → "+targets.map { "${it.containingFile.name}@${it.textOffset}:${it.text.take(22)}" })
+                    check(targets.any { it.containingFile.name=="Records.vue" && it.text==original }) {
+                        "Missing $arg origin: "+draft.navigation.filter { it.key.path.endsWith("/RowSlots.kt") }
+                    }
+                    check(draft.at(files.getValue("RowSlots.kt").virtualFile.path,at)==null)
+                }
+            } finally { EditorFactory.getInstance().releaseEditor(editor) }
+        }
+    }
     withContext(Dispatchers.EDT) {
         val more = if (roundtrip) listOf("ReadSummary.kt" to "summary.title","SummaryCard.vue" to "summary.title") else emptyList()
-        val projected = bookReads.map { "Flow.kt" to it } + callBooks.map { "Calls.kt" to it } + higherBooks.map { "Higher.kt" to it }
-        for ((name,pattern) in listOf("catalog.ts" to "preview.title","reader.js" to "book.title","BookCard.vue" to "book.title","Book.kt" to "decorate(title)") + more + projected) {
+        for ((name,pattern) in listOf("catalog.ts" to "preview.title","reader.js" to "book.title","BookCard.vue" to "book.title","Book.kt" to "decorate(title)") + more + projected + nativeReads) {
             val doc = docs.getValue(name)
             val editor = EditorFactory.getInstance().createEditor(doc,project)
             try {
@@ -353,6 +406,24 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         manager.commitAllDocuments()
     }
     val after = docs.mapValues { it.value.text }
+    if (containers) {
+        val expected = nativeReads.fold(before.getValue("NativeReads.kt")) { text, (_,expr) ->
+            text.replace(expr,expr.replace(".title",".displayName"))
+        }
+        check(after.getValue("NativeReads.kt")==expected) { after.getValue("NativeReads.kt") }
+    }
+    if (slots) for ((filename,patterns) in listOf("RowSlots.kt" to slotBooks,"keys.ts" to typeKeys)) {
+        val expected = patterns.fold(before.getValue(filename)) { text, expr ->
+            text.replace(expr,expr.replace("title","displayName"))
+        }
+        check(after.getValue(filename)==expected) { after.getValue(filename) }
+    }
+    if (containers) {
+        val expected = containerBooks.fold(before.getValue("Containers.kt")) { text, expr ->
+            text.replace(expr,expr.replace(".title",".displayName"))
+        }
+        check(after.getValue("Containers.kt")==expected) { after.getValue("Containers.kt") }
+    }
     if (higher) {
         val expected = higherBooks.fold(before.getValue("Higher.kt")) { text, expr ->
             text.replace(expr,expr.replace("title","displayName"))
@@ -461,7 +532,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
                     options
                 }
                 println("[references] $name $expr at $psiAtCaret candidates "+candidates.map { it.presentableText })
-                val option = if (file is KtFile && name !in setOf("ReadSummary.kt","Flow.kt","Calls.kt","Higher.kt")) candidates.single()
+                val option = if (file is KtFile && name !in setOf("ReadSummary.kt","Flow.kt","Calls.kt","Higher.kt","Containers.kt","RowSlots.kt")) candidates.single()
                     else candidates.single { it.presentableText=="Rename Kotlin property 'Book.$from'" }
                 var dialogs = 0
                 UiInterceptors.registerPossible(lifetime,
@@ -549,7 +620,7 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
         "BookCard.vue" to "props.book.title", "BookCard.vue" to "{{ book.title",
         "catalog.ts" to "book[\"title\"]", "catalog.ts" to "Volume, \"title\"",
         "catalog.ts" to "{ title }", "catalog.ts" to "book.title", "Book.kt" to "val title", "Reader.kt" to "book.title"
-    ) + back + bookReads.map { "Flow.kt" to it } + callBooks.map { "Calls.kt" to it } + higherBooks.map { "Higher.kt" to it }) {
+    ) + back + projected + nativeReads) {
         renameFrom(name,expr,"title","displayName",after)
         undoRename("displayName","title",before)
         println("[references] $name $expr → Kotlin and all consumers, undo passed")
@@ -574,7 +645,7 @@ private suspend fun verifyNpmNavigation(project:Project, root:File) {
         val editor=EditorFactory.getInstance().createEditor(doc,project)
         try {
             fun checkTargets(needle:String,destination:String,identifier:String,count:Int=1) {
-                val at=doc.text.indexOf(needle).also { check(it>=0) }+1
+                val at=doc.text.indexOf(needle).also { check(it>=0) }+if (needle.startsWith(".")) 2 else 1
                 val targets=GotoDeclarationAction.findAllTargetElements(project,editor,at).orEmpty()
                 val found=targets.filter { it.containingFile.name==destination && it.text==identifier }
                 println("[references] $needle → "+targets.map { "${it.containingFile.name}@${it.textOffset}:${it.text.take(28)}" })
@@ -584,6 +655,9 @@ private suspend fun verifyNpmNavigation(project:Project, root:File) {
             checkTargets("bookTitle(\"Kotlin","author.ts","original")
             checkTargets("version()","index.d.ts","version")
             checkTargets("choice(\"sample","index.d.ts","choice",2)
+            checkTargets(".headline","author.ts","headline")
+            checkTargets(".edition","index.d.ts","edition")
+            checkTargets(".publisher","publication.ts","publisher")
         } finally { EditorFactory.getInstance().releaseEditor(editor) }
     }
 }
