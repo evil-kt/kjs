@@ -158,10 +158,12 @@ card(book = findBook(2.0), onSelect = { book -> selected = book.title })
 
 ## 常用命令
 
-在仓库根目录运行。
+在仓库根目录运行。开发版 CLI 和 IDEA 插件直接编译[仓内的 KMR 源码](docs/kmr.md#从源码构建-kmr)，无需 Gradle 或 Maven Local。联调时可通过 `KMR_HOME` 选择本地 KMR 工作树。
 
 | 命令 | 用途 |
 | --- | --- |
+| `npm run build:cli` | 构建 CLI 和锁定版本的 KMR 模型 |
+| `npm run build:idea` | 使用本机 IDEA 2026.3 构建独立插件 ZIP |
 | `npm run build` | 构建书架到 `examples/kvue-vite/dist/` |
 | `npm run demo:store` | 运行 Kotlin 列表和 TypeScript BookStore |
 | `npm run demo:coroutines` / `npm run idea:coroutines` | 运行或在 IDEA 中打开异步书架 |

@@ -1,6 +1,6 @@
 # 在 TypeScript 中使用 Kotlin 草稿并跨语言重命名
 
-实验分支的 [KMR 接入说明](../../docs/kmr.md) 包含 Maven Local 准备步骤。完成后用 `npm run test:idea:kmr` 验证 `Book.title` 经 TS 的 `Pick` 返回 Kotlin 并进入 Vue 的 14 处引用。下面的原始示例保留 10 处引用，作为对照。
+kjs 从[仓内的 KMR 源码](../../docs/kmr.md#从源码构建-kmr)构建语言模型。在仓库根目录用 `npm run test:idea:kmr` 验证 `Book.title` 经 TS 的 `Pick` 返回 Kotlin 并进入 Vue 的 14 处引用。下面的原始示例保留 10 处引用，作为对照。
 
 运行 `npm run test:idea:flow` 可进一步验证 [泛型与赋值示例](flow/Flow.kt) 中的 23 处引用，包括同源分支、覆盖赋值、提前返回和同名属性隔离。
 

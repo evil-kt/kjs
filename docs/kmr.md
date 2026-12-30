@@ -38,13 +38,14 @@
 
 ## 本地复验
 
-KMR 使用 `experiment/kjs-0.0.8` 工作树，kjs 使用 `experiment/kmr-0.0.8`。以下命令假定两个目录相邻。准备 JDK 21、Node.js 24 和 IntelliJ IDEA 2026.3。
+单独检出 kjs 即可构建。以下示例使用 Node.js 24 和 Java 21。kjs 优先使用可用的本机 Java，也能下载锁定的运行时。构建和测试插件还需要 IntelliJ IDEA 2026.3，可用 `IDEA_HOME` 指定安装目录。无需 Gradle、Maven Local 或相邻的 KMR 仓库。
 
 ```sh
-# 在 kjs 目录
-(cd ../kmr-kjs && ./gradlew build publishToMavenLocal)
 npm ci --ignore-scripts
 npm run build:cli
+node --test --test-concurrency=1 test/kmr-sources.test.mjs integration/kmr-source-build.test.mjs integration/kmr-host.test.mjs
+npm run build:idea
+node scripts/idea-release.mjs
 
 # 以下命令只复验符号追踪子集
 node --test test/idea-references.test.mjs integration/kmr-projections.test.mjs
@@ -57,7 +58,37 @@ npm run test:idea:containers
 npm run test:idea:slots
 ```
 
-[制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.5-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。干净的构建机需要先准备这四个构件。
+### 从源码构建 KMR
+
+[选取脚本](../scripts/kmr-sources.mjs)从 KMR 工作树选取公共源码及两个 JVM 文件。仓内的 [源码快照](../vendor/kmr) 采用上游目录结构，保留 Apache 2.0 许可证。版本和 SHA-256 见[锁文件](../vendor/kmr/kmr.lock.json)。该快照取自本地开发中的 KMR，复现依据为源码内容摘要。
+
+| 输入 | 用途 |
+| --- | --- |
+| `type`、`model`、`analysis` | 类型、声明、调用与前端数据 |
+| `flow`、`lookup`、`symbols`、`projection`、`session`、`sync`、`editing` | 来源、查找、投影、缓存和编辑预览 |
+| `JvmMonitor.kt` | 为公共同步接口提供 JVM 的 `actual` 实现 |
+| `FirSnapshots.kt` | 在 CLI 执行编辑器导入时从官方 K2 会话获取声明。IDEA 插件 ZIP 排除这部分 |
+
+[构建脚本](../scripts/prepare-kmr.mjs)调用 [kjs 锁定的编译器](../toolchain.lock.json)，用 `K2JVMCompiler` 同时编译公共源码与 JVM 适配层，生成 `lib/kjs-kmr.jar`。首次构建可能从 Maven Central 下载 Kotlin 编译器依赖，缓存可通过 `KJS_CACHE` 指定。缓存齐备后可设置 `KJS_OFFLINE=1`。源码、构建脚本、工具链锁或 JAR 内容改变时重新编译。
+
+CLI 归档包含编译后的 KMR。IDEA 插件从同一产物提取公共模型和编辑能力。两者均记录源码摘要，制包验收时与选中的源码比对。应用工程无需访问 KMR 源码。用 `npm run test:idea:installed` 对独立安装的 CLI 和插件做书架验收。
+
+### 本地联调与更新快照
+
+设置 `KMR_HOME` 后，构建直接读取指定工作树中已保存的 Kotlin 源码，包括未提交的变更。只使用可信的本地目录。该选项不改写仓内快照。取消设置后，再次构建会按锁文件恢复默认版本。
+
+```sh
+KMR_HOME=../kmr npm run build:cli
+KMR_HOME=../kmr npm run test:idea:slots
+```
+
+确认需要升级仓内快照后，显式同步并审查变更。上游新增源码单元或移动目录时同步调整选取脚本。版本变化时更新 [kmrVersion](../tool/kmr.mjs)。
+
+```sh
+npm run sync:kmr -- ../kmr
+git status --short -- vendor/kmr
+npm run build:cli
+```
 
 ## Book.title
 
