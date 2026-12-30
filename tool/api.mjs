@@ -6,7 +6,7 @@ import { typeContext, valueBinding, runtimeTargets, kotlinResolution } from "./t
 import { importSources } from "./project.mjs"
 import { importError, runtimeExport, kotlinClasses } from "./imports.mjs"
 import { importable, tsSymbol, symbolLines, symbolSpaces, symbolLabel, editorAlias } from "./symbols.mjs"
-import { exportLocations, isolatedLocations } from "./export-locations.mjs"
+import { exportLocations, isolatedLocations, resultLocations } from "./export-locations.mjs"
 import { callHints } from "./call-hints.mjs"
 import { bindModules, bindNpmExport } from "./bindings.mjs"
 
@@ -300,7 +300,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
       firBindings.set(file,render(id,pkg,label,lines.map(line=>aliasesForCompiler.get(line) ?? line)))
     return render(id,pkg,label,lines)
   }
-  const navigation=new Map(), navigationInputs=new Set()
+  const navigation=new Map(), navigationInputs=new Set(), memberNavigation=new Map()
   const locations=idea && exportLocations(navigationInputs,mappings)
   function useNamedBinding(s,selected=false) {
     if (!projection || !owner || !importable(checker,s)) return false
@@ -383,6 +383,13 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
           const targets=locations(checker,symbol)
           if (!navigation.has(alias)) navigation.set(alias,[])
           for (const target of targets) navigation.get(alias).push({name,...target})
+          if (!route.source && entry.exports) {
+            const available=resultLocations(program,checker,symbol,locations)
+            if (available.length) {
+              if (!memberNavigation.has(alias)) memberNavigation.set(alias,[])
+              for (const point of available) memberNavigation.get(alias).push({name,...point})
+            }
+          }
           const items=callHints(checker,symbol,kotlin)
           if (items.length) hints[route.pkg+"."+name]=items
         }
@@ -426,7 +433,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     checkDiagnostics("TS emit failed", emitted.diagnostics)
   }
   if (!header) throw new Error("Missing declaration file for " + source)
-  return { kotlin, ambient, hints, typeNames, ...(idea ? {navigation,navigationInputs,editorBindings} : {}),
+  return { kotlin, ambient, hints, typeNames, ...(idea ? {navigation,memberNavigation,navigationInputs,editorBindings} : {}),
     firBindings,
     js: vite ? undefined : js, declaration: originalHeader ?? header, refs, header: [header,...globalHeader,...boundary].join("\n")+"\n",
     npm, base, cycle, cycles, completions, symbols, context: { ...(context ?? {options:defaultOptions}), npm:namespaces, owner, aliases, apiSymbols, declarations, importLabels,

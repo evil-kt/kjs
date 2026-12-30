@@ -11,6 +11,7 @@ import { provision } from "../lib/toolchain.js"
 import { suspendLambdaExports } from "../lib/kotlin.js"
 import { projectApi } from "./api.mjs"
 import { importCatalog, npmValues } from "./imports.mjs"
+import { bindingLocations } from "./bindings.mjs"
 import { prepareInputs, publish, compileEnvironment } from "./compile.mjs"
 import { compileWithInference } from "./compiler.mjs"
 import { environmentsAt, selectProject, importSources, environmentSettings, isGenerated } from "./project.mjs"
@@ -166,7 +167,9 @@ export async function openIdeaProject(root, send, additions, messages) {
         const targets=api.navigation?.get(e.alias) ?? symbols.map(s=>({name:s.export,...s.source}))
         const file = e.source ?? targets[0]?.file
         if (!file) return []
-        return [{generated:join(output,sub,"kotlin/bindings/Npm_"+e.alias+".kt"),file,targets}]
+        const runtime = e.source ? undefined : e.module ?? p.npm[e.alias]?.package
+        const members = [...api.memberNavigation?.get(e.alias) ?? [],...symbols.flatMap(bindingLocations)]
+        return [{generated:join(output,sub,"kotlin/bindings/Npm_"+e.alias+".kt"),file,targets,runtime,members}]
       })
       if (p.api) bridges.push({generated:join(output,sub,"kotlin/bindings/Local.kt"),file:p.api})
       const consumers = reverse || bridges.length ? candidates : []

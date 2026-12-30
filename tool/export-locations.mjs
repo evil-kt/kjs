@@ -130,3 +130,26 @@ export function exportLocations(inputs=new Set(),isolated) {
     }).filter(Boolean)
   }
 }
+
+// Direct members of the selected return type, not every reachable type in
+// the package. Keep overload targets distinct and leave built-in prototypes
+// and synthetic members to the language service.
+export function resultLocations(program,checker,exported,locations) {
+  const symbol=exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported
+  if (!symbol.valueDeclaration) return []
+  const output=[]
+  for (const signature of checker.getTypeOfSymbolAtLocation(symbol,symbol.valueDeclaration).getCallSignatures()) {
+    const type=checker.getNonNullableType(signature.getReturnType())
+    if (!(type.flags & ts.TypeFlags.Object) || checker.isArrayType(type)) continue
+    for (const member of type.getProperties()) {
+      for (const root of checker.getRootSymbols(member)) {
+        if (root.name!==member.name || !root.declarations?.some(d=>d.name && ts.isIdentifier(d.name) &&
+            !program.isSourceFileDefaultLibrary(d.getSourceFile()))) continue
+        for (const point of locations(checker,root)) {
+          if (point.identifier===member.name) output.push({member:member.name,...point})
+        }
+      }
+    }
+  }
+  return output
+}

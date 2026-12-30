@@ -26,7 +26,14 @@ export interface TsSymbol {
   readonly valueType?: TsType
   readonly metadata?: Readonly<Record<string,unknown>>
 }
-export interface BindingParameter { name: string, type: TsType, optional?: boolean, key?: string }
+export interface BindingParameter {
+  name: string
+  type: TsType
+  optional?: boolean
+  key?: string
+  /** Navigation-only UTF-16 token in BindingContext.source. Never enters the runtime contract. */
+  source?: {offset: number, identifier: string}
+}
 /** Optional Kotlin-only surface for a claimed value. No adapter code is accepted from a KLIB.
  * Declarations share a package with other contributions from this plugin and module.
  * The trailing parameter always follows ordinary parameters, including optional callbacks. */

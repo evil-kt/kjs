@@ -60,6 +60,10 @@ export function resolveBindingSource(p,plugins,specifier,resolved) {
 // Keep source, entry points and plugin policy local to this invocation. A producer
 // only contributes the ordinary portable invoke contract to a KLIB.
 const projections = new WeakMap()
+const parameterSites = new WeakMap()
+export function bindingLocations(symbol) {
+  return parameterSites.get(symbol) ?? []
+}
 
 // DSL scopes are data in the local lowering table. Neither the adapters nor
 // their symbols are restored from arbitrary producer KLIBs.
@@ -155,7 +159,7 @@ function projection(plugin,symbol) {
     operations:new Map()}
 }
 
-function invocation(plugin, request, dsl) {
+function invocation(plugin, request, dsl, locate) {
   const rule = Object.hasOwn(plugin.lowerings ?? {},request.operation) && plugin.lowerings[request.operation]
   if (!rule) throw Error("Unknown lowering "+plugin.name+"."+request.operation)
   const generics=(request.generics ?? []).map(({name,bound})=>node("generic",name,...(bound?[bound]:[])))
@@ -210,7 +214,8 @@ function invocation(plugin, request, dsl) {
     if (dsl.trailing) parameters.push(dsl.trailing)
     dsl.operations.set(operation,node("lowering",operation,node("adapter",dsl.adapter,...writes),...callbacks(rule)))
   }
-  const params = parameters.map(({name,type,optional,key})=>{
+  const params = parameters.map(({name,type,optional,key,source})=>{
+    if (source) locate(operation,name,source)
     if (key!==undefined && key!==name) keys.push(node("key",name,node("property",key)))
     if (typeof name!=="string" || !identifier.test(name) || !Array.isArray(type)) throw Error("Invalid invoke parameter "+name)
     return node(optional?"optional":"required",name,type)
@@ -276,6 +281,13 @@ function bindValue(plugins,descriptor,loaded,ctx,owner) {
   let symbol = {...loaded,...descriptor}
   for (const plugin of plugins) symbol = sync(plugin.transform?.(symbol,ctx),"transform") ?? symbol
   const invocations = []
+  const sites = []
+  function locate(operation,member,{offset,identifier}) {
+    if (!Number.isSafeInteger(offset) || offset<0 || typeof identifier!=="string" || !identifier ||
+        !ctx.source.startsWith(identifier,offset)) throw Error("Invalid parameter source for "+member)
+    const start=ctx.source.slice(0,offset).replace(/\r\n?/g,"\n").length
+    sites.push({name:descriptor.export,operation,member,file:ctx.file,identifier,offset:start})
+  }
   let exclusive=false
   const projected=[]
   for (const plugin of plugins) {
@@ -287,9 +299,9 @@ function bindValue(plugins,descriptor,loaded,ctx,owner) {
       // Legacy providers claim exclusive ownership. Cooperating providers
       // offer candidates for normal K2 overload resolution.
       exclusive=true
-      invocations.push(invocation(plugin,binding.invoke,dsl))
+      invocations.push(invocation(plugin,binding.invoke,dsl,locate))
     }
-    for (const request of binding?.overloads ?? []) invocations.push(invocation(plugin,request,dsl))
+    for (const request of binding?.overloads ?? []) invocations.push(invocation(plugin,request,dsl,locate))
   }
   if (invocations.length>1 && exclusive) throw Error("Ambiguous invoke for "+origin+": "+invocations.map(i=>i[1]).join(", "))
   const signatures = invocations.map(t=>JSON.stringify(t.slice(4).filter(p=>p[0]!=="keys")))
@@ -303,6 +315,7 @@ function bindValue(plugins,descriptor,loaded,ctx,owner) {
   const view = "row_"+digest([owner,row,invocations])
   const result={...symbol,...descriptor,view,valueType:row,value:{kind:"plugin",view,containers:[]},bindings:invocations}
   if(projected.length) projections.set(result,projected)
+  if(sites.length) parameterSites.set(result,sites)
   return result
 }
 
