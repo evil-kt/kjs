@@ -12,7 +12,7 @@
 | `integration` | 常规编译和检查、JS/TS 双向导入、声明、KLIB、插件与 DSL、协程、原生集合、运行时、安装、工作区、Vite 和 HMR |
 | `incremental` | 常驻 FIR 和 IR、按文件输出、ABI 失效、增删移动文件与干净构建对照 |
 | `idea` | 工程识别、依赖、补全、诊断、导航、引用和重构、未保存声明、组件、不同环境与跨包消费 |
-| `packages` | CLI 归档与独立安装插件、外部消费工程、KLIB、Vite、项目语言版本切换及 44 处引用回归 |
+| `packages` | CLI 归档与独立安装插件、外部消费工程、KLIB、Vite、项目语言版本切换及 65 处引用回归 |
 
 ### 本地验收记录
 
@@ -53,6 +53,8 @@ npm run test:idea:kmr
 npm run test:idea:flow
 npm run test:idea:calls
 npm run test:idea:higher
+npm run test:idea:containers
+npm run test:idea:slots
 ```
 
 [制包脚本](../scripts/prepare-kmr.mjs)读取 `com.evil-kt.kmr` 的 `kmr-type`、`kmr-compiler`、`kmr-ide` 和 `kmr-k2`。版本固定为 `0.1.0-kjs.5-SNAPSHOT`，仓库目录默认为 `~/.m2/repository`，可通过 `KJS_MAVEN_LOCAL` 指定。修改 KMR 后先重新发布到本地。快照尚未发布到公共仓库。干净的构建机需要先准备这四个构件。
@@ -100,6 +102,33 @@ npm run test:idea:higher
 | `val shared = { slot.title }` | 合并同一源码位置的所有执行结果。来源不唯一或不完整时禁止自动改名 |
 
 [IDEA 测试](../idea/test/HigherScopesTest.kt) 还会在未保存的文件中替换高阶函数体，确认旧的调用结论失效。另一个反例将闭包加入队列，修改捕获变量后再取出执行。闭包体内同一处 `slot.title` 可能指向 Book 或 Album，不能安全地只改其中一个。即使两处调用各有唯一导航目标，如果改名会破坏变量赋值的类型兼容性，仍会阻止改名。
+
+## 集合、Vue 和作用域插槽
+
+`npm run test:idea:containers` 在 44 处用法的基础上加入 [投影容器](../examples/idea-references/containers/Containers.kt) 和 [Kotlin 原生引用](../examples/idea-references/containers/NativeReads.kt)，共 58 处。[ContainerPaths](../idea/src/ContainerPaths.kt) 用 K2 解析后的调用目标区分集合元素和容器属性，识别 Vue 的 `ref`、`computed`、`unref` 等操作。局部同名函数没有这些语义。发现别名写入、重赋值或多个不同来源时，先检查全部来源，无法确定就阻止改名。
+
+`npm run test:idea:slots` 再加上 [泛型组件](../examples/idea-references/slots/components/Records.vue) 的 3 处 Kotlin 属性访问或键，以及 [TS 类型键](../examples/idea-references/slots/keys.ts) 的 4 处引用。示例使用仓内的 Vue 适配器和书架随附的 KVUE 0.0.2 归档。[BindingOrigins](../idea/src/BindingOrigins.kt) 根据 FIR 实际选中的操作与实参映射，追踪事件入参、插槽的 `cell.item` 和 `keyof T`。同一组件传入 Album 时保留独立来源。
+
+| Book.title 的真实源码位置 | Kotlin | TS | JS | Vue | 合计 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| IDEA 查找用法 | 50 | 11 | 1 | 3 | 65 |
+| 其中由 KMR 提供 | 45 | 11 | 1 | 3 | 60 |
+
+另外 5 处由 Kotlin 插件直接处理。[IDEA 测试](../idea/test/SourceReferencesTest.kt) 逐一验证 63 个发起位置，还检查原生改名预览、未保存重索引、冲突、撤销和重做。预览与改名后的文件内容都要匹配。最后用 Kotlin 与 TS 检查改名后的工程。这里的测试覆盖单工程、单运行时中的属性改名。
+
+### 编辑期间的失效
+
+[TS 引用索引](../tool/idea-references.mjs) 缓存位置和导入链上的文档版本，不跨代保留 TS 的 Symbol。重导出链、循环和之前找不到的成员都会参与失效。改动全局声明、无法解析的导入或虚拟文档时扩大复查范围。未打开 TS 使用方时，Kotlin 草稿仍更新内存声明和引用，打开消费文件后才把最新版本交给编辑器的 TS 服务。
+
+只有源码坐标可用的 npm 返回字段、SFC 参数、事件与插槽提供跳转。它们不会自动成为跨语言改名的写入目标。源码映射无效时退回可达的声明文件。
+
+IDEA 2026.3 和 TypeScript 6 的本地记录中，`test:idea:live:module` 与 `test:idea:live:save` 各有 19 次字段和函数编辑。两组首次补全分别为 3904 和 5115 ms。后续补全中位数分别为 94 和 83 ms，诊断中位数为 332 和 340 ms。保存后核对 CLI 诊断。这些数字包含编辑器服务启动与调度，只反映这次样例运行。
+
+### 按需启动 TS
+
+纯投影工程已有 KLIB 快照、无本地声明头、预解析签名或额外 TS 根文件时，[推断服务](../tool/service.mjs)只写出快照并监听后续请求。JVM 命中时无需启动 TS Worker。首次缺失才启动，在同一会话按请求合并。取消一个订阅者不影响其他订阅者。最后一个订阅者离开后移除请求编号，迟到的响应不再交给客户端。已经进入 TS 的同步计算可以在原工作线程中完成。线程异常退出后重新创建检查器。
+
+用 `node --test --test-concurrency=1 test/snapshots.test.mjs integration/inference-demand.test.mjs` 验证离线读取、并发、超时、取消、服务重启及 K2 编译期间临时发现的签名。需要用 TS 生成初始声明的工程仍然会预先启动 Worker。
 
 ## 边界
 

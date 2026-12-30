@@ -8,6 +8,8 @@
 
 运行 `npm run test:idea:higher` 可验证 [同一闭包的多次调用、传参和延迟执行](higher/Higher.kt)，合计 44 处 `Book.title` 引用。对比 `remember(current)` 和 `postpone(read)`，前者保存当时传入的值，后者在调用时读取 `current`。
 
+运行 `npm run test:idea:containers` 可验证[集合与 Vue 响应式容器](containers/Containers.kt)中的 58 处引用。运行 `npm run test:idea:slots` 再加入 [Records.vue](slots/components/Records.vue)、[Kotlin 插槽](slots/RowSlots.kt)和 [TS 类型键](slots/keys.ts)，合计 65 处。测试会把这些目录复制到临时工程，不改写当前示例。详见[查找与重构范围](../../docs/kmr.md#集合vue-和作用域插槽)。
+
 这个工程演示 IDEA 的原生跳转、查找用法、重命名和撤销。需要 IntelliJ IDEA 2026.3 和 Node.js 22.14+。在 kjs 仓库根目录执行 `npm ci` 和 `npm run idea:references`。如果使用解压后的独立示例，在本目录执行以下命令。
 
 ```sh

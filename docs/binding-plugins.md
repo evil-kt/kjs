@@ -64,6 +64,12 @@ loadExport(record, { checker, type, project }) {
 
 安装和 `kjs deps` 只检查插件清单与入口。工程构建与 IDEA 导入会在当前用户的 Node 进程中执行插件代码，插件也可以提供 Kotlin 源码。仅使用可信包。若配置了 `trustedPlugins`，Node 与 JVM 插件都必须通过该列表。`trustedPlugins` 只限制外部可执行插件，不影响 KLIB 和内置 `kjs`。省略它时遵循各角色的选择，显式空数组拒绝所有外部插件。旧 `package.json.kjs` 工程未设置信任列表时按空数组处理，迁移时保留这一限制。关闭投影时也应设置 `plugins: []`，否则在加载 Node 入口前报告冲突。入口必须位于所属 npm 包内。插件包如声明 `kjs.integrity`，也要包含入口的 SHA-256。
 
+### 为调用参数提供导航位置
+
+插件可在 `BindingParameter.source` 里传入 `{offset, identifier}`。`offset` 是当前 `ctx.source` 的零基 UTF-16 偏移，保留原始换行。`identifier` 填原文中的名字。例如 Kotlin 参数 `onSelect` 对应 Vue 事件 `select`，应指向 `select` 的首字符。kjs 检查原文是否一致并转换为 IDEA 的换行坐标。
+
+[Vue 适配器](../examples/vue-bindings/adapter/vue.mjs) 使用内联类型节点定位 props、事件和插槽。找不到原始声明时可以省略 `source`。位置只供当前工程导航，不写入 KLIB，也不影响绑定身份。导航本身不赋予插件对源文件的改名权限。
+
 ## KVUE 双栈的能力归属
 
 旧示例使用独立的 Vue 绑定包和编辑器适配器。KVUE 0.0.3 候选包把入口放进同一个 npm 包。`kjs deps` 检查选取的文件与版本，`kjs why <包名>` 查看来源。工程需受信任，启用的可执行提供者还要通过 `trustedPlugins` 的筛选。
