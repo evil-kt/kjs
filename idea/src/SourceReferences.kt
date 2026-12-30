@@ -15,11 +15,13 @@ import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.*
+import com.intellij.psi.impl.FakePsiElement
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.refactoring.rename.RenamePsiElementProcessor
 import com.intellij.refactoring.rename.RenameUtil
@@ -62,6 +64,8 @@ internal class SourceReferences(private val project:Project,private val scope:Co
     @Volatile private var files = emptySet<String>()
     @Volatile private var destinations = emptyMap<Pair<String,String>,List<SourceTarget>>()
     @Volatile private var bridges = emptyMap<String,String>()
+    @Volatile private var runtimes = emptyMap<String,String>()
+    @Volatile private var importedMembers = emptyList<ForeignMember>()
     @Volatile private var modules = emptyMap<String,List<String>>()
     @Volatile private var owners = emptyMap<String,String>()
     @Volatile private var drafts = emptyMap<String,String>()
@@ -94,6 +98,8 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         tracked.clear()
         files = emptySet()
         bridges = emptyMap()
+        runtimes = emptyMap()
+        importedMembers = emptyList()
         destinations = emptyMap()
         modules = emptyMap()
         owners = emptyMap()
@@ -125,9 +131,24 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         bridges = records.flatMap { it.getAsJsonArray("bridges")?.toList().orEmpty() }.associate {
             it.asJsonObject["generated"].asString to it.asJsonObject["file"].asString
         }
+        runtimes = records.flatMap { it.getAsJsonArray("bridges")?.toList().orEmpty() }.mapNotNull {
+            val bridge = it.asJsonObject
+            bridge["generated"].asString to (bridge["runtime"]?.asString ?: return@mapNotNull null)
+        }.toMap()
+        val members = mutableListOf<ForeignMember>()
         destinations = buildMap<Pair<String,String>,MutableList<SourceTarget>> {
             for (record in records) for (entry in record.getAsJsonArray("bridges")?.toList().orEmpty()) {
                 val bridge = entry.asJsonObject
+                for (item in bridge.getAsJsonArray("members") ?: JsonArray()) {
+                    val d = item.asJsonObject
+                    val name = d["member"].asString
+                    val source = d.getAsJsonObject("source")?.let {
+                        SourceTarget(it["file"].asString,it["offset"].asInt,name)
+                    }
+                    members += ForeignMember(record["module"].asString,bridge["generated"].asString,d["name"].asString,
+                        name,SourceTarget(d["file"].asString,d["offset"].asInt,d["identifier"]?.asString ?: name,source),
+                        d["operation"]?.asString)
+                }
                 for (item in bridge.getAsJsonArray("targets")?.toList().orEmpty()) {
                     val target = item.asJsonObject
                     val name=target["identifier"]?.asString
@@ -140,10 +161,11 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                 }
             }
         }
+        importedMembers = members
         child = process
     }
     fun start(process:Process) {
-        if (process !== child || files.isEmpty() && owners.isEmpty()) return
+        if (process !== child || files.isEmpty() && owners.isEmpty() && importedMembers.isEmpty()) return
         ready = true
         refresh(0)
     }
@@ -225,7 +247,8 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         val hashes = mutableMapOf<String,String>()
         val links = linkedSetOf<SourceUse>()
         val parts = linkedSetOf<ExportPart>()
-        val returns = mutableListOf<ProjectedReturn>()
+        val returns = mutableListOf<MemberOrigin>().apply { addAll(importedMembers) }
+        val navigation = mutableMapOf<Span,List<SourceTarget>>()
         val forwarders = mutableMapOf<String,MutableSet<Pair<String,String>>>()
         val definitions = mutableMapOf<Pair<String,String>,SourceTarget>()
         val problems = mutableMapOf<String,List<String>>()
@@ -270,12 +293,18 @@ internal class SourceReferences(private val project:Project,private val scope:Co
             }
             for (d in result.getAsJsonArray("navigation").map { it.asJsonObject }) {
                 val file = d["file"].asString
-                if (file in hashes) definitions[d["module"].asString to d["export"].asString] = SourceTarget(file,d["offset"].asInt)
+                if (file !in hashes) continue
+                val source = d["module"].asString
+                val name = d["export"].asString
+                val member = d["member"]?.asString
+                val point = SourceTarget(file,d["offset"].asInt,member)
+                if (member==null) definitions[source to name] = point
+                else if (source in hashes) returns += ForeignMember(module,source,name,member,point)
             }
         }
         val conflicts = mutableMapOf<dev.evilkt.kmr.type.SymbolId,String>()
         fun complete(projected: Set<String>) {
-            val index = ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems,parts.toList(),conflicts)
+            val index = ReferenceSnapshot(epoch,hashes,links.toList(),definitions,problems,parts.toList(),conflicts,navigation)
             synchronized(this) {
                 if (process !== child || epoch != revision.get() || awaitingDeclaration) return
                 projectedFiles = projected
@@ -285,13 +314,14 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         if (returns.isEmpty()) return complete(emptySet())
         // Never wait for a K2 read action on the Node response channel.
         val routes = bridges
+        val providers = runtimes
         val inputs = modules
         scope.launch(Dispatchers.Default) {
             try {
                 val observed = mutableSetOf<String>()
-                for ((module, members) in returns.groupBy { it.key.module }) {
+                for ((module, members) in returns.groupBy { it.module }) {
                     val sources = inputs[module].orEmpty().toSet()
-                    val names = members.flatMapTo(mutableSetOf()) { listOf(it.function,it.key.name) }
+                    val names = members.flatMapTo(mutableSetOf()) { listOf(it.function,it.name) }
                     for (path in sources) {
                         if (epoch!=revision.get() || child !== process) return@launch
                         val hit = smartReadAction(project) {
@@ -301,14 +331,15 @@ internal class SourceReferences(private val project:Project,private val scope:Co
                             val text = file.text
                             if (names.none { it in text } && "var " !in text) return@smartReadAction null
                             val facts = ProjectionFacts()
-                            val uses = projectedReferences(file,members,routes,forwarders[module].orEmpty(),facts,sources)
-                            if (uses.isEmpty() && facts.dependencies.isEmpty() && facts.conflicts.isEmpty() &&
+                            val uses = projectedReferences(file,members,routes,providers,forwarders[module].orEmpty(),facts,sources)
+                            if (uses.isEmpty() && facts.navigation.isEmpty() && facts.dependencies.isEmpty() && facts.conflicts.isEmpty() &&
                                 members.none { it.function in text }) return@smartReadAction null
                             Triple(digest(text),uses,facts)
                         } ?: continue
                         observed.add(path)
                         observed.addAll(hit.third.dependencies)
                         conflicts.putAll(hit.third.conflicts)
+                        navigation.putAll(hit.third.navigation)
                         hashes[path] = hit.first
                         links.addAll(hit.second)
                     }
@@ -377,6 +408,28 @@ internal class SourceReferences(private val project:Project,private val scope:Co
         val file = project.psi(path) ?: return null
         if (digest(file.text)!=data.digests[path]) return null
         return resolve(hit.key)
+    }
+
+    fun memberTargets(file:KtFile, offset:Int):Array<PsiElement>? {
+        val data = current ?: return null
+        val path = file.virtualFile?.path ?: return null
+        val points = data.navigation.entries.singleOrNull { (range,_) ->
+            range.path==path && offset in range.start until range.end
+        }?.value ?: return null
+        if (data.digests[path]!=digest(file.text)) return null
+        fun locate(point:SourceTarget):PsiElement? {
+            val target = project.psi(point.file) ?: return null
+            if (data.digests[point.file]?.let { it!=digest(target.text) }==true) return null
+            val name=point.identifier ?: return null
+            if (point.offset<0 || !target.text.startsWith(name,point.offset)) return null
+            val token = target.findElementAt(point.offset)
+            if (token?.textOffset==point.offset && token.text==name) return token
+            // A host without the SFC plugin may expose the entire script as
+            // one PSI leaf. Retain the checked physical UTF-16 location.
+            return TokenTarget(target,point.offset,name)
+        }
+        return points.mapNotNull { it.source?.let(::locate) ?: locate(it) }
+            .distinctBy { it.containingFile.virtualFile to it.textOffset }.takeIf { it.isNotEmpty() }?.toTypedArray()
     }
 
     // Navigation can follow aliases and fixed JS names. Only editable
@@ -493,12 +546,30 @@ class KjsUsageSearch : QueryExecutor<PsiReference,ReferencesSearch.SearchParamet
         }
 }
 
+private class TokenTarget(private val file:PsiFile, private val offset:Int, private val identifier:String) : FakePsiElement() {
+    override fun getParent() = file
+    override fun getContainingFile() = file
+    override fun getName() = identifier
+    override fun getText() = identifier
+    override fun getTextLength() = identifier.length
+    override fun getTextOffset() = offset
+    override fun getTextRange() = TextRange(offset,offset+identifier.length)
+    override fun isValid() = file.isValid && file.text.startsWith(identifier,offset)
+    override fun isWritable() = false
+    override fun canNavigate() = isValid
+    override fun canNavigateToSource() = canNavigate()
+    override fun navigate(requestFocus:Boolean) {
+        if (isValid) OpenFileDescriptor(project,file.virtualFile,offset).navigate(requestFocus)
+    }
+}
+
 class KjsNavigation : GotoDeclarationHandler {
     override fun getGotoDeclarationTargets(sourceElement:PsiElement?, offset:Int, editor:Editor):Array<PsiElement>? {
         val file = sourceElement?.containingFile ?: return null
         val links = file.project.links() ?: return null
         if (file is KtFile) {
             file.virtualFile?.path?.let { links.goTo(it,offset) }?.let { return arrayOf(it) }
+            links.memberTargets(file,offset)?.let { return it }
             file.project.getServiceIfCreated(ProjectSync::class.java)?.projections?.origin(sourceElement)?.let { return arrayOf(it) }
             if (!links.hasImports(file)) return null
             val name = sourceElement.getParentOfType<KtNameReferenceExpression>(false) ?: return null

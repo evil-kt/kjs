@@ -26,7 +26,8 @@ internal data class ReferenceSnapshot(
     val definitions: Map<Pair<String,String>,SourceTarget>,
     val problems: Map<String,List<String>>,
     val parts: List<ExportPart> = emptyList(),
-    val conflicts: Map<dev.evilkt.kmr.type.SymbolId,String> = emptyMap()
+    val conflicts: Map<dev.evilkt.kmr.type.SymbolId,String> = emptyMap(),
+    val navigation: Map<dev.evilkt.kmr.compiler.Span,List<SourceTarget>> = emptyMap()
 ) {
     val byFile = uses.groupBy { it.file }
     val kmr = KmrReferences(revision, parts, uses, problems)

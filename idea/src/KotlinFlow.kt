@@ -10,6 +10,8 @@ import org.jetbrains.kotlin.analysis.low.level.api.fir.api.getResolutionFacade
 import org.jetbrains.kotlin.analysis.low.level.api.fir.api.resolveToFirSymbol
 import org.jetbrains.kotlin.fir.declarations.FirNamedFunction
 import org.jetbrains.kotlin.fir.declarations.FirProperty
+import org.jetbrains.kotlin.fir.declarations.FirAnonymousFunction
+import org.jetbrains.kotlin.fir.declarations.FirValueParameter
 import org.jetbrains.kotlin.fir.declarations.FirResolvePhase
 import org.jetbrains.kotlin.fir.expressions.FirQualifiedAccessExpression
 import org.jetbrains.kotlin.fir.references.FirResolvedNamedReference
@@ -19,6 +21,8 @@ import org.jetbrains.kotlin.psi
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
+import org.jetbrains.kotlin.psi.KtLambdaExpression
 
 /** Captures share the lexical slot. Locals declared by a closure get a fresh
  * slot per invocation, even though K2 shares the declaration and CFG. */
@@ -58,6 +62,29 @@ internal class KotlinFlow private constructor(val invocations: InvocationFlows) 
     }
 
     fun read(site: ValueSite) = reads[site]
+    val bindings by lazy { BindingOrigins(listOfNotNull(invocations.root.graph)) }
+    // Deferred callbacks have no inlined execution point. Bind their actual
+    // parameter symbol (including implicit it), never its spelling.
+    val callbackInputs by lazy {
+        val inputs = mutableMapOf<KtExpression,Pair<KtLambdaExpression,Int>>()
+        val graphs = ArrayDeque(invocations.deferred.map { it.second })
+        val seen = mutableSetOf<ControlFlowGraph>()
+        while (graphs.isNotEmpty()) {
+            val graph = graphs.removeLast()
+            if (!seen.add(graph)) continue
+            graphs.addAll(graph.subGraphs)
+            for (node in graph.nodes) {
+                if (node !is QualifiedAccessNode || node.isDead) continue
+                val ref = node.fir.calleeReference as? FirResolvedNamedReference ?: continue
+                val parameter = ref.resolvedSymbol.fir as? FirValueParameter ?: continue
+                val owner = parameter.containingDeclarationSymbol.fir as? FirAnonymousFunction ?: continue
+                val literal = owner.source?.psi as? KtFunctionLiteral ?: continue
+                val expression = node.fir.source?.psi as? KtExpression ?: continue
+                inputs[expression] = (literal.parent as? KtLambdaExpression ?: continue) to owner.valueParameters.indexOf(parameter)
+            }
+        }
+        inputs
+    }
     fun writes(frame: CallFrame, variable: KtProperty) = writes[frame.ownerOf(variable) to variable].orEmpty()
     fun returns(tail: KtExpression) = invocations.root.graph?.returnValues(tail) ?: emptyList()
 

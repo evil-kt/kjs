@@ -51,7 +51,7 @@ internal class InvocationFlows(private val planner: CallbackPlanner) {
     private val selected = mutableMapOf<Callback.Local,ControlFlowGraph>()
     private val active = mutableSetOf<ControlFlowGraph>()
 
-    fun contexts(selector: KtNameReferenceExpression): List<CallFrame> =
+    fun contexts(selector: KtExpression): List<CallFrame> =
         contexts[selector.getParentOfType<KtLambdaExpression>(true)] ?: listOf(root)
 
     private class Template(graph: ControlFlowGraph) {
