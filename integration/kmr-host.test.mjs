@@ -4,11 +4,12 @@ import {existsSync,readFileSync} from "node:fs"
 import {join} from "node:path"
 import {pluginDir} from "../tool/compiler.mjs"
 import {kmrFiles,kmrJar} from "../tool/kmr.mjs"
+import {selectedKmrSources} from "../scripts/kmr-sources.mjs"
 import {provision} from "../lib/toolchain.js"
 
 test("CLI, editor import and resident compiler use one KMR ABI without loading IDE classes", async () => {
   const tools=await provision()
-  const model=kmrFiles(readFileSync(join(import.meta.dirname,"..",kmrJar)))
+  const model=kmrFiles(readFileSync(join(import.meta.dirname,"..",kmrJar)),selectedKmrSources().sha256)
   const plugin=await pluginDir(tools)
   const editor=await pluginDir(tools,false,true)
   const runner=await pluginDir(tools,true)

@@ -22,7 +22,7 @@ const save=(path,value)=>{
 
 export async function packRuntimes({only,dest}={}) {
   if (!only) {
-    prepareKmr()
+    await prepareKmr()
     await buildLanguage()
   }
   if (only && !Object.hasOwn(runtimeVersions,only)) throw Error("Unknown runtime "+only)

@@ -229,6 +229,23 @@ export function mavenArtifact(id: string, hash: string) {
   return verified("https://repo.maven.apache.org/maven2/" + path, hash)
 }
 
+const jvmArtifacts = ["kotlin-compiler-embeddable", "kotlin-build-tools-api", "kotlin-stdlib",
+  "kotlin-daemon-embeddable", "kotlin-reflect", "kotlinx-coroutines-core-jvm", "annotations"]
+
+// Build-host tools need the pinned JVM compiler, without bootstrapping the
+// JS standard library, KSP, application libraries or the kjs plugin itself.
+export async function provisionJvmCompiler() {
+  const entries = Object.entries({ ...lock.artifacts, ...lock.compilers[versions.kotlin].artifacts })
+  const names = [...jvmArtifacts]
+  if (entries.some(([id]) => id.split(":")[1] === "kotlin-script-runtime")) names.push("kotlin-script-runtime")
+  const [java, compiler] = await Promise.all([resolveJava(), Promise.all(names.map(name => {
+    const matches = entries.filter(([id]) => id.split(":")[1] === name)
+    if (matches.length !== 1) throw new Error("Expected one pinned compiler artifact: " + name)
+    return mavenArtifact(...matches[0])
+  }))])
+  return { java, compiler }
+}
+
 // These symbols must have exactly one owner in the entire link graph. Build
 // them in isolation from the application's plugins, friends and dependencies.
 function builtin(java: string, compiler: string[], version: string, module: string, sources: string[],
@@ -357,8 +374,7 @@ export async function provision(options: ToolchainOptions = {}) {
     if (!file) throw new Error("Unknown toolchain artifact: " + name)
     return file
   }
-  const compiler = ["kotlin-compiler-embeddable", "kotlin-build-tools-api", "kotlin-stdlib",
-    "kotlin-daemon-embeddable", "kotlin-reflect", "kotlinx-coroutines-core-jvm", "annotations"].map(get)
+  const compiler = jvmArtifacts.map(get)
   if (files.has("kotlin-script-runtime")) compiler.push(get("kotlin-script-runtime"))
   // The JVM canonicalizes source paths. Match that physical path when
   // computing -Xklib-relative-path-base, including /var -> /private/var

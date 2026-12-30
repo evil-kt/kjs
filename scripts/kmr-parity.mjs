@@ -47,8 +47,8 @@ for(const group of selected) for(const task of groups[group]) {
   const env={...process.env}
   for(const key of Object.keys(env)) if (key.startsWith("KJS_TEST_") || key.startsWith("KJS_VERIFY_")) delete env[key]
   if(task.env) {
-    // Exercise the released CLI and ZIP with no access to the producer's Maven coordinates.
-    env.KJS_MAVEN_LOCAL=join(dir,"no-producer-repository")
+    // Installed consumers only have the contents of the npm and IDEA archives.
+    delete env.KMR_HOME
     Object.assign(env,task.env)
   }
   const run=spawnSync(task.command,task.args,{env,cwd:root,stdio:"inherit"})

@@ -5,12 +5,12 @@ import { unzipSync } from "fflate"
 import { checkKmrModel } from "../tool/kmr.mjs"
 
 // Validate the actual distribution rather than the build directory.
-export function verifyPlugin(archive, version, {requireJavaScript=false}={}) {
+export function verifyPlugin(archive, version, {requireJavaScript=false,kmrSource}={}) {
   const entries=unzipSync(archive)
   assert.deepEqual(Object.keys(entries).filter(p=>!p.endsWith("/")),["kjs/lib/kjs.jar"])
   const bytes=entries["kjs/lib/kjs.jar"]
   const files=unzipSync(bytes)
-  checkKmrModel(files)
+  checkKmrModel(files,kmrSource)
   assert.ok(!Object.keys(files).some(path=>path.startsWith("dev/evilkt/kmr/k2/")),"KMR compiler bridge in IDEA")
   const xml=Buffer.from(files["META-INF/plugin.xml"]).toString("utf8")
   assert.ok(xml.includes("<id>dev.kjs.query</id>") && xml.includes("<version>"+version+"</version>"))

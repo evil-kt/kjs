@@ -12,6 +12,7 @@ import { fixtureRegistry } from "./runtime-registry.mjs"
 import { packRuntimes } from "./runtime-release.mjs"
 import { languageJar, verifyLanguage } from "./language-runtime.mjs"
 import { kmrFiles, kmrJar } from "../tool/kmr.mjs"
+import { selectedKmrSources } from "./kmr-sources.mjs"
 import { checkReleaseCompatibility } from "../tool/idea-compatibility.mjs"
 
 const root = resolve(import.meta.dirname, "..")
@@ -103,7 +104,8 @@ async function verify() {
     const manifest=json(join(contents,"package.json"))
     assert.deepEqual(manifest,expected)
     verifyLanguage(readFileSync(join(contents,languageJar)),manifest)
-    kmrFiles(readFileSync(join(contents,kmrJar)))
+    kmrFiles(readFileSync(join(contents,kmrJar)),selectedKmrSources().sha256)
+    assert.ok(!existsSync(join(contents,"vendor/kmr")),"KMR build inputs leaked into npm package")
     const paths=[manifest.bin.kjs,manifest.types,"LICENSE","THIRD_PARTY_NOTICES.md","packages/stdlib/NOTICE",
       "packages/coroutines/NOTICE","packages/coroutines/artifacts.lock.json","lib/runtime.lock.json",
       "bin/install.mjs","compiler/fir/PublicInterop.kt","compiler/fir/ObjectLiterals.kt",
