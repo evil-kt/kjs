@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { dirname, extname, join, sep } from "node:path"
 import ts from "typescript"
 import { vueDocuments } from "./idea-vue.mjs"
+import { propertyKeys } from "./idea-keys.mjs"
 import { typeContext } from "./typescript.mjs"
 import { ScriptSnapshots } from "./snapshots.mjs"
 
@@ -129,11 +130,12 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     }
   }
   const service = ts.createLanguageService(host)
-  // Cache source locations, never checker symbols. For a declaration-only
-  // edit, an unchanged ES module is reusable if none of the declaration
-  // files reached through its imports (including barrels) have changed.
+  // Cache source locations, never checker symbols. Track the whole import
+  // closure, including barrels and modules searched for a missing export.
   // Unknown edges, ambient/global scripts and virtual adapters are conservative.
   let previous = new Map(), lastScanned = [], lastRenames
+  const isolatedModule=file=>file && ts.isExternalModule(file) && Array.isArray(file.imports) &&
+    !file.moduleAugmentations?.length && !file.referencedFiles?.length && !file.typeReferenceDirectives?.length
   function dependencies(source,checker) {
     const visited = new Set(), versions = new Map()
     const queue = [source]
@@ -141,9 +143,8 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       const file = queue.pop()
       if (visited.has(file.fileName)) continue
       visited.add(file.fileName)
-      if (!ts.isExternalModule(file) || !Array.isArray(file.imports) || file.moduleAugmentations?.length ||
-          file.referencedFiles?.length || file.typeReferenceDirectives?.length) return null
-      const data = declarations.get(file.fileName)
+      if (!isolatedModule(file)) return null
+      const data = get(file.fileName)
       if (data) versions.set(file.fileName,data.version)
       for (const ref of file.imports) {
         const symbol = checker.getSymbolAtLocation(ref)
@@ -164,6 +165,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     previous = new Map()
     lastScanned = []
     let invalidated = renameKey!==lastRenames
+    const edits=[]
     for (const [path,data] of declarations) {
       // Only the output paths selected by this environment are addressable.
       // A full FIR snapshot already contains the current property names.
@@ -183,11 +185,12 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       const text = overlays.get(file) ?? read(file)
       const old = current.get(file)
       if (old?.text === text) continue
-      invalidated=true
-      if (old) { files.delete(old.id); current.delete(file) }
+      if (!old || old.id!==file || !reusable.has(old.id)) invalidated=true
+      else edits.push(file)
       let projection
       const extension = extname(file)
       if (Object.hasOwn(adapters,extension)) {
+        if (old) { files.delete(old.id); current.delete(file) }
         try {
           if (!mappers.has(extension)) mappers.set(extension,adapters[extension](ts,options))
           projection = mappers.get(extension).project(file,text)
@@ -198,11 +201,14 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
         id:file,snapshot:ts.ScriptSnapshot.fromString(text),
         range:(start,end)=>({start,end,editable:true})
       })}
-      if (files.has(doc.id)) throw Error("Ambiguous service file "+doc.id)
+      if (files.has(doc.id) && files.get(doc.id)!==old) throw Error("Ambiguous service file "+doc.id)
       current.set(file,doc)
       files.set(doc.id,doc)
     }
     const program = service.getProgram()
+    // A newly introduced global declaration may affect files which never
+    // imported the edited module. Do not reuse the previous import closure.
+    if (edits.some(file=>!isolatedModule(program.getSourceFile(file)))) invalidated=true
     const checker = program.getTypeChecker()
     const targets = new Map(), names = new Set()
     const allLinks = [], allNavigation = [], parts = [], returns = [], forwarders = [], next = new Map()
@@ -258,7 +264,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     // K2 will verify the *actual callee* in the host. An equal structural row
     // or an unrelated function with the same name is never a witness.
     function returnMembers(source) {
-      if (!source.symbol || !targets.size) return
+      if (!source.symbol) return
       for (const entry of checker.getExportsOfModule(source.symbol)) {
         const fn=entry.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(entry) : entry
         if (!fn.valueDeclaration) continue
@@ -275,6 +281,19 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
             const roots=rootsOf(member)
             for (const root of roots) {
               const target=targets.get(root)
+              if (!target && root.name===member.name) {
+                // Keep foreign source coordinates separate from the Kotlin
+                // edit graph. Use the current TS document, including drafts.
+                for (const decl of root.declarations ?? []) {
+                  if (!decl.name || !ts.isIdentifier(decl.name) || decl.name.text!==member.name) continue
+                  const dest=files.get(decl.getSourceFile().fileName)
+                  if (!dest) continue
+                  const span=dest.range(decl.name.getStart(),decl.name.end)
+                  if (span && dest.text.slice(span.start,span.end)===member.name)
+                    allNavigation.push({module:source.fileName,export:entry.name,member:member.name,
+                      file:dest.file,offset:span.start})
+                }
+              }
               if (member===root || target?.kind!=="property" || member.name!==target.name) continue
               found.set(root,{...target,source:source.fileName,export:entry.name,projection:projectionOf(member),
                 edit:signatures.length===1 && roots.length===1?"direct":"uncertain"})
@@ -289,7 +308,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       if (!source) { problems.push("Cannot analyze "+doc.file); continue }
       if (localApis.has(doc.file) && doc.id===doc.file) returnMembers(source)
       const cached = !invalidated && reusable.get(path)
-      if (cached && [...cached.versions].every(([key,value])=>declarations.get(key)?.version===value)) {
+      if (cached && [...cached.versions].every(([key,value])=>get(key)?.version===value)) {
         allLinks.push(...cached.links)
         allNavigation.push(...cached.navigation)
         next.set(path,cached)
@@ -338,7 +357,9 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       function property(type,n,form) {
         if (type) link(n,checker.getPropertyOfType(checker.getNonNullableType(type),n.text),form)
       }
+      const visitKey=propertyKeys(program,checker,names,property)
       function visit(n) {
+        visitKey(n)
         if (ts.isPropertyAccessExpression(n)) link(n.name,checker.getSymbolAtLocation(n.name))
         else if (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression))
           property(checker.getTypeAtLocation(n.expression),n.argumentExpression)
@@ -346,15 +367,6 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
           const key = n.propertyName ?? n.name
           if (ts.isIdentifier(key)||ts.isStringLiteralLike(key))
             property(checker.getTypeAtLocation(n.parent),key,n.propertyName?"direct":"destructure")
-        } else if (ts.isIndexedAccessTypeNode(n) && ts.isLiteralTypeNode(n.indexType) && ts.isStringLiteralLike(n.indexType.literal))
-          property(checker.getTypeFromTypeNode(n.objectType),n.indexType.literal)
-        else if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName) && n.typeArguments?.length===2 &&
-                 ["Pick","Omit"].includes(n.typeName.text) &&
-                 checker.getSymbolAtLocation(n.typeName)?.declarations?.some(d=>program.isSourceFileDefaultLibrary(d.getSourceFile()))) {
-          const type = checker.getTypeFromTypeNode(n.typeArguments[0])
-          const keys = n.typeArguments[1]
-          for (const key of ts.isUnionTypeNode(keys)?keys.types:[keys])
-            if (ts.isLiteralTypeNode(key) && ts.isStringLiteralLike(key.literal)) property(type,key.literal)
         } else if (ts.isIdentifier(n) && (names.has(n.text)||aliases.has(n.text)||ts.isImportSpecifier(n.parent))) {
           const symbol = checker.getSymbolAtLocation(n)
           if (rootsOf(symbol).some(s=>targets.get(s)?.kind==="class"||targets.get(s)?.kind==="function")) link(n,symbol)
