@@ -4,6 +4,8 @@
 
 ## 从哪里开始
 
+新增 Kotlin 逻辑遵循 [Common Kotlin 优先的双栈方向](ROADMAP.md#jvm-与-javascript-双栈)。这条约定适用于当前开发，双端同时交付不作为近期验收条件。
+
 0.0.8 实验分支的近期进展见[单工程属性来源](docs/kmr.md#集合vue-和作用域插槽)、[KLIB 消费矩阵](docs/kmp-compatibility.md)、[星号导入和主构造器](docs/abi-invalidation.md#星号导入和主构造器)、[KSP 输入归属](docs/source-tree.md#ksp-生成文件归属)和[共享 TS 模块热更新](docs/member-hmr.md#经过重导出的-ts-函数)。本轮不涉及 KMR 发布。
 
 **kjs 0.0.6 与 KVUE 0.0.3 的双栈开发和候选验收已完成。** [kjs 验证](https://github.com/evil-kt/kjs/actions/runs/52104216069)通过 npm、IDEA 和 Maven 检查。[KVUE PR 验证](https://github.com/IceCream-QAQ/KVUE/actions/runs/52108075296)覆盖双端消费、Kotlin 版本矩阵和插件构建。两套独立应用已用候选构件复验。[KVUE #11](https://github.com/IceCream-QAQ/KVUE/issues/11) 继续跟踪 npm 发布权限和去掉本地覆盖后的公开依赖验证。
@@ -213,7 +215,7 @@ PLUG-01 先在 [KVUE 双栈](#kvue-双栈)中验收，再考虑其他框架。
 
 - [ ] **FUT-01 · P100** 结合 kjs、kgo 和 KSharp 的实际需求，评估[evil-kt 公共核心](docs/evil-kt-core.md)的提取和其他宿主适配。
 - [ ] **FUT-02 · P100** 评估 TypeScript 7、ts-go 及其他语言服务的接入，保留 TypeScript 6 的互操作用例作对照。
-- [ ] **FUT-03 · P100** 评估独立 LSP 的能力范围和跨语言来源追踪，保持 IntelliJ 平台内的原生开发体验。
+- [ ] **FUT-03 · P100** 评估将共享语言分析逻辑编译到 JS 或 Wasm，供独立 LSP 与 VS Code 使用。用未完成的 `book.` 补全和 `Book.title` 跨语言改名对照 IDEA，验证草稿、诊断与引用范围。保留 IntelliJ 平台的原生开发体验。
 - [ ] **FUT-04 · P100** 评估基于 KModuleMetadata 的 Kotlin 反射体系，区分运行时元数据和编译期类型契约。单独核对注解、默认参数、可调用成员、多库注册和裁剪成本，避免把编辑器索引带入运行时。
 - [ ] **FUT-05 · P100** 按 OBJ-07、OBJ-10 和 COL-08 的评估结果，继续研究完整 `@JsObject` 与基础值的全局隐式转换。JS-03 先验证有限记录，完整能力和默认隐式转换仍待决策。
 - [ ] **FUT-06 · P100** 在现有迭代协议基础上，评估生成器的自定义 `next` 输入、完成值与 `throw` 转发。参见 COL-06 和 COR-08。

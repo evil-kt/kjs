@@ -4,6 +4,16 @@
 
 ## 当前决策
 
+### JVM 与 JavaScript 双栈
+
+**从现在起，能用 Common Kotlin 实现的 kjs 逻辑优先使用 Common Kotlin。** 目标是让同一份语言规则既能服务 JVM 上的 IDEA 和编译器，也能编译到 JavaScript 或 Wasm，供 Node.js、独立语言服务和 VS Code 使用。这是工具链自身的运行环境选择，与 [KVUE 的 KMP 和 kjs 双栈](#kmp-双栈与工作区)分开演进。
+
+例如，判断 `Book.title` 能否随原声明改名时，公共代码根据符号来源、命名策略和文档版本生成编辑计划。IDEA 负责从 PSI 和 K2 提取信息、执行写入和撤销。未来的语言服务器可以把同一份计划转换为 LSP 的 `WorkspaceEdit`。
+
+当前构建继续复用官方 Kotlin/JS 编译器，IDEA 保留原生 K2 和 PSI。逐步把可复用的规则与宿主代码分开，优先利用 KMR 已有的公共能力。语言服务可以先于构建工具脱离 JVM。现阶段无需同时交付两个运行目标，[独立后端](#何时需要独立后端)仍按 P100 评估。
+
+### KVUE 互操作
+
 **同一份 Gradle 生产的 JS KLIB 已在两套独立工程通过验收。** KMP 保留 Kotlin 包装。kjs 0.0.6 在链接时消除 KVUE 0.0.3 标记的单引用包装，对有额外行为的 `EffectScope` 和 `ComponentRef` 保留 Kotlin 实现。
 
 | 阶段 | 要回答的问题 | 验收依据 |
