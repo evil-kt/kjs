@@ -615,14 +615,18 @@ internal suspend fun verifySourceReferences(project: Project,root:File,sync:Proj
 
     val back = if (roundtrip) listOf("ReadSummary.kt" to "summary.title", "SummaryCard.vue" to "summary.title",
         "summary.ts" to "Book, \"title\"") else emptyList()
+    // Exercise the shorter roadmap spelling as well as displayName. A
+    // shorter key shifts every subsequent offset in a virtual document.
+    val targetName = if (slots) "name" else "displayName"
+    val expectedRename = after.mapValues { it.value.replace("displayName",targetName) }
     for ((name,expr) in listOf(
         "reader.js" to "book.title", "catalog.ts" to "preview.title",
         "BookCard.vue" to "props.book.title", "BookCard.vue" to "{{ book.title",
         "catalog.ts" to "book[\"title\"]", "catalog.ts" to "Volume, \"title\"",
         "catalog.ts" to "{ title }", "catalog.ts" to "book.title", "Book.kt" to "val title", "Reader.kt" to "book.title"
     ) + back + projected + nativeReads) {
-        renameFrom(name,expr,"title","displayName",after)
-        undoRename("displayName","title",before)
+        renameFrom(name,expr,"title",targetName,expectedRename)
+        undoRename(targetName,"title",before)
         println("[references] $name $expr → Kotlin and all consumers, undo passed")
     }
     val fixed = readAction {
