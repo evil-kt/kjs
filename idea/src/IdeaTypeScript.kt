@@ -52,7 +52,12 @@ internal class IdeaTypeScript(private val project: Project) : TypeScriptHost {
     override suspend fun update(views: List<LiveView>, consumers: Set<String>) {
         if (views.isEmpty()) return
         val consumer = readAction {
-            consumers.asSequence().mapNotNull { LocalFileSystem.getInstance().findFileByPath(it) }
+            // Use the open consumer's service and update context. Taking an
+            // arbitrary import first can select the wrong tsconfig or leave
+            // the in-memory TS document behind the Kotlin draft.
+            val editors = FileEditorManager.getInstance(project)
+            val open = (editors.selectedFiles.asSequence()+editors.openFiles.asSequence()).filter { it.path in consumers }
+            (open + consumers.asSequence().mapNotNull { LocalFileSystem.getInstance().findFileByPath(it) })
                 .firstOrNull { it.extension in setOf("ts","mts","js","tsx","mjs","jsx","cts","cjs") }
                 ?: views.first().file
         }

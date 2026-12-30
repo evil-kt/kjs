@@ -34,6 +34,7 @@ internal class LiveDeclarations(
     private val log = logger<LiveDeclarations>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val pending = linkedSetOf<String>()
+    @Volatile private var waitingForEditor = emptySet<String>()
     @Volatile private var tracked = emptySet<String>()
     private val modules = linkedMapOf<String,LiveModule>()
     private val projected = mutableMapOf<String,LiveValues>()
@@ -65,6 +66,12 @@ internal class LiveDeclarations(
 
     fun opened(path:String) {
         val process = owner ?: return
+        if (path in waitingForEditor) {
+            // A Kotlin-only edit has already updated the in-memory files and
+            // the symbol index. Send the latest version to TS on first use.
+            retry()
+            return
+        }
         if (path !in tracked || revision!=completed || viewsActive) return
         val targets = references.current?.byFile?.get(path)?.map { it.key }?.groupBy { it.module } ?: return
         val active = synchronized(this) { modules.toMap() }
@@ -138,6 +145,7 @@ internal class LiveDeclarations(
     }
 
     @Synchronized fun reset(child:Process?=null, participants:Set<String> = emptySet()) {
+        waitingForEditor = emptySet()
         owner = child
         viewsActive = false
         tracked = participants
@@ -254,7 +262,8 @@ internal class LiveDeclarations(
                     savedViews.map { unit -> LiveView.open(unit, reloadFor = project).also { views[unit.path] = it } }
                 }
                 if (owner!==child || restored.isEmpty()) return
-                host?.update(restored,consumers)
+                if (needsDelivery(child,consumers)) host?.update(restored,consumers)
+                else restored.forEach { it.pending = true }
                 released = released - savedViews.map { it.path }.toSet()
             }
         }
@@ -268,6 +277,16 @@ internal class LiveDeclarations(
             if (model.name in projected) for (path in inputs) edited(path)
             for (path in dirty) edited(path)
         }
+    }
+
+    // Do not block KMR or start a language server for a closed document.
+    // fileOpened also runs on the EDT, so no open can be missed between
+    // testing the consumers and registering this deferred update.
+    private suspend fun needsDelivery(child: Process, consumers: Set<String>) = withContext(Dispatchers.EDT) {
+        if (owner!==child || project.isDisposed) return@withContext false
+        val open = FileEditorManager.getInstance(project).openFiles.any { it.path in consumers }
+        waitingForEditor = if (open) waitingForEditor - consumers else waitingForEditor + consumers
+        open
     }
 
     private suspend fun refresh(work:Work) {
@@ -315,10 +334,11 @@ internal class LiveDeclarations(
             }
         }
         if (!isCurrent(work)) return
-        if (touched.isNotEmpty()) {
-            val changed = touched.mapTo(hashSetOf()) { it.file.path }
-            val consumers = work.modules.filter { module -> module.units.any { it.path in changed } }
-                .flatMapTo(linkedSetOf()) { it.consumers }
+        val changed = touched.mapTo(hashSetOf()) { it.file.path }
+        val consumers = work.modules.filter { module -> module.units.any { it.path in changed } }
+            .flatMapTo(linkedSetOf()) { it.consumers }
+        if (touched.isNotEmpty() && needsDelivery(work.child,consumers)) {
+            if (!isCurrent(work)) return
             val service = host ?: throw PendingExport("Enable the JavaScript plugin for live TypeScript declarations")
             service.update(touched,consumers)
             // If an edit arrived while TS was acknowledging the previous
