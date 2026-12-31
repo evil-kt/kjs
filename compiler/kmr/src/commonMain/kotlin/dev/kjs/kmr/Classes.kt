@@ -1,0 +1,186 @@
+package dev.kjs.kmr
+
+import org.jetbrains.kotlin.descriptors.ClassKind
+import org.jetbrains.kotlin.descriptors.Modality
+import org.jetbrains.kotlin.descriptors.Visibilities
+import org.jetbrains.kotlin.ir.declarations.*
+import org.jetbrains.kotlin.ir.expressions.*
+import org.jetbrains.kotlin.ir.types.classOrNull
+
+internal fun IrSimpleFunction.implementation(): IrSimpleFunction {
+    if (!isFakeOverride) return this
+    val bases = overriddenSymbols.map { it.owner.implementation() }
+    return bases.firstOrNull { it.modality != Modality.ABSTRACT } ?: bases.firstOrNull() ?: this
+}
+
+internal fun Emitter.slot(fn: IrSimpleFunction): String {
+    if (fn.id == "equals" && fn.parameters.size == 2) return "__equals"
+    if (fn.id == "hashCode" && fn.parameters.size == 1) return "__hash"
+    if (fn.id == "toString" && fn.parameters.size == 1) return "toString"
+    return fn.overriddenSymbols.firstOrNull()?.let { slot(it.owner) } ?: name(fn)
+}
+
+private fun IrClass.base() = superTypes.mapNotNull { it.classOrNull?.owner }.firstOrNull {
+    it.kind == ClassKind.CLASS && qualified(it) != "kotlin.Any"
+}
+
+internal class Classes(private val out: Emitter) {
+    private val owners = linkedMapOf<IrClass, IrFile>()
+    private val seen = mutableSetOf<IrClass>()
+
+    fun index(c: IrClass) {
+        if (c.isExternal) return
+        owners[c] = out.file
+        c.declarations.filterIsInstance<IrClass>().forEach(::index)
+    }
+
+    fun emit() = owners.keys.forEach(::emitClass)
+
+    private fun emitClass(c: IrClass) {
+        if (!seen.add(c)) return
+        val base = c.base()
+        if (base != null && base in owners) emitClass(base)
+        val interfaces = c.superTypes.mapNotNull { it.classOrNull?.owner }.filter { it.kind == ClassKind.INTERFACE && it in owners }
+        interfaces.forEach(::emitClass)
+        out.file = owners.getValue(c)
+        if (c.isInner) out.fail(c, "Inner class ${c.id}")
+        val name = out.name(c)
+        val members = mutableListOf<String>()
+        val copies = linkedMapOf<String, String>()
+        val aliases = mutableSetOf<String>()
+        val parent = when {
+            base == null -> ""
+            base in owners -> " extends ${out.name(base)}"
+            qualified(base) in errorClasses -> " extends Error"
+            else -> out.fail(c, "Base class ${qualified(base)}")
+        }
+        if (c.kind == ClassKind.INTERFACE) {
+            members += "static [Symbol.hasInstance](value) { return value != null && value[__$name] === true; }"
+            out.declare("const __$name = Symbol();")
+        }
+        fun method(fn: IrSimpleFunction) {
+            if (fn.origin == IrDeclarationOrigin.ENUM_CLASS_SPECIAL_MEMBER || fn.isExternal) return
+            val key = out.slot(fn)
+            if (fn.isFakeOverride) {
+                val impl = fn.implementation()
+                val owner = impl.parent as? IrClass
+                if (owner?.kind == ClassKind.INTERFACE && impl.body != null)
+                    copies[key] = "${out.name(owner)}.prototype.${out.slot(impl)}"
+                return
+            }
+            if (fn.body == null && fn.modality == Modality.ABSTRACT) return
+            members += key + Body(out, fn).function()
+            for (baseFn in fn.overriddenSymbols.drop(1)) copies[out.slot(baseFn.owner)] = "$name.prototype.$key"
+        }
+        val public = c.declarations.filterIsInstance<IrSimpleFunction>()
+            .filter { it.visibility == Visibilities.Public && !it.name.isSpecial }.groupBy { it.id }
+        for (d in c.declarations) when (d) {
+            is IrConstructor -> {
+                if (!d.isPrimary) out.fail(d, "Secondary constructor of ${c.id}")
+                members += "constructor" + Body(out, d).function()
+            }
+            is IrSimpleFunction -> {
+                method(d)
+                if (public[d.id]?.size == 1 && d.body != null && d.id != "constructor" && d.id != out.slot(d)) {
+                    members += "[${quote(d.id)}](...a) { return this.${out.slot(d)}(...a); }"
+                }
+            }
+            is IrProperty -> {
+                d.getter?.let(::method)
+                d.setter?.let(::method)
+                if (d.visibility != Visibilities.Public || d.origin == IrDeclarationOrigin.ENUM_CLASS_SPECIAL_MEMBER) continue
+                if (!aliases.add(d.id) || d.id == "constructor") continue
+                d.getter?.takeIf { it.parameters.size == 1 }?.let {
+                    members += "get [${quote(d.id)}]() { return this.${out.slot(it)}(); }"
+                }
+                d.setter?.takeIf { it.parameters.size == 2 && it.visibility == Visibilities.Public }?.let {
+                    members += "set [${quote(d.id)}](v) { this.${out.slot(it)}(v); }"
+                }
+            }
+            is IrClass, is IrAnonymousInitializer, is IrEnumEntry, is IrTypeAlias -> Unit
+            else -> out.fail(d, "Member ${d::class.simpleName}")
+        }
+        out.declare("class $name$parent " + block(members))
+        for ((key, impl) in copies) out.declare("$name.prototype.$key = $impl;")
+        val tags = mutableSetOf<IrClass>()
+        fun tag(i: IrClass) {
+            if (!tags.add(i) || i !in owners) return
+            out.declare("$name.prototype[__${out.name(i)}] = true;")
+            i.superTypes.mapNotNull { it.classOrNull?.owner }.filter { it.kind == ClassKind.INTERFACE }.forEach(::tag)
+        }
+        if (c.kind == ClassKind.INTERFACE) tag(c)
+        interfaces.forEach(::tag)
+        if (c.kind == ClassKind.ENUM_CLASS) {
+            val entries = c.declarations.filterIsInstance<IrEnumEntry>()
+            for ((ordinal, entry) in entries.withIndex()) {
+                val init = entry.initializerExpression?.expression as? IrEnumConstructorCall ?: out.fail(entry, "Enum constructor")
+                val args = Body(out, null).arguments(init).joinToString()
+                val key = quote(entry.id)
+                out.initialize("$name[$key] = Object.assign(new $name($args), {name: $key, ordinal: $ordinal});")
+            }
+            out.initialize("$name.entries = Object.freeze([" + entries.joinToString { "$name[${quote(it.id)}]" } + "]);")
+            out.declare("$name.prototype.toString = function() { return this.name; };")
+        }
+        val value = if (c.kind == ClassKind.OBJECT) {
+            out.declare("let ${name}_instance;\nfunction ${name}_get() { return ${name}_instance ??= new $name(); }")
+            "${name}_get()"
+        } else name
+        if (c.parent is IrClass) {
+            val host = out.name(c.parent)
+            out.initialize("Object.defineProperty($host, ${quote(c.id)}, {get: () => $value});")
+        } else if (c.kind == ClassKind.OBJECT && c.visibility == Visibilities.Public) {
+            out.initialize("const ${name}_export = $value;")
+            out.export(c, "${name}_export")
+        } else out.export(c, name)
+    }
+}
+
+internal val errorClasses = setOf("kotlin.Exception", "kotlin.Throwable", "kotlin.IllegalStateException",
+    "kotlin.RuntimeException", "kotlin.IllegalArgumentException", "kotlin.NoSuchElementException")
+
+internal fun Body.initialize(c: IrClass): String = buildList {
+    c.thisReceiver?.let { add("const ${out.name(it)} = this;") }
+    for (member in c.declarations) when (member) {
+        is IrProperty -> member.backingField?.let { field ->
+            field.initializer?.let { add("this.${out.name(field)} = ${expression(it.expression)};") }
+        }
+        is IrAnonymousInitializer -> member.body.statements.forEach { add(statement(it)) }
+        else -> Unit
+    }
+}.joinToString("\n")
+
+internal fun Body.delegate(e: IrDelegatingConstructorCall): String {
+    val base = qualified(e.symbol.owner.parent)
+    return if (base == "kotlin.Any") "" else arguments(e).joinToString(", ", "super(", ");")
+}
+
+internal fun Body.field(e: IrFieldAccessExpression): String {
+    val key = out.name(e.symbol.owner)
+    return e.receiver?.let { "(${expression(it)}).$key" } ?: key
+}
+
+internal fun Body.singleton(e: IrGetObjectValue): String {
+    val c = e.symbol.owner
+    return when {
+        qualified(c) == "kotlin.Unit" -> "undefined"
+        c.isExternal && c.inSource() -> out.external(c)
+        c.inSource() -> "${out.name(c)}_get()"
+        else -> out.fail(e, "External object ${qualified(c)}")
+    }
+}
+
+internal fun Body.construct(e: IrConstructorCall): String {
+    val c = e.symbol.owner.parent as IrClass
+    val args = arguments(e).joinToString()
+    if (c.isExternal && c.inSource()) return "new (${out.external(c)})($args)"
+    if (c.inSource()) return "new ${out.name(c)}($args)"
+    return when (val name = qualified(c)) {
+        in errorClasses -> "new Error($args)"
+        "kotlin.Pair", "kotlin.Triple" -> "[$args]"
+        "kotlin.Array" -> "__array($args)"
+        "kotlin.collections.ArrayList", "kotlin.collections.ArrayDeque" -> "Array.from($args)".takeIf { args.isNotEmpty() } ?: "[]"
+        "kotlin.collections.LinkedHashSet", "kotlin.collections.HashSet" -> "new Set($args)"
+        "kotlin.collections.LinkedHashMap", "kotlin.collections.HashMap" -> "new Map($args)"
+        else -> out.fail(e, "Unlinked constructor $name")
+    }
+}

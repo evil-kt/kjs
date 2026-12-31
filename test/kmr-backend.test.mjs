@@ -1,0 +1,76 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
+
+const root = resolve(import.meta.dirname, "..")
+const run = (...args) => spawnSync(process.execPath, args, {cwd: root, env: {PATH: "/nonexistent"}, encoding: "utf8"})
+const kmr = (...args) => run("bin/kjs.mjs", "compile", "--backend=kmr", ...args)
+function workspace(t) {
+  const path = mkdtempSync(join(tmpdir(), "kjs-kmr-"))
+  t.after(() => rmSync(path, {recursive: true, force: true}))
+  return path
+}
+async function compile(t, text) {
+  const dir = workspace(t)
+  const file = join(dir, "Main.kt")
+  const output = join(dir, "result.mjs")
+  writeFileSync(file, text)
+  const result = kmr(file, "-o", output)
+  assert.equal(result.status, 0, result.stderr)
+  return import(pathToFileURL(output))
+}
+
+test("cross-file Kotlin overloads, data classes and an executable ESM entry point", t => {
+  const dir = workspace(t)
+  const first = join(dir, "first.mjs")
+  const second = join(dir, "second.mjs")
+  const sample = "examples/kmr-esm"
+  const a = kmr(sample, "-o", first)
+  assert.equal(a.status, 0, a.stderr)
+  const b = kmr(sample+"/src/Model.kt", sample+"/src/Main.kt", "--main", "-o", second)
+  assert.equal(b.status, 0, b.stderr)
+  assert.deepEqual(readFileSync(first), readFileSync(second))
+  const result = run(first)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, "user=KMR score=42\n")
+})
+
+test("captured locals, integer arithmetic, conditional jumps and default arguments", async t => {
+  const m = await compile(t, `
+    fun loop(limit: Int = 5): Int {
+        var total = 0
+        for (i in 1..limit) {
+            if (i == 2) continue
+            total += i
+        }
+        repeat(2) { total++ }
+        return total
+    }
+    fun product(a: Int, b: Int) = a * b
+    fun quotient(a: Int, b: Int) = a / b
+    fun describe(n: Int?) = if (n == null) "missing" else "value=" + n
+  `)
+  assert.equal(m.loop(), 15)
+  assert.equal(m.product(2147483647, 2147483647), 1)
+  assert.equal(m.quotient(-7, 2), -3)
+  assert.throws(() => m.quotient(4, 0))
+  assert.equal(m.describe(null), "missing")
+  assert.equal(m.describe(7), "value=7")
+})
+
+test("failed compilation does not overwrite an earlier result", t => {
+  const dir = workspace(t)
+  const input = join(dir, "Invalid.kt")
+  const output = join(dir, "result.mjs")
+  writeFileSync(output, "unchanged")
+  writeFileSync(input, "fun bad() = missing(1)")
+  const result = kmr(input, "-o", output)
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /UNRESOLVED_REFERENCE/)
+  assert.equal(result.stdout, "")
+  assert.equal(readFileSync(output, "utf8"), "unchanged")
+})

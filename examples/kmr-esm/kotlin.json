@@ -1,0 +1,4 @@
+{
+  "name": "kmr-example",
+  "compiler": { "main": "call" }
+}

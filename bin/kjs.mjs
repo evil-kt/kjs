@@ -7,6 +7,8 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     version: { type: "boolean", short: "v" },
+    backend: { type: "string" }, out: { type: "string", short: "o" },
+    klib: { type: "string", multiple: true }, main: { type: "boolean" },
     explain: { type:"boolean" },
     port: { type: "string" }, host: { type: "string" }, env: { type: "string", short: "e" },
     "kotlin-version": { type: "string" }, platform: { type: "string", multiple: true },
@@ -28,9 +30,13 @@ if (major<22 || major===22 && minor<14) {
   process.exit(1)
 }
 if (values.offline) process.env.KJS_OFFLINE = "1"
-const { projectRoot } = await import("../tool/config.mjs")
 try {
-  if (values.help || cmd === "help") {
+  if (values.backend === "kmr") {
+    const { kmrCommand } = await import("../tool/kmr-backend.mjs")
+    await kmrCommand(positionals, values)
+  } else if (values.backend || values.out || values.klib || values.main) {
+    throw Error("Use --backend=kmr for the experimental compiler and its output options")
+  } else if (values.help || cmd === "help") {
     console.log("kjs --version")
     console.log("kjs <init|deps|env|why|setup|idea|types|check|compile|dev|build|preview|vite> [root] [--env NAME] [--offline] [--force] [--host HOST] [--port PORT]")
     console.log("kjs init [root] [--platform NAME]... [--kotlin-version VERSION]")
@@ -39,6 +45,7 @@ try {
     console.log("New project: kotlin + es. Omitted platform in kotlin.json: none.")
     console.log("Defaults: app, src/**/*.kt, library, auto runtime (JAVA_HOME, PATH, then managed JRE), ES2015 ESM, declarations on, source maps off")
     console.log("kjs check    Check Kotlin and TypeScript without publishing output.dir")
+    console.log("kjs compile --backend=kmr [root | file.kt ...] [-o file.mjs] [--main]  Experimental Common Kotlin backend")
     console.log("kjs compile  Emit selected modules to cache and configured output.dir")
     console.log("kjs build    Build with Vite when configured, otherwise run compile")
     console.log("--stock      Accepted for compatibility. The original Kotlin compiler is now the default.")
@@ -55,6 +62,7 @@ try {
   } else {
     const query=cmd==="why" ? positionals[1] : undefined
     if (cmd==="why" && !query) throw Error("Usage: kjs why <package|package#export|module|provider> [root] [--env NAME]")
+    const { projectRoot } = await import("../tool/config.mjs")
     const root = projectRoot(query ? positionals[2] ?? "." : dir)
     const { environmentsAt, selectProject, sources, environmentSettings } = await import("../tool/project.mjs")
     const env = values.env

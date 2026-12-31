@@ -1,0 +1,184 @@
+package dev.kjs.kmr
+
+import org.jetbrains.kotlin.ir.IrStatement
+import org.jetbrains.kotlin.ir.declarations.*
+import org.jetbrains.kotlin.ir.expressions.*
+import org.jetbrains.kotlin.ir.types.*
+
+/** Keep Kotlin return targets distinct from JS expression wrappers. A return
+ * crossing a lambda or an expression block carries the current invocation's token. */
+internal class Body(val out: Emitter, private val fn: IrFunction?, private val parent: Body? = null) {
+    private var wrappers = 0
+    private var token: String? = null
+    private val loops = mutableMapOf<IrLoop, Int>()
+    private fun id(x: Any) = out.name(x)
+
+    private fun target(which: IrFunction): Body =
+        if (which === fn) this else parent?.target(which) ?: out.fail(which, "Return outside function")
+
+    private fun jumpToken(): String = token ?: out.fresh("return").also { token = it }
+
+    fun function(): String {
+        val function = requireNotNull(fn)
+        if (function is IrSimpleFunction && function.isSuspend) out.fail(function, "Suspend function ${function.id} requires coroutine lowering")
+        val params = function.parameters.filter { it.kind != IrParameterKind.DispatchReceiver }
+        val statements = mutableListOf<String>()
+        function.dispatchReceiverParameter?.let { statements.add("const ${id(it)} = this;") }
+        for (p in params) {
+            val default = p.defaultValue?.let { expression(it.expression) } ?: if (p.varargElementType != null) "[]" else null
+            if (default != null) statements.add("if (${id(p)} === undefined) ${id(p)} = $default;")
+        }
+        when (val body = function.body) {
+            is IrBlockBody -> body.statements.forEach { statements.add(statement(it)) }
+            is IrExpressionBody -> statements.add("return ${expression(body.expression)};")
+            else -> out.fail(function, "Missing body for ${function.id}")
+        }
+        val code = token?.let { t ->
+            block(listOf("const $t = {};", "try ${block(statements)} catch (e) { if (e === $t) return e.value; throw e; }"))
+        } ?: block(statements)
+        return params.joinToString(", ", "(", ") ") { id(it) } + code
+    }
+
+    private fun inlineBlock(value: IrExpression): String {
+        wrappers++
+        val body = try { statement(value, true) } finally { wrappers-- }
+        return "(() => ${block(listOf(body))})()"
+    }
+
+    fun statement(node: IrStatement, result: Boolean = false): String = when (node) {
+        is IrVariable -> (if (node.isVar || node.initializer == null) "let " else "const ") +
+            id(node) + (node.initializer?.let { " = " + expression(it) } ?: "") + ";"
+        is IrSimpleFunction -> "function ${id(node)}" + Body(out, node, this).function()
+        is IrContainerExpression -> block(node.statements.mapIndexed { index, s ->
+            statement(s, result && index == node.statements.lastIndex)
+        })
+        is IrWhen -> buildString {
+            for ((index, branch) in node.branches.withIndex()) {
+                if (index > 0) append(" else ")
+                if (branch !is IrElseBranch) append("if (${expression(branch.condition)}) ")
+                append(block(listOf(statement(branch.result, result))))
+            }
+        }
+        is IrReturn -> {
+            val destination = target(node.returnTargetSymbol.owner as? IrFunction ?: out.fail(node, "Block return"))
+            val value = expression(node.value)
+            if (destination === this && wrappers == 0) "return $value;"
+            else {
+                val t = destination.jumpToken()
+                "$t.value = $value; throw $t;"
+            }
+        }
+        is IrThrow -> "throw ${expression(node.value)};"
+        is IrLoop -> {
+            loops[node] = wrappers
+            val body = block(listOfNotNull(node.body?.let { statement(it) }))
+            val condition = expression(node.condition)
+            loops.remove(node)
+            val code = if (node is IrDoWhileLoop) "do $body while ($condition);" else "while ($condition) $body"
+            "${id(node)}: $code"
+        }
+        is IrBreakContinue -> {
+            if (loops[node.loop] != wrappers) out.fail(node, "Loop jump across expression boundary")
+            (if (node is IrBreak) "break " else "continue ") + id(node.loop) + ";"
+        }
+        is IrTry -> buildString {
+            append("try " + block(listOf(statement(node.tryResult, result))))
+            if (node.catches.isNotEmpty()) {
+                val err = out.fresh("error")
+                append(" catch ($err) {")
+                for (branch in node.catches) {
+                    val p = branch.catchParameter
+                    append("if (${typeTest(p.type, err)}) ")
+                    append(block(listOf("const ${id(p)} = $err;", statement(branch.result, result))))
+                    append(" else ")
+                }
+                append("{ throw $err; }}")
+            }
+            node.finallyExpression?.let { append(" finally " + block(listOf(statement(it)))) }
+        }
+        is IrTypeOperatorCall -> if (node.operator == IrTypeOperator.IMPLICIT_COERCION_TO_UNIT)
+            statement(node.argument) + (if (result) "\nreturn;" else "") else output(node, result)
+        is IrInstanceInitializerCall -> initialize(node.classSymbol.owner)
+        is IrDelegatingConstructorCall -> delegate(node)
+        is IrEnumConstructorCall -> if (fn is IrConstructor) "" else output(node, result)
+        is IrExpression -> output(node, result)
+        else -> out.fail(node, "Statement ${node::class.simpleName}")
+    }
+
+    private fun output(e: IrExpression, result: Boolean) = (if (result) "return " else "") + expression(e) + ";"
+
+    fun expression(e: IrExpression): String = when (e) {
+        is IrConst -> when (e.kind) {
+            IrConstKind.Null -> "null"
+            IrConstKind.String, IrConstKind.Char -> quote(e.value.toString())
+            IrConstKind.Long -> "${e.value}n"
+            else -> e.value.toString()
+        }
+        is IrGetValue -> id(e.symbol.owner)
+        is IrSetValue -> "(${id(e.symbol.owner)} = ${expression(e.value)})"
+        is IrGetField -> field(e)
+        is IrSetField -> "(${field(e)} = ${expression(e.value)})"
+        is IrGetObjectValue -> singleton(e)
+        is IrGetEnumValue -> "${id(e.symbol.owner.parent)}[${quote(e.symbol.owner.id)}]"
+        is IrStringConcatenation -> e.arguments.joinToString(" + ", "(\"\" + ", ")") { "__str(${expression(it)})" }
+        is IrFunctionExpression -> lambda(e.function)
+        is IrRichFunctionReference -> bind(lambda(e.invokeFunction), e.boundValues)
+        is IrFunctionReference -> bind(id(e.symbol.owner), e.arguments.filterNotNull())
+        is IrVararg -> e.elements.joinToString(", ", "[", "]") {
+            when (it) {
+                is IrSpreadElement -> "..." + expression(it.expression)
+                is IrExpression -> expression(it)
+                else -> out.fail(e, "Vararg element")
+            }
+        }
+        is IrTypeOperatorCall -> cast(e)
+        is IrConstructorCall -> construct(e)
+        is IrCall -> call(e)
+        is IrContainerExpression, is IrReturn, is IrThrow, is IrWhen, is IrTry -> inlineBlock(e)
+        else -> out.fail(e, "Expression ${e::class.simpleName}")
+    }
+
+    private fun lambda(function: IrSimpleFunction): String {
+        val js = Body(out, function, this).function()
+        return "(function $js)"
+    }
+
+    private fun bind(function: String, bound: List<IrExpression>) =
+        if (bound.isEmpty()) function else bound.joinToString(", ", "$function.bind(null, ", ")") { expression(it) }
+
+    fun arguments(call: IrFunctionAccessExpression): List<String> =
+        call.arguments.map { it?.let(::expression) ?: "undefined" }
+
+    private fun typeTest(type: IrType, x: String): String {
+        val klass = type.classOrNull?.owner ?: return "$x != null"
+        val test = when (qualified(klass)) {
+            "kotlin.Any" -> "$x != null"
+            "kotlin.String", "kotlin.Char" -> "typeof $x === 'string'"
+            "kotlin.Boolean" -> "typeof $x === 'boolean'"
+            "kotlin.Long" -> "typeof $x === 'bigint'"
+            "kotlin.Byte", "kotlin.Short", "kotlin.Int" -> "Number.isInteger($x)"
+            "kotlin.Float", "kotlin.Double", "kotlin.Number" -> "typeof $x === 'number'"
+            "kotlin.Throwable", "kotlin.Exception" -> "$x instanceof Error"
+            "kotlin.collections.List", "kotlin.collections.MutableList", "kotlin.Array" -> "Array.isArray($x)"
+            "kotlin.collections.Map", "kotlin.collections.MutableMap" -> "$x instanceof Map"
+            "kotlin.collections.Set", "kotlin.collections.MutableSet" -> "$x instanceof Set"
+            else -> if (klass.inSource()) "$x instanceof ${id(klass)}" else out.fail(klass, "Type check ${qualified(klass)}")
+        }
+        return if (type.isMarkedNullable()) "($x == null || $test)" else "($test)"
+    }
+
+    private fun cast(e: IrTypeOperatorCall): String {
+        val arg = expression(e.argument)
+        val test by lazy { typeTest(e.typeOperand, "x") }
+        return when (e.operator) {
+            IrTypeOperator.INSTANCEOF -> "((x) => $test)($arg)"
+            IrTypeOperator.NOT_INSTANCEOF -> "((x) => !$test)($arg)"
+            IrTypeOperator.SAFE_CAST -> "((x) => $test ? x : null)($arg)"
+            IrTypeOperator.CAST -> "((x) => $test ? x : __fail('Invalid cast'))($arg)"
+            IrTypeOperator.IMPLICIT_COERCION_TO_UNIT -> "void ($arg)"
+            IrTypeOperator.IMPLICIT_NOTNULL -> "__notNull($arg)"
+            IrTypeOperator.IMPLICIT_CAST, IrTypeOperator.IMPLICIT_INTEGER_COERCION, IrTypeOperator.REINTERPRET_CAST,
+            IrTypeOperator.IMPLICIT_DYNAMIC_CAST, IrTypeOperator.SAM_CONVERSION -> arg
+        }
+    }
+}
