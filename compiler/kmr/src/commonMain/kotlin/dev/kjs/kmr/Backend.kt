@@ -50,8 +50,8 @@ internal fun block(statements: List<String>): String =
 internal class Emitter(private val module: IrModuleFragment) {
     private val names = mutableMapOf<Any, String>()
     private val exports = linkedMapOf<String, MutableList<Pair<String, String>>>()
-    private val declarations = mutableListOf<String>()
-    private val initializers = mutableListOf<String>()
+    private var declarations = mutableListOf<String>()
+    private var initializers = mutableListOf<String>()
     private val imports = mutableMapOf<String, String>()
     private val files = mutableMapOf<IrDeclaration, IrFile>()
     var file: IrFile = module.files.first()
@@ -75,6 +75,24 @@ internal class Emitter(private val module: IrModuleFragment) {
     fun export(d: IrDeclarationWithName, value: String) {
         if (d.parent !is IrFile || d.name.isSpecial || (d as? IrDeclarationWithVisibility)?.visibility != Visibilities.Public) return
         exports.getOrPut(d.id) { mutableListOf<Pair<String, String>>() }.add(qualified(d.parent) to value)
+    }
+
+    // A local class can close over parameters and local variables. Keep the
+    // class and its generated members inside the current lexical block.
+    fun localClass(c: IrClass): String {
+        val savedDeclarations = declarations
+        val savedInitializers = initializers
+        declarations = mutableListOf()
+        initializers = mutableListOf()
+        try {
+            val nested = Classes(this)
+            nested.index(c)
+            nested.emit()
+            return (declarations + initializers).joinToString("\n")
+        } finally {
+            declarations = savedDeclarations
+            initializers = savedInitializers
+        }
     }
 
     fun declare(js: String) { declarations += js }

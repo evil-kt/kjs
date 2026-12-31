@@ -136,6 +136,12 @@ function __copyOf(xs, n) {
   for (let i=0; i<Math.min(xs.length,n); i++) result[i]=xs[i];
   return __markArray(result);
 }
+function __copyInto(src,dest,at=0,start=0,end=src.length) {
+  if (start<0 || end>src.length || start>end || at<0 || at+end-start>dest.length) __fail("Invalid copy range");
+  const data=src===dest ? src.slice(start,end) : src;
+  for (let i=0;i<end-start;i++) dest[at+i]=data[src===dest ? i : i+start];
+  return dest;
+}
 function __copyRange(xs, start, end) {
   if (start<0 || start>end || end>xs.length) __fail("Invalid array range");
   const result=xs.slice(start,end);
@@ -308,7 +314,16 @@ function __remove(map,key) {
 }
 function __size(xs) { return xs.size ?? xs.length; }
 function __contains(xs,x) { return xs.has ? xs.has(x) : xs.some(it => __eq(it,x)); }
+class __AbstractList {
+  get length() { return this.size; }
+  *[Symbol.iterator]() { for(let i=0;i<this.size;i++) yield this.get(i); }
+}
+function __removeAt(xs,i) {
+  if (i<0 || i>=xs.length) __fail("Index out of bounds: "+i);
+  return xs.splice(i,1)[0];
+}
 function __at(xs,i) {
+  if (xs instanceof __AbstractList) return xs.get(i);
   if (i < 0 || i >= xs.length) __fail("Index out of bounds: " + i);
   return xs[i];
 }

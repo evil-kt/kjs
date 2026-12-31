@@ -17,6 +17,7 @@ internal fun Emitter.slot(fn: IrSimpleFunction): String {
     if (fn.id == "equals" && fn.parameters.size == 2) return "__equals"
     if (fn.id == "hashCode" && fn.parameters.size == 1) return "__hash"
     if (fn.id == "toString" && fn.parameters.size == 1) return "toString"
+    if (syntaxOwner(qualified(fn.parent))) return syntaxSlot(fn.id)
     return fn.overriddenSymbols.firstOrNull()?.let { slot(it.owner) } ?: name(fn)
 }
 
@@ -49,7 +50,10 @@ internal class Classes(private val out: Emitter) {
         val aliases = mutableSetOf<String>()
         val parent = when {
             base == null -> ""
-            base in owners -> " extends ${out.name(base)}"
+            base in owners || base.inSource() -> " extends ${out.name(base)}"
+            qualified(base) == "kotlin.collections.AbstractList" -> " extends __AbstractList"
+            syntaxOwner(qualified(base)) -> " extends " +
+                (out.syntaxClass(qualified(base)) ?: out.fail(c, "Unknown syntax base ${qualified(base)}"))
             qualified(base) in errorClasses -> " extends Error"
             else -> out.fail(c, "Base class ${qualified(base)}")
         }
@@ -143,13 +147,17 @@ internal class Classes(private val out: Emitter) {
 }
 
 internal val errorClasses = setOf("kotlin.Exception", "kotlin.Throwable", "kotlin.IllegalStateException",
-    "kotlin.RuntimeException", "kotlin.IllegalArgumentException", "kotlin.NoSuchElementException")
+    "kotlin.RuntimeException", "kotlin.Error", "kotlin.IndexOutOfBoundsException", "kotlin.IllegalArgumentException", "kotlin.NoSuchElementException")
 
 internal fun Body.initialize(c: IrClass): String {
     val init = mutableListOf<String>()
     // Lambdas in initializers can read earlier properties through the object's
     // global accessor. Publish the receiver after super, before those reads.
     if (c.kind == ClassKind.OBJECT) init.add("${out.name(c)}_instance = this;")
+    if (c.isInner) {
+        val outer = c.parent as IrClass
+        init.add("const ${out.name(outer.thisReceiver!!)} = this.__outer;")
+    }
     c.thisReceiver?.let { init.add("const ${out.name(it)} = this;") }
     for (member in c.declarations) when (member) {
         is IrProperty -> member.backingField?.let { field ->
@@ -181,6 +189,7 @@ internal fun Body.singleton(e: IrGetObjectValue): String {
         qualified(c) == "kotlin.Unit" -> "undefined"
         c.isExternal && c.inSource() -> out.external(c)
         c.inSource() -> "${out.name(c)}_get()"
+        syntaxOwner(qualified(c)) -> "${out.syntaxApi()}.singleton(${quote(c.id)})"
         c.parent is IrClass -> out.libraryConstant(c.parent as IrClass, c.id)
         else -> out.fail(e, "External object ${qualified(c)}")
     }
@@ -193,6 +202,7 @@ internal fun Body.construct(e: IrConstructorCall): String {
         return "${out.name(c)}.${out.name(e.symbol.owner)}($args)"
     if (c.isExternal && c.inSource()) return "new (${out.external(c)})($args)"
     if (c.inSource()) return "new ${out.name(c)}($args)"
+    out.syntaxClass(qualified(c))?.let { return "new $it($args)" }
     return when (val name = qualified(c)) {
         in errorClasses -> "new Error($args)"
         "kotlin.Pair", "kotlin.Triple" -> "[$args]"

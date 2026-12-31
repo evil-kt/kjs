@@ -23,8 +23,10 @@ function assemble(dir) {
   mkdirSync(dir, {recursive:true})
   for (const file of ["NOTICE", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "kmr-backend.mjs",
     "kjs-kmr-cli.mjs", "stdlib-headers.klib"]) cpSync(join(seed, file),join(dir,file))
-  for (const file of ["kjs-kmr.mjs","rebuild.mjs","inputs.mjs"]) cpSync(join(import.meta.dirname,file),join(dir,file))
+  for (const file of ["kjs-kmr.mjs","rebuild.mjs","inputs.mjs","parse.mjs"]) cpSync(join(import.meta.dirname,file),join(dir,file))
   cpSync(join(root,"src/commonMain/kotlin"), join(dir,"source"), {recursive:true})
+  cpSync(join(frontend,"parser"),join(dir,"parser"),{recursive:true})
+  cpSync(join(root,"syntax-runtime/build/runtime"),join(dir,"syntax"),{recursive:true})
   cpSync(join(frontend,"support"),join(dir,"support"),{recursive:true})
   cpSync(join(import.meta.dirname,"SupportApi.kt"),join(dir,"support/SupportApi.kt"))
   cpSync(join(frontend,"kmr"),join(dir,"kmr"),{recursive:true})
@@ -63,24 +65,31 @@ try {
   const report = {
     source:manifest(sourceRoot),
     supportSource:manifest(join(files,"support")),
+    parserSource:manifest(join(files,"parser")),
+    syntaxApi:manifest(join(files,"syntax")),
     frontend:manifest(join(files,"kmr")),
     metadata:manifest(join(files,"headers")),
     stages:[],
   }
   let code = Buffer.from(buildModule(files,compileKotlin,"backend"))
   let support = Buffer.from(buildModule(files,compileKotlin,"support"))
+  let parser = Buffer.from(buildModule(files,compileKotlin,"parser"))
   const stage = n => join(work,"stage"+n)
   for (let n=1; n<=3; n++) {
     const dir = stage(n)
     cpSync(files,dir,{recursive:true})
     writeFileSync(join(dir,"backend.mjs"),code)
     writeFileSync(join(dir,"support.mjs"),support)
-    const summary = {stage:n, bytes:code.length, sha256:digest(code),
+    assert.ok(!parser.includes("./kmr/"), "Parser must not depend on the prebuilt KMR frontend")
+    writeFileSync(join(dir,"parser.mjs"),parser)
+    const summary = {stage:n, parserBytes:parser.length, parserSha256:digest(parser), bytes:code.length, sha256:digest(code),
       supportBytes:support.length, supportSha256:digest(support)}
-    console.log("Stage",n,"backend",summary.bytes,summary.sha256,"support",summary.supportBytes,summary.supportSha256)
+    console.log("Stage",n,"backend",summary.bytes,summary.sha256,"support",summary.supportBytes,summary.supportSha256,
+      "parser",summary.parserBytes,summary.parserSha256)
     report.stages.push(summary)
     if (n < 3) {
       support = rebuild(dir,"support")
+      parser = rebuild(dir,"parser")
       code = rebuild(dir)
     }
   }
@@ -132,7 +141,20 @@ try {
   assert.notEqual(digest(changedHeaders),digest(support))
   writeFileSync(join(changed,"support.mjs"),changedHeaders)
   assert.throws(() => rebuild(changed,"support"),e => /UNRESOLVED_REFERENCE.*'drop'/.test(e.stderr.toString()))
-  report.mutation = {sha256:digest(mutated), checkedGeneratedCode:true, checkedReader:true, checkedHeaders:true}
+  writeFileSync(headers,originalHeaders)
+  writeFileSync(join(changed,"support.mjs"),support)
+  const entry = join(changed,"parser/dev/evilkt/kmr/syntax/KotlinSyntax.kt")
+  const originalEntry = readFileSync(entry,"utf8")
+  const opening = "fun parseKotlin(text: CharSequence): ParsedKotlin {"
+  assert.ok(originalEntry.includes(opening))
+  writeFileSync(entry,originalEntry.replace(opening,opening+'\n    if (text.length > 0) error("modified Kotlin parser was called")'))
+  const changedParser = rebuild(changed,"parser")
+  assert.notEqual(digest(changedParser),digest(parser))
+  writeFileSync(entry,originalEntry)
+  writeFileSync(join(changed,"parser.mjs"),changedParser)
+  assert.throws(() => rebuild(changed,"support"),e=>e.stderr.toString().includes("modified Kotlin parser was called"))
+  report.mutation = {sha256:digest(mutated), checkedGeneratedCode:true, checkedReader:true, checkedHeaders:true,
+    checkedParser:true}
   report.stable = true
   const packed = zip(Object.fromEntries(list(stage(3)).map(f=>[f,readFileSync(join(stage(3),f))])))
   const distribution = join(build,"distributions/kjs-kmr-js.zip")
@@ -145,12 +167,13 @@ try {
   }
   assert.equal(digest(rebuild(replay)),digest(code),"Replaying the ZIP did not reproduce Stage 3")
   assert.equal(digest(rebuild(replay,"support")),digest(support),"Replaying the ZIP did not reproduce the reader")
+  assert.equal(digest(rebuild(replay,"parser")),digest(parser),"Replaying the ZIP did not reproduce the parser")
   if (existsSync(target)) rmSync(target,{recursive:true})
   cpSync(stage(3),target,{recursive:true})
   writeFileSync(distribution,packed)
   report.archiveSha256 = digest(packed)
   writeFileSync(join(build,"bootstrap-js.json"),JSON.stringify(report,null,2)+"\n")
-  console.log("Verified",sources.length,"KJS sources, the KLIB reader and builtins with a separately built frontend:",distribution)
+  console.log("Verified",sources.length,"KJS sources,",Object.keys(report.parserSource).length, "parser files, KLIB reader and builtins. FIR and IR remain prebuilt:",distribution)
 } finally {
   rmSync(work,{recursive:true,force:true})
 }

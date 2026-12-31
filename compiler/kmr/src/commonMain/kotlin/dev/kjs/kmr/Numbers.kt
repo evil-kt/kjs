@@ -43,6 +43,7 @@ internal fun numericExpression(
         "toFloat" -> return "Math.fround(Number($a))"
         "toChar" -> return "String.fromCharCode(Number($a))"
         "rangeTo" -> return "__range($all, true)"
+        "rangeUntil" -> return "__range($all, false)"
         "compareTo" -> return "__compare($all)"
         else -> return null
     }

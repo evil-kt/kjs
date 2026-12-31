@@ -10,4 +10,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "kjs-kmr"
-include("frontend")
+include("frontend", "syntax-runtime")

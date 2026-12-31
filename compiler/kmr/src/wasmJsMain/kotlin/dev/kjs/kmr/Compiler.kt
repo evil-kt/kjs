@@ -18,3 +18,6 @@ fun compileKotlin(module: String, paths: JsArray<JsString>, texts: JsArray<JsStr
     val deps = List(libraries.length) { Klib.read(Base64.decode(libraries[it].toString())) }
     return compileToEsm(input, module, deps, callMain)
 }
+
+@JsExport
+fun observeSyntax(text: String): String = dev.kjs.syntax.syntaxTrace(text)

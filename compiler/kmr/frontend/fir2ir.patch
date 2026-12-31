@@ -193,7 +193,7 @@ index 5c9f4a1..83b0ede 100644
              if (!declared.source.status.isOverride) file.fail(declared.source, "VIRTUAL_MEMBER_HIDDEN", key.first.asString())
              declared.ir as IrSimpleFunction
 diff --git a/commonMain/dev/evilkt/kmr/ir/Module.kt b/commonMain/dev/evilkt/kmr/ir/Module.kt
-index b6bb7bb..f784d09 100644
+index b6bb7bb..2e5dc93 100644
 --- a/commonMain/dev/evilkt/kmr/ir/Module.kt
 +++ b/commonMain/dev/evilkt/kmr/ir/Module.kt
 @@ -175,6 +175,7 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
@@ -204,7 +204,19 @@ index b6bb7bb..f784d09 100644
          if (fir.owner(d)?.let { !fir.isLibrary(it) } == true) {
              (fir.inheritedFrom(d) as? FirFunction)?.let { return target(it, file) }
          }
-@@ -201,6 +202,7 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+@@ -191,16 +192,19 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+
+     private val units = files.associateBy { it.raw }
+     private val functionsBySource = mutableMapOf<FirFunction, Function>()
++    private val anonymousScopes = mutableMapOf<IrClass, Body>()
+     fun anonymous(e: FirAnonymousObjectExpression, body: Body): IrExpression {
+         val d = fir.anonymous(e)
+         val c = newClass(body.file, d)
+         c.visibility = Visibilities.Local
+         c.parent = body.parent
++        anonymousScopes[c] = body
+         c.superTypes = d.superTypeRefs.map { type(body.file, it) }
+         val key = d.symbol.classId.asFqNameString()
          val old = classes.put(key, c)
          try {
              declareMembers(body.file, d, c)
@@ -212,7 +224,7 @@ index b6bb7bb..f784d09 100644
              linkOverrides(body.file, d, c)
              addAnyMembers(body.file, d, c)
              d.declarations.forEach(::convertDeclaration)
-@@ -294,6 +296,11 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+@@ -294,6 +298,11 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
          }
          classNodes.values.sortedBy { it.kind != ClassKind.INTERFACE }.forEach(::link)
          for (p in properties.values + members.values.flatMap { it.values }) defineProperty(p)
@@ -224,7 +236,7 @@ index b6bb7bb..f784d09 100644
          for ((source, c) in classNodes) for (d in source.declarations.filterIsInstance<FirAnonymousInitializer>()) {
              val init = nodes.getValue(d) as IrAnonymousInitializer
              val body = Body(this, fileOf(c), c, c)
-@@ -360,15 +367,14 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+@@ -360,15 +369,14 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
      private fun newClass(file: UnitFile, d: FirRegularClass): IrClass {
          val status = d.status
          if (d.classKind !in listOf(ClassKind.CLASS, ClassKind.INTERFACE, ClassKind.OBJECT, ClassKind.ENUM_CLASS, ClassKind.ANNOTATION_CLASS) ||
@@ -242,7 +254,7 @@ index b6bb7bb..f784d09 100644
          c.parent = file.ir
          c.typeParameters = typeParameters(c, d.typeParameters.filterIsInstance<FirTypeParameter>())
          c.thisReceiver = c.parameter(thisName, c.asType(), d, IrParameterKind.DispatchReceiver, IrDeclarationOrigin.INSTANCE_RECEIVER)
-@@ -411,6 +417,13 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+@@ -411,6 +419,13 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
                      nodes[member] = init
                  }
                  is FirConstructor, is FirNamedFunction -> declareFunction(file, member as FirFunction, c)
@@ -256,3 +268,11 @@ index b6bb7bb..f784d09 100644
                  is FirProperty -> declareProperty(file, member, c)
                  else -> file.fail(member, "UNSUPPORTED_MEMBER", member::class.simpleName.orEmpty())
              }
+@@ -501,6 +516,6 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+         if (f.complete) return
+         if (f.building) f.file.fail(f.source, "TYPECHECKER_HAS_RUN_INTO_RECURSIVE_PROBLEM", f.ir.name.asString())
+         f.building = true
+-        Body(this, f.file, f.ir, f.owner ?: f.outer?.owner, f.outer).compile(f)
++        Body(this, f.file, f.ir, f.owner ?: f.outer?.owner, f.outer ?: anonymousScopes[f.owner]).compile(f)
+         f.complete = true
+     }

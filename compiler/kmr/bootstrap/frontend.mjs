@@ -17,6 +17,7 @@ assert.ok(existsSync(headers),"Run npm run bootstrap:kmr first")
 const {resolveModule, constant, read} = await import("../build/bootstrap-js/kmr/kjs-kmr-frontend.mjs")
 const {readArchive} = await import("../build/bootstrap-js/support.mjs")
 const {emitEsm} = await import("../build/bootstrap-js/backend.mjs")
+const {parseKotlin} = await import("../build/bootstrap-js/parser.mjs")
 const input = readFileSync(archive)
 const zip = unzipSync(input)
 const sources = Object.keys(zip).filter(p=>p.startsWith("commonMain/") && p.endsWith(".kt")).sort()
@@ -32,8 +33,23 @@ for (const bytes of metadata) {
 const decoded = metadata.map(bytes=>readArchive(new Int8Array(bytes)))
 const units = {
   syntax: sources.filter(p=>p.includes("/dev/evilkt/kmr/syntax/") || p.includes("/org/jetbrains/kotlin/kmp/") || p.endsWith("FlexLexer.kt")),
-  frontend: sources,
 }
+// If the KMR measurement is present, use its module membership only. Every
+// file and all of its text still come from the same source distribution.
+const inventory = join(home,"compiler/ir/build/reports/self-compile/results.json")
+if (existsSync(inventory)) {
+  const {results} = JSON.parse(readFileSync(inventory,"utf8"))
+  for (const name of ["raw-fir", "resolve"]) {
+    const row = results.find(r=>r.kind==="frontend" && r.name===name)
+    if (!row) continue
+    const paths = row.paths.map(p=>{
+      const start = Math.max(p.lastIndexOf("/org/")+1,p.lastIndexOf("/dev/evilkt/")+1)
+      return "commonMain/" + p.slice(start || p.lastIndexOf("/")+1)
+    })
+    if (new Set(paths).size===paths.length && paths.every(p=>sources.includes(p))) units[name]=paths.sort()
+  }
+}
+units.frontend = sources
 const report = {input:sha(input), libraries:libs, results:[]}
 mkdirSync(output, {recursive:true})
 for (const [unit, files] of Object.entries(units)) {
@@ -50,10 +66,23 @@ for (const [unit, files] of Object.entries(units)) {
     const js = emitEsm(ir,false)
     assert.ok(!js.includes("./kmr/kjs-kmr-frontend.mjs"),"Generated module references the seed frontend")
     result.phase = "emitted"
+    if (unit === "syntax") {
+      const current = readFileSync(join(root,"build/bootstrap-js/parser.mjs"))
+      assert.equal(sha(js),sha(current),"The source parser did not rebuild itself")
+      const sample = "fun answer() = 42"
+      const {tree,errors} = parseKotlin(sample)
+      assert.equal(errors.length,0)
+      assert.equal(tree.getText(tree.getRoot()),sample)
+      assert.ok(parseKotlin("fun broken( = 1").errors.length)
+      result.phase = "self-compiled"
+    }
     result.sha256 = sha(js)
     result.bytes = Buffer.byteLength(js)
-    result.output = unit + "-" + result.sha256 + ".mjs"
-    writeFileSync(join(output,result.output),js)
+    if (unit === "syntax") result.output = "../bootstrap-js/parser.mjs"
+    else {
+      result.output = unit + "-" + result.sha256 + ".mjs"
+      writeFileSync(join(output,result.output),js)
+    }
   } catch (error) {
     result.error = String(error.message || error)
     const m = /^(.*\.kt):(\d+): (.*)/.exec(result.error)

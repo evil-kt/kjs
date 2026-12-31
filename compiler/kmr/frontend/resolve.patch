@@ -1,5 +1,27 @@
+diff --git a/commonMain/dev/evilkt/kmr/fir/RawFir.kt b/commonMain/dev/evilkt/kmr/fir/RawFir.kt
+index f3b84c2..3a62606 100644
+--- a/commonMain/dev/evilkt/kmr/fir/RawFir.kt
++++ b/commonMain/dev/evilkt/kmr/fir/RawFir.kt
+@@ -1,7 +1,7 @@
+ package dev.evilkt.kmr.fir
+
+ import dev.evilkt.kmr.syntax.ParseError
+-import dev.evilkt.kmr.syntax.parseKotlin
++import dev.evilkt.kmr.syntax.parseForFir
+ import org.jetbrains.kotlin.KtSourceFile
+ import org.jetbrains.kotlin.KtSourceFileLinesMappingFromLineStartOffsets
+ import org.jetbrains.kotlin.fir.FirSession
+@@ -24,7 +24,7 @@ class RawFirBuilder(moduleName: String = "main") {
+     fun build(path: String, source: String): FirFile {
+         require(path.endsWith(".kt")) { "Expected a Kotlin source file: $path" }
+         val text = if ('\r' in source) source.replace("\r\n", "\n").replace('\r', '\n') else source
+-        val parsed = parseKotlin(text)
++        val parsed = parseForFir(text)
+         if (parsed.errors.isNotEmpty()) throw RawFirSyntaxException(path, parsed.errors)
+         val starts = mutableListOf(0)
+         text.forEachIndexed { offset, char -> if (char == '\n') starts += offset + 1 }
 diff --git a/commonMain/dev/evilkt/kmr/resolve/Body.kt b/commonMain/dev/evilkt/kmr/resolve/Body.kt
-index b7a0391..4360f33 100644
+index b7a0391..1cfb5df 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/Body.kt
 +++ b/commonMain/dev/evilkt/kmr/resolve/Body.kt
 @@ -44,7 +44,45 @@ internal class FirBody(
@@ -49,7 +71,32 @@ index b7a0391..4360f33 100644
      private var subject: FirVariable? = null
      private var safe: ConeKotlinType? = null
      private var extensionReceiver: ConeKotlinType? = null
-@@ -91,6 +129,20 @@ internal class FirBody(
+@@ -65,6 +103,7 @@ internal class FirBody(
+         ?: outer?.implicitReceiver() ?: owner?.defaultType()
+
+     fun receivers(): Sequence<ConeKotlinType> = sequence {
++        narrowedThis?.let { yield(it) }
+         (extensionReceiver ?: declaration.receiverParameter?.typeRef?.coneTypeOrNull)?.let { yield(it) }
+         if (outer != null) yieldAll(outer.receivers()) else owner?.let { yield(it.defaultType()) }
+     }
+@@ -73,12 +112,14 @@ internal class FirBody(
+
+     fun implicitThis(type: ConeKotlinType): FirThisReceiverExpression {
+         val body = generateSequence(this) { it.outer }.firstOrNull {
+-            (it.extensionReceiver ?: it.declaration.receiverParameter?.typeRef?.coneTypeOrNull) == type
++            it.narrowedThis == type || (it.extensionReceiver ?: it.declaration.receiverParameter?.typeRef?.coneTypeOrNull) == type
+         }
++        val classOwner = generateSequence(this) { it.outer }.mapNotNull { it.owner }
++            .firstOrNull { it.symbol.classId == type.id }
+         val expr = buildThisReceiverExpression {
+             isImplicit = true
+             coneTypeOrNull = type
+-            calleeReference = buildImplicitThisReference { boundSymbol = body?.thisOwner() ?: owner?.symbol }
++            calleeReference = buildImplicitThisReference { boundSymbol = body?.thisOwner() ?: classOwner?.symbol ?: owner?.symbol }
+         }
+         if (body != null) engine.facts.receiverOwners[expr] = body.declaration
+         return expr
+@@ -91,6 +132,20 @@ internal class FirBody(
      fun enclosingOwners(): Sequence<FirRegularClass> =
          generateSequence(owner) { if (it.status.isInner) engine.facts.owners[it] else null }
 
@@ -70,7 +117,7 @@ index b7a0391..4360f33 100644
      fun classReceiver(required: FirRegularClass) = buildThisReceiverExpression {
          isImplicit = true
          coneTypeOrNull = required.defaultType()
-@@ -140,11 +192,11 @@ internal class FirBody(
+@@ -140,11 +195,11 @@ internal class FirBody(
      private inline fun <T> nested(run: () -> T): T {
          scopes.add(FirLocalScope(engine.session))
          val saved = smart.toMap()
@@ -84,7 +131,7 @@ index b7a0391..4360f33 100644
              narrowedThis = savedThis
          }
      }
-@@ -173,7 +225,13 @@ internal class FirBody(
+@@ -173,7 +228,13 @@ internal class FirBody(
                      bind(s)
                      return StandardTypes.Unit
                  }
@@ -99,7 +146,7 @@ index b7a0391..4360f33 100644
                  val type = expression(init, ref?.coneType)
                  if (ref != null && !types.subtype(type, ref.coneType)) mismatch(init, type, ref.coneType, "INITIALIZER_TYPE_MISMATCH")
                  if (ref == null && type is ConeIntersectionType && init is FirPropertyAccessExpression) {
-@@ -193,7 +251,12 @@ internal class FirBody(
+@@ -193,7 +254,12 @@ internal class FirBody(
              }
              is FirLoop -> {
                  checked(s.condition, StandardTypes.Boolean)
@@ -113,7 +160,7 @@ index b7a0391..4360f33 100644
                  if ((s.condition as? FirLiteralExpression)?.value == true) {
                      var exits = false
                      s.block.accept(object : org.jetbrains.kotlin.fir.visitors.FirVisitorVoid() {
-@@ -205,7 +268,21 @@ internal class FirBody(
+@@ -205,7 +271,21 @@ internal class FirBody(
                      if (!exits) return StandardTypes.Nothing
                  }
              }
@@ -136,7 +183,7 @@ index b7a0391..4360f33 100644
              is FirAugmentedAssignment -> {
                  val left = expression(s.leftArgument)
                  val assign = s.assignOperatorCall()
-@@ -215,6 +292,7 @@ internal class FirBody(
+@@ -215,6 +295,7 @@ internal class FirBody(
                      val type = writable(s.leftArgument)
                      val call = s.simpleOperatorCall()
                      checked(call, type)
@@ -144,7 +191,7 @@ index b7a0391..4360f33 100644
                      engine.facts.operators[s] = call
                  }
              }
-@@ -230,9 +308,10 @@ internal class FirBody(
+@@ -230,9 +311,10 @@ internal class FirBody(
              as? FirVariable ?: fail(e, "VARIABLE_EXPECTED", "Expected a variable")
          if (e.dispatchReceiver?.let { engine.projection?.readonly(it.coneTypeOrNull) } == true)
              fail(e, "VAL_REASSIGNMENT", v.name.asString())
@@ -157,7 +204,7 @@ index b7a0391..4360f33 100644
      }
 
      fun qualifiedName(e: FirExpression?): String? {
-@@ -250,6 +329,22 @@ internal class FirBody(
+@@ -250,6 +332,22 @@ internal class FirBody(
      private fun access(e: FirPropertyAccessExpression): ConeKotlinType {
          val original = e.calleeReference
          val name = original.name
@@ -180,7 +227,7 @@ index b7a0391..4360f33 100644
          if (engine.projection != null && e.explicitReceiver == null && local(name) == null) {
              for (receiver in receivers()) {
                  val t = engine.projection.slotField(receiver, name.asString()) ?: continue
-@@ -272,6 +367,9 @@ internal class FirBody(
+@@ -272,6 +370,9 @@ internal class FirBody(
                      this.name = name
                      resolvedSymbol = property.symbol
                  })
@@ -190,7 +237,22 @@ index b7a0391..4360f33 100644
                  return engine.result(property)
              }
          }
-@@ -348,8 +446,9 @@ internal class FirBody(
+@@ -338,6 +439,14 @@ internal class FirBody(
+                 engine.facts.types[originalReceiver] = declared
+             }
+         }
++        if (member == null && explicit == null && local == null && outer != null) {
++            for (candidate in outer.receivers()) {
++                val inherited = findProperty(candidate) ?: continue
++                member = inherited
++                receiver = candidate
++                break
++            }
++        }
+         if (member == null && explicit == null && owner != null) {
+             for (c in enclosingOwners()) {
+                 member = c.declarations.filterIsInstance<FirProperty>().find { it.name == name && it.receiverParameter == null }
+@@ -348,8 +457,9 @@ internal class FirBody(
              }
          }
          if (local == null && member == null && explicit == null) {
@@ -202,7 +264,7 @@ index b7a0391..4360f33 100644
              val property = companion?.declarations?.filterIsInstance<FirProperty>()?.find { it.name == name }
              if (property != null) {
                  member = property
-@@ -405,7 +504,10 @@ internal class FirBody(
+@@ -405,7 +515,10 @@ internal class FirBody(
          })
          if (variable == null) return obj!!.defaultType()
          if (local != null) {
@@ -213,7 +275,7 @@ index b7a0391..4360f33 100644
              smart[listOf(local)]?.let { narrowed ->
                  e.replaceConeTypeOrNull(declared)
                  engine.facts.smartCasts[e] = narrowed
-@@ -414,7 +516,12 @@ internal class FirBody(
+@@ -414,11 +527,19 @@ internal class FirBody(
              return declared
          }
          val result = engine.result(variable)
@@ -226,8 +288,17 @@ index b7a0391..4360f33 100644
 +        }
          if (receiver!!.isMarkedNullable) fail(e, "UNSAFE_CALL", unsafeReceiver(receiver.display()))
          val containing = engine.facts.owners[member]
-         e.replaceDispatchReceiver(if (explicit == null && containing?.status?.isCompanion == true)
-@@ -496,10 +603,17 @@ internal class FirBody(
+-        e.replaceDispatchReceiver(if (explicit == null && containing?.status?.isCompanion == true)
+-            classReceiver(containing) else receiverFor(e, containing))
++        e.replaceDispatchReceiver(when {
++            explicit == null && containing?.status?.isCompanion == true -> classReceiver(containing)
++            explicit == null && receiver != implicitReceiver() && receiver in receivers() -> implicitThis(receiver)
++            else -> receiverFor(e, containing)
++        })
+         val base = containing?.let { types.corresponding(receiver, it.symbol.classId) } ?: receiver
+         val type = types.apply(result, types.bindings(base))
+         stable(e)?.let { smart[it] }?.let { narrowed ->
+@@ -496,10 +617,17 @@ internal class FirBody(
                  array
              }
              is FirGetClassCall -> {
@@ -248,7 +319,7 @@ index b7a0391..4360f33 100644
              }
              is FirLiteralExpression -> {
                  if (e.kind == ConstantValueKind.Error) fail(e, "UNSUPPORTED_LITERAL", e.kind.toString())
-@@ -612,6 +726,7 @@ internal class FirBody(
+@@ -612,6 +740,7 @@ internal class FirBody(
                      else -> fail(e, "UNSUPPORTED_TYPE_OPERATOR", e.operation.name)
                  }
              }
@@ -256,7 +327,7 @@ index b7a0391..4360f33 100644
              is FirAnonymousFunctionExpression -> lambda(e, expected?.functionSignature()?.dropLast(1), expected?.functionSignature()?.last())
              is FirCheckNotNullCall -> expression(e.argumentList.arguments.single()).withNullability(false)
              is FirWhenExpression -> branch(e, expected)
-@@ -661,7 +776,9 @@ internal class FirBody(
+@@ -661,7 +790,9 @@ internal class FirBody(
          val access = ref as? FirPropertyAccessExpression ?: return null
          val variable = (access.calleeReference as? FirResolvedNamedReference)?.resolvedSymbol?.fir as? FirVariable
              ?: return null
@@ -267,7 +338,7 @@ index b7a0391..4360f33 100644
                  variable.status.modality in setOf(Modality.ABSTRACT, Modality.OPEN))) return null
          val receiver = access.explicitReceiver ?: return listOf(variable)
          if (receiver is FirThisReceiverExpression) return listOf(variable)
-@@ -749,10 +866,14 @@ internal class FirBody(
+@@ -749,10 +880,14 @@ internal class FirBody(
          val cases = mutableSetOf<FirRegularClass>()
          val entries = mutableSetOf<FirEnumEntry>()
          val initial = smart.toMap()
@@ -282,7 +353,7 @@ index b7a0391..4360f33 100644
              val test = case.condition
              val otherwise = test is FirElseIfTrueCondition
              if (otherwise) hasElse = true else checked(test, StandardTypes.Boolean)
-@@ -799,6 +920,18 @@ internal class FirBody(
+@@ -799,6 +934,18 @@ internal class FirBody(
                  }
              }
              if (test is FirBooleanOperatorExpression) collectEntries(test)
@@ -301,7 +372,7 @@ index b7a0391..4360f33 100644
              val branchType = block(case.result, expected ?: result.takeIf { it != StandardTypes.Nothing && it.id != StandardClassIds.Nothing }
                  ?.takeIf { case.result.statements.singleOrNull() is FirFunctionCall &&
                      (case.result.statements.single() as FirFunctionCall).argumentList.arguments.isEmpty() })
-@@ -806,11 +939,11 @@ internal class FirBody(
+@@ -806,11 +953,11 @@ internal class FirBody(
              smart.clear()
              smart.putAll(saved)
              narrow(test, false)
@@ -315,7 +386,7 @@ index b7a0391..4360f33 100644
              narrowedThis = initialThis
          }
          subject = previous
-@@ -828,6 +961,8 @@ internal class FirBody(
+@@ -828,6 +975,8 @@ internal class FirBody(
              }
              else -> false
          }

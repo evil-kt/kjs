@@ -94,11 +94,18 @@ val jsApi = tasks.register<Zip>("jsApi") {
 }
 
 tasks.register<Sync>("stageJsFrontend") {
-    inputs.property("layoutVersion", 2)
+    inputs.property("layoutVersion", 3)
     dependsOn("jsProductionExecutableCompileSync")
     from(layout.buildDirectory.dir("compileSync/js/main/productionExecutable/kotlin")) {
         include("*.mjs")
         into("kmr")
+    }
+    // The generated parser must use exactly the published grammar sources.
+    from(zipTree(sourceArchive)) {
+        include("commonMain/dev/evilkt/kmr/syntax/**/*.kt", "commonMain/org/jetbrains/kotlin/kmp/**/*.kt",
+            "commonMain/*FlexLexer.kt")
+        eachFile { path = "parser/" + path.removePrefix("commonMain/") }
+        includeEmptyDirs = false
     }
     // Rebuild the upstream reader verbatim, including its private constructor.
     from(zipTree(sourceArchive)) {

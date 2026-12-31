@@ -55,6 +55,7 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
     val rest = args.tail().joinToString()
     fun binary(op: String) = "(${arg(0)} $op ${arg(1)})"
     fun unsupported(): Nothing = out.fail(e, "Unlinked call $owner.$name")
+    if (syntaxOwner(owner)) return out.syntaxCall(e, owner, name, args)
     if (isKmrPackage(owner)) return out.libraryCall(e, owner, name, args)
     if (!owner.startsWith("kotlin.") && owner != "kotlin") unsupported()
     if (owner == "kotlin.internal.ir") return when (name) {
@@ -91,6 +92,7 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
             "((lazy) => lazy.value)($all)" else unsupported()
         "byteArrayOf", "intArrayOf", "shortArrayOf", "longArrayOf", "floatArrayOf", "doubleArrayOf",
         "booleanArrayOf", "charArrayOf" -> "__primitive(${quote(e.type.className()!!)}, $a ?? [])"
+        "arrayOfNulls" -> "__markArray(new Array($a).fill(null))"
         "arrayOf" -> "__markArray($a ?? [])"
         "emptyArray" -> "__markArray([])"
         "to" -> "[$all]"

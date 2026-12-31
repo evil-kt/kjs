@@ -35,3 +35,26 @@ index 971cd64..1aa2807 100644
                      processor(symbol)
                  }
              }
+diff --git a/commonMain/org/jetbrains/kotlin/kmp/utils/SyntaxElementTypesWithIds.kt b/commonMain/org/jetbrains/kotlin/kmp/utils/SyntaxElementTypesWithIds.kt
+index f086694..24ac0ec 100644
+--- a/commonMain/org/jetbrains/kotlin/kmp/utils/SyntaxElementTypesWithIds.kt
++++ b/commonMain/org/jetbrains/kotlin/kmp/utils/SyntaxElementTypesWithIds.kt
+@@ -26,6 +26,10 @@ abstract class SyntaxElementTypesWithIds {
+      */
+     fun getElementTypeId(syntaxElementType: SyntaxElementType?): Int = syntaxElementType?.index?.let { indexToIdMap[it] } ?: NO_ID
+
++    private val typesById = mutableMapOf<Int, SyntaxElementType>()
++
++    internal fun registeredType(id: Int): SyntaxElementType = typesById.getValue(id)
++
+     fun register(id: Int, name: String): SyntaxElementType {
+         return SyntaxElementType(name).also {
+             if (indexToIdMap.containsValue(id)) {
+@@ -33,6 +37,7 @@ abstract class SyntaxElementTypesWithIds {
+             }
+             // Don't check for the existing `index` because it's handled by syntax-api lib, and it's assumed to be initialized properly.
+             indexToIdMap[it.index] = id
++            typesById[id] = it
+         }
+     }
+ }

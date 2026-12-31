@@ -56,6 +56,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
     }
 
     fun statement(node: IrStatement, result: Boolean = false): String = when (node) {
+        is IrClass -> out.localClass(node)
         is IrVariable -> (if (node.isVar || node.initializer == null) "let " else "const ") +
             id(node) + (node.initializer?.let { " = " + expression(it) } ?: "") + ";"
         is IrLocalDelegatedProperty -> listOf<IrStatement?>(node.delegate, node.getter, node.setter).mapNotNull { it }
