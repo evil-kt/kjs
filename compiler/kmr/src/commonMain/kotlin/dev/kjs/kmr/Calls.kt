@@ -16,7 +16,7 @@ internal fun Body.call(e: IrCall): String {
     }
     val args = arguments(e)
     val all = args.joinToString()
-    val rest = args.drop(1).joinToString()
+    val rest = args.tail().joinToString()
     if (owner?.kind == ClassKind.ENUM_CLASS && target.origin == IrDeclarationOrigin.ENUM_CLASS_SPECIAL_MEMBER) {
         val type = out.name(owner)
         return when (target.id) {
@@ -28,7 +28,7 @@ internal fun Body.call(e: IrCall): String {
     }
     if (target.inSource()) {
         if (target.isExternal || owner?.isExternal == true) {
-            val reference = if (owner == null) out.external(property ?: target)
+            val reference = if (owner == null) (property?.let { out.external(it) } ?: out.external(target))
                 else "(${args.first()})[${quote(property?.id ?: target.id)}]"
             return when {
                 property == null -> "$reference(${if (owner == null) all else rest})"
@@ -48,13 +48,14 @@ internal fun Body.call(e: IrCall): String {
 private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>): String {
     val owner = qualified(target.parent)
     val name = target.id
-    fun arg(i: Int) = args.getOrElse(i) { out.fail(e, "Missing argument $i for $owner.$name") }
+    fun arg(i: Int) = args.getOrNull(i) ?: out.fail(e, "Missing argument $i for $owner.$name")
     val a = args.getOrNull(0) ?: "undefined"
     val b = args.getOrNull(1) ?: "undefined"
     val all = args.joinToString()
-    val rest = args.drop(1).joinToString()
+    val rest = args.tail().joinToString()
     fun binary(op: String) = "(${arg(0)} $op ${arg(1)})"
     fun unsupported(): Nothing = out.fail(e, "Unlinked call $owner.$name")
+    if (isKmrPackage(owner)) return out.libraryCall(e, owner, name, args)
     if (!owner.startsWith("kotlin.") && owner != "kotlin") unsupported()
     if (owner == "kotlin.internal.ir") return when (name) {
         "EQEQ" -> "__eq($all)"

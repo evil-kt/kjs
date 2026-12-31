@@ -1,26 +1,51 @@
 package dev.kjs.kmr
 
+import kotlin.text.indexOf
+
 /** Link the transitive runtime helpers referenced by this module. Helper
  * definitions start at column zero and dependencies all use the __ prefix. */
 internal object Runtime {
-    private val definitions by lazy {
-        val source = source()
-        val starts = Regex("""(?m)^(?:function|class|const) (__[A-Za-z0-9_]+)""").findAll(source).toList()
-        starts.mapIndexed { i, match ->
-            val end = starts.getOrNull(i + 1)?.range?.first ?: source.length
-            match.groupValues[1] to source.substring(match.range.first, end).trimEnd()
-        }.toMap()
+    private fun endOfName(chars: CharArray, from: Int): Int {
+        var i = from
+        while (i < chars.size && (chars[i].isLetterOrDigit() || chars[i] == '_')) i++
+        return i
+    }
+
+    private val definitions = index(source())
+
+    private fun index(code: String): Map<String, String> {
+        val starts = mutableListOf<Int>()
+        val names = mutableListOf<String>()
+        val chars = code.toCharArray()
+        var start = 0
+        while (start < code.length) {
+            val end = code.indexOf('\n', start)
+            val line = code.substring(start, if (end == -1) code.length else end)
+            if (line.startsWith("function __") || line.startsWith("class __") || line.startsWith("const __")) {
+                val offset = start + line.indexOf("__")
+                names.add(code.substring(offset, endOfName(chars, offset)))
+                starts.add(start)
+            }
+            if (end == -1) break
+            start = end + 1
+        }
+        starts.add(code.length)
+        val definitions = linkedMapOf<String, String>()
+        for ((i, name) in names.withIndex()) {
+            definitions[name] = code.substring(starts[i], starts[i + 1]).trimEnd()
+        }
+        return definitions
     }
 
     fun link(code: List<String>): String {
         val selected = mutableSetOf<String>()
         fun include(s: String) {
+            val chars = s.toCharArray()
             var i = 0
             while (true) {
                 val start = s.indexOf("__", i)
                 if (start == -1) break
-                i = start + 2
-                while (i < s.length && (s[i].isLetterOrDigit() || s[i] == '_')) i++
+                i = endOfName(chars, start + 2)
                 val key = s.substring(start, i)
                 if (selected.add(key)) definitions[key]?.let(::include)
             }
@@ -97,6 +122,21 @@ function __iterator(xs) {
     hasNext() { return !(row ??= iterator.next()).done; },
     next() { if (!this.hasNext()) __fail("Iterator exhausted"); const v=row.value; row=null; return v; }
   };
+}
+function __index(text, search, start=0, ignoreCase=false) {
+  return ignoreCase ? text.toLowerCase().indexOf(search.toLowerCase(),start) : text.indexOf(search,start);
+}
+function __letterOrDigit(c) { return /[\p{L}\p{Nd}]/u.test(c); }
+function __prepend(text, prefix="    ") {
+  return text.split(/\r\n?|\n/).map(s=>s.trim() ? prefix+s : s.length<prefix.length ? prefix : s).join("\n");
+}
+function __trimIndent(text) {
+  const lines=text.split(/\r\n?|\n/);
+  const nonblank=lines.filter(l=>l.trim());
+  const n=nonblank.length ? Math.min(...nonblank.map(l=>l.length-l.trimStart().length)) : 0;
+  if (lines.length && !lines[0].trim()) lines.shift();
+  if (lines.length && !lines.at(-1).trim()) lines.pop();
+  return lines.map(l=>l.slice(n)).join("\n");
 }
 function __match(op, value, other, ignoreCase = false) {
   return ignoreCase ? value.toLowerCase()[op](other.toLowerCase()) : value[op](other);

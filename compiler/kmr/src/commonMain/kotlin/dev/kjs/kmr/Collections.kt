@@ -3,6 +3,7 @@ package dev.kjs.kmr
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.expressions.IrCall
 import org.jetbrains.kotlin.ir.types.*
+import kotlin.text.removeSuffix
 
 /**
  * Selected JS operations for the Kotlin collection declarations supplied by
@@ -14,7 +15,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
     val b = args.getOrNull(1) ?: "undefined"
     val c = args.getOrNull(2) ?: "undefined"
     val all = args.joinToString()
-    val rest = args.drop(1).joinToString()
+    val rest = args.tail().joinToString()
     val output = call.type.className()
     val receiver = target.parameters.firstOrNull()?.type?.className()
     val multi = target.parameters.lastOrNull()?.name?.asString() in setOf("elements", "map", "pairs")
@@ -86,6 +87,13 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
     if (owner == "kotlin.text") return when (name) {
         "forEachIndexed" -> "__charEach($all)"
         "buildString" -> "__builder($a)"
+        "map" -> "($a).split('').map($b)"
+        "prependIndent" -> "__prepend($all)"
+        "trimIndent" -> "__trimIndent($a)"
+        "trimEnd" -> if (args.size == 1) "($a).trimEnd()" else null
+        "isLetterOrDigit" -> "__letterOrDigit($a)"
+        "indexOf" -> "__index($all)"
+        "removeSuffix" -> "((x,s)=>x.endsWith(s)?x.slice(0,x.length-s.length):x)($all)"
         "isBlank" -> "(($a).trim().length === 0)"
         "isNotBlank" -> "(($a).trim().length !== 0)"
         "isNullOrBlank" -> "(!($a)?.trim())"
@@ -107,6 +115,8 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
     }
     val map = owner.substringAfterLast('.').endsWith("Map")
     return when (name) {
+        "coerceAtLeast" -> "Math.max($all)"
+        "subList" -> "($a).slice($rest)"
         "until" -> "__range($a, $b, false)"
         "append" -> if (owner == "kotlin.text.StringBuilder") "($a).append($rest)" else null
         "compareBy" -> "__compareBy($a)"

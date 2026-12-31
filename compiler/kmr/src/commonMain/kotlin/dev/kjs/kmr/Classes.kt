@@ -69,7 +69,7 @@ internal class Classes(private val out: Emitter) {
             }
             if (fn.body == null && fn.modality == Modality.ABSTRACT) return
             members += key + Body(out, fn).function()
-            for (baseFn in fn.overriddenSymbols.drop(1)) copies[out.slot(baseFn.owner)] = "$name.prototype.$key"
+            for (baseFn in fn.overriddenSymbols.tail()) copies[out.slot(baseFn.owner)] = "$name.prototype.$key"
         }
         val public = c.declarations.filterIsInstance<IrSimpleFunction>()
             .filter { it.visibility == Visibilities.Public && !it.name.isSpecial }.groupBy { it.id }
@@ -98,7 +98,7 @@ internal class Classes(private val out: Emitter) {
                 }
             }
             is IrClass, is IrAnonymousInitializer, is IrEnumEntry, is IrTypeAlias -> Unit
-            else -> out.fail(d, "Member ${d::class.simpleName}")
+            else -> out.fail(d, "Member ${d.toString()}")
         }
         out.declare("class $name$parent " + block(members))
         for ((key, impl) in copies) out.declare("$name.prototype.$key = $impl;")
@@ -140,16 +140,18 @@ internal class Classes(private val out: Emitter) {
 internal val errorClasses = setOf("kotlin.Exception", "kotlin.Throwable", "kotlin.IllegalStateException",
     "kotlin.RuntimeException", "kotlin.IllegalArgumentException", "kotlin.NoSuchElementException")
 
-internal fun Body.initialize(c: IrClass): String = buildList {
-    c.thisReceiver?.let { add("const ${out.name(it)} = this;") }
+internal fun Body.initialize(c: IrClass): String {
+    val init = mutableListOf<String>()
+    c.thisReceiver?.let { init.add("const ${out.name(it)} = this;") }
     for (member in c.declarations) when (member) {
         is IrProperty -> member.backingField?.let { field ->
-            field.initializer?.let { add("this.${out.name(field)} = ${expression(it.expression)};") }
+            field.initializer?.let { init.add("this.${out.name(field)} = ${expression(it.expression)};") }
         }
-        is IrAnonymousInitializer -> member.body.statements.forEach { add(statement(it)) }
+        is IrAnonymousInitializer -> member.body.statements.forEach { init.add(statement(it)) }
         else -> Unit
     }
-}.joinToString("\n")
+    return init.joinToString("\n")
+}
 
 internal fun Body.delegate(e: IrDelegatingConstructorCall): String {
     val base = qualified(e.symbol.owner.parent)
@@ -167,6 +169,7 @@ internal fun Body.singleton(e: IrGetObjectValue): String {
         qualified(c) == "kotlin.Unit" -> "undefined"
         c.isExternal && c.inSource() -> out.external(c)
         c.inSource() -> "${out.name(c)}_get()"
+        c.parent is IrClass -> out.libraryConstant(c.parent as IrClass, c.id)
         else -> out.fail(e, "External object ${qualified(c)}")
     }
 }

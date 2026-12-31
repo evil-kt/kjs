@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.ir.IrStatement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
 import org.jetbrains.kotlin.ir.types.*
+import org.jetbrains.kotlin.ir.types.isMarkedNullable
 
 /** Keep Kotlin return targets distinct from JS expression wrappers. A return
  * crossing a lambda or an expression block carries the current invocation's token. */
@@ -57,7 +58,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
     fun statement(node: IrStatement, result: Boolean = false): String = when (node) {
         is IrVariable -> (if (node.isVar || node.initializer == null) "let " else "const ") +
             id(node) + (node.initializer?.let { " = " + expression(it) } ?: "") + ";"
-        is IrLocalDelegatedProperty -> listOfNotNull(node.delegate, node.getter, node.setter)
+        is IrLocalDelegatedProperty -> listOf<IrStatement?>(node.delegate, node.getter, node.setter).mapNotNull { it }
             .joinToString("\n") { statement(it) }
         is IrSimpleFunction -> "function ${id(node)}" + Body(out, node, this).function()
         is IrContainerExpression -> block(node.statements.mapIndexed { index, s ->
@@ -118,7 +119,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         }
         is IrEnumConstructorCall -> if (fn is IrConstructor) "" else output(node, result)
         is IrExpression -> output(node, result)
-        else -> out.fail(node, "Statement ${node::class.simpleName}")
+        else -> out.fail(node, "Statement ${node.toString()}")
     }
 
     private fun loop(node: IrLoop): String {
@@ -190,14 +191,19 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         is IrGetField -> field(e)
         is IrSetField -> "(${field(e)} = ${expression(e.value)})"
         is IrGetObjectValue -> singleton(e)
-        is IrGetEnumValue -> "${id(e.symbol.owner.parent)}[${quote(e.symbol.owner.id)}]"
+        is IrGetEnumValue -> {
+            val entry = e.symbol.owner
+            val c = entry.parent as IrClass
+            if (c.inSource()) "${id(c)}[${quote(entry.id)}]"
+            else out.libraryConstant(c, entry.id)
+        }
         is IrStringConcatenation -> e.arguments.joinToString(" + ", "(\"\" + ", ")") { "__str(${expression(it)})" }
         is IrFunctionExpression -> lambda(e.function)
         is IrDynamicMemberExpression -> "(${expression(e.receiver)})[${quote(e.memberName)}]"
         is IrDynamicOperatorExpression -> dynamic(e)
         is IrRichPropertyReference -> propertyReference(e)
         is IrRichFunctionReference -> bind(lambda(e.invokeFunction), e.boundValues)
-        is IrFunctionReference -> bind(id(e.symbol.owner), e.arguments.filterNotNull())
+        is IrFunctionReference -> bind(id(e.symbol.owner), e.arguments.mapNotNull { it })
         is IrVararg -> e.elements.joinToString(", ", "[", "]") {
             when (it) {
                 is IrSpreadElement -> "..." + expression(it.expression)
@@ -209,7 +215,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         is IrConstructorCall -> construct(e)
         is IrCall -> call(e)
         is IrContainerExpression, is IrReturn, is IrThrow, is IrWhen, is IrTry -> inlineBlock(e)
-        else -> out.fail(e, "Expression ${e::class.simpleName}")
+        else -> out.fail(e, "Expression ${e.toString()}")
     }
 
     private fun lambda(function: IrSimpleFunction): String {
@@ -236,19 +242,23 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             "kotlin.collections.List", "kotlin.collections.MutableList", "kotlin.Array" -> "Array.isArray($x)"
             "kotlin.collections.Map", "kotlin.collections.MutableMap" -> "$x instanceof Map"
             "kotlin.collections.Set", "kotlin.collections.MutableSet" -> "$x instanceof Set"
-            else -> if (klass.inSource()) "$x instanceof ${id(klass)}" else out.fail(klass, "Type check ${qualified(klass)}")
+            else -> when {
+                klass.inSource() -> "$x instanceof ${id(klass)}"
+                isKmrPackage(qualified(klass)) -> "${out.irApi()}.matches($x, ${quote(klass.id)})"
+                else -> out.fail(klass, "Type check ${qualified(klass)}")
+            }
         }
         return if (type.isMarkedNullable()) "($x == null || $test)" else "($test)"
     }
 
     private fun cast(e: IrTypeOperatorCall): String {
         val arg = expression(e.argument)
-        val test by lazy { typeTest(e.typeOperand, "x") }
+        fun test() = typeTest(e.typeOperand, "x")
         return when (e.operator) {
-            IrTypeOperator.INSTANCEOF -> "((x) => $test)($arg)"
-            IrTypeOperator.NOT_INSTANCEOF -> "((x) => !$test)($arg)"
-            IrTypeOperator.SAFE_CAST -> "((x) => $test ? x : null)($arg)"
-            IrTypeOperator.CAST -> "((x) => $test ? x : __fail('Invalid cast'))($arg)"
+            IrTypeOperator.INSTANCEOF -> "((x) => ${test()})($arg)"
+            IrTypeOperator.NOT_INSTANCEOF -> "((x) => !${test()})($arg)"
+            IrTypeOperator.SAFE_CAST -> "((x) => ${test()} ? x : null)($arg)"
+            IrTypeOperator.CAST -> "((x) => ${test()} ? x : __fail('Invalid cast'))($arg)"
             IrTypeOperator.IMPLICIT_COERCION_TO_UNIT -> "void ($arg)"
             IrTypeOperator.IMPLICIT_NOTNULL -> "__notNull($arg)"
             IrTypeOperator.IMPLICIT_CAST, IrTypeOperator.IMPLICIT_INTEGER_COERCION, IrTypeOperator.REINTERPRET_CAST,
