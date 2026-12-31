@@ -4,6 +4,8 @@
 
 项目目前处于实验阶段，支持 TypeScript 6 和 Kotlin 2.5.0、2.4.21。
 
+`kmr-k2` 分支新增[独立的 Common Kotlin 后端](compiler/kmr/README.md)。用 `npm run build:kmr` 构建一次，再用 `node bin/kjs.mjs compile --backend=kmr examples/kmr-esm` 生成 ES 模块。默认编译器保持原样。
+
 0.0.7 支持[插件提供的 FIR 作用域和泛型 JS 导出](docs/binding-plugins.md)。组件库可以保留链式事件、作用域插槽和实例引用的类型。**升级到 0.0.7 时，请同步更新 [IDEA 插件](idea/README.md)至 0.0.7 或更高的兼容版本。**
 
 Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引用 `@evil-kt/stdlib`，最终由 Vite、Bun 或其他打包器进行 Tree Shaking。旧工程请移除 `output.stdlib`。详见[输出规则和书架实测](benchmarks/kvue-esm/README.md)。

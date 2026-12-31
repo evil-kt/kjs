@@ -43,8 +43,8 @@ export async function kmrCommand([cmd, ...args], values) {
   const file = resolve(dest)
   mkdirSync(dirname(file), {recursive: true})
   const temporary = file + "." + process.pid + ".tmp"
+  writeFileSync(temporary, code, {flag: "wx"})
   try {
-    writeFileSync(temporary, code, {flag: "wx"})
     renameSync(temporary, file)
   } finally {
     rmSync(temporary, {force: true})

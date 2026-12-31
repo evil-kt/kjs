@@ -84,6 +84,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
         }
     }
     if (owner == "kotlin.text") return when (name) {
+        "forEachIndexed" -> "__charEach($all)"
         "buildString" -> "__builder($a)"
         "isBlank" -> "(($a).trim().length === 0)"
         "isNotBlank" -> "(($a).trim().length !== 0)"

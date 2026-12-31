@@ -105,6 +105,9 @@ function __after(s, delimiter, fallback = s) {
   const i=s.lastIndexOf(delimiter);
   return i < 0 ? fallback : s.substring(i+delimiter.length);
 }
+function __charEach(s, action) {
+  for (let i=0; i<s.length; i++) action(i, s[i]);
+}
 function __builder(build) {
   const target = {
     text:"",

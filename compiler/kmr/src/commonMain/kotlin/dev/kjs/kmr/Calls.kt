@@ -109,47 +109,8 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
     }
     if (owner == "kotlin.String" && name == "plus") return "($a + __str($b))"
     if (owner in numeric) {
-        val type = e.type.className()
-        val long = type == "kotlin.Long"
-        fun operand(i: Int): String {
-            val raw = arg(i)
-            val source = e.arguments[i]?.type?.className()
-            return when {
-                long && source != "kotlin.Long" -> "BigInt($raw)"
-                !long && source == "kotlin.Long" -> "Number($raw)"
-                else -> raw
-            }
-        }
-        val left = operand(0)
-        fun op(token: String) = "($left $token ${operand(1)})"
-        val raw = when (name) {
-            "plus" -> op("+")
-            "minus" -> op("-")
-            "times" -> if (type == "kotlin.Int") "Math.imul($all)" else op("*")
-            "div" -> if (type == "kotlin.Int") "__div($all)" else op("/")
-            "rem" -> if (type == "kotlin.Int") "__rem($all)" else op("%")
-            "and" -> op("&")
-            "unaryMinus" -> "(-$left)"
-            "unaryPlus" -> left
-            "inc" -> "($left + ${if (long) "1n" else "1"})"
-            "dec" -> "($left - ${if (long) "1n" else "1"})"
-            "toLong" -> return if (owner == "kotlin.Long") a else "BigInt(Math.trunc($a))"
-            "toInt" -> return if (owner == "kotlin.Long") "Number(BigInt.asIntN(32, $a))" else "__int($a)"
-            "toByte" -> return "((Number($a) << 24) >> 24)"
-            "toShort" -> return "((Number($a) << 16) >> 16)"
-            "toDouble" -> return "Number($a)"
-            "toFloat" -> return "Math.fround(Number($a))"
-            "toChar" -> return "String.fromCharCode(Number($a))"
-            "rangeTo" -> return "__range($all, true)"
-            "compareTo" -> return "__compare($all)"
-            else -> unsupported()
-        }
-        return when (type) {
-            "kotlin.Int" -> "($raw | 0)"
-            "kotlin.Long" -> "BigInt.asIntN(64, $raw)"
-            "kotlin.Float" -> "Math.fround($raw)"
-            else -> raw
-        }
+        val types = e.arguments.map { it?.type?.className() }
+        return numericExpression(owner, name, e.type.className(), args, types) ?: unsupported()
     }
     return collection(e, target, owner, name, args) ?: unsupported()
 }

@@ -18,20 +18,6 @@ fun emitEsm(module: IrModuleFragment, callMain: Boolean = false): String = Emitt
 
 class BackendException(message: String) : IllegalArgumentException(message)
 
-internal fun quote(text: String): String = buildString {
-    append('"')
-    for (c in text) when (c) {
-        '"' -> append("\\\"")
-        '\\' -> append("\\\\")
-        '\n' -> append("\\n")
-        '\r' -> append("\\r")
-        '\t' -> append("\\t")
-        else -> if (c.code < 32 || c.isSurrogate() || c == '\u2028' || c == '\u2029')
-            append("\\u" + c.code.toString(16).padStart(4, '0')) else append(c)
-    }
-    append('"')
-}
-
 internal val IrDeclarationWithName.id get() = name.asString()
 
 internal fun qualified(owner: IrDeclarationParent): String = when (owner) {
