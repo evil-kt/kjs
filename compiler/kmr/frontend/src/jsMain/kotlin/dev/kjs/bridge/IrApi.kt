@@ -45,7 +45,9 @@ fun matches(value: dynamic, classifier: String): Boolean = when (classifier) {
     "IrCall" -> value is IrCall
     "IrCatch" -> value is IrCatch
     "IrClass" -> value is IrClass
+    "IrClassReference" -> value is IrClassReference
     "IrClassSymbol" -> value is IrClassSymbol
+    "IrGetClass" -> value is IrGetClass
     "IrConst" -> value is IrConst
     "IrConstructor" -> value is IrConstructor
     "IrConstructorCall" -> value is IrConstructorCall
@@ -143,7 +145,11 @@ fun constant(owner: String, name: String): dynamic = when (owner) {
 fun read(receiver: Any?, key: String): dynamic {
     val result: Any? = when (key) {
         "annotations" -> (receiver as IrAnnotationContainer).annotations
-        "argument" -> (receiver as IrTypeOperatorCall).argument
+        "argument" -> when (receiver) {
+            is IrTypeOperatorCall -> receiver.argument
+            is IrGetClass -> receiver.argument
+            else -> invalid(receiver, key)
+        }
         "arguments" -> when (receiver) {
             is IrMemberAccessExpression<*> -> receiver.arguments
             is IrDynamicOperatorExpression -> receiver.arguments

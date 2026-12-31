@@ -14,7 +14,9 @@ const output = join(root,"build/frontend-self")
 const sha = data => createHash("sha256").update(data).digest("hex")
 assert.equal(typeof WebAssembly,"undefined","Use --no-expose-wasm")
 assert.ok(existsSync(headers),"Run npm run bootstrap:kmr first")
-const {compileKotlin} = await import("../build/bootstrap-js/kjs-kmr.mjs")
+const {resolveModule, constant, read} = await import("../build/bootstrap-js/kmr/kjs-kmr-frontend.mjs")
+const {readArchive} = await import("../build/bootstrap-js/support.mjs")
+const {emitEsm} = await import("../build/bootstrap-js/backend.mjs")
 const input = readFileSync(archive)
 const zip = unzipSync(input)
 const sources = Object.keys(zip).filter(p=>p.startsWith("commonMain/") && p.endsWith(".kt")).sort()
@@ -27,6 +29,7 @@ for (const bytes of metadata) {
   assert.ok(Object.keys(entries).every(f=>f.endsWith("/") || f.endsWith(".knm") || f === "default/manifest"))
   assert.ok(!Object.keys(entries).some(f=>f.includes("package_dev.evilkt.kmr")), "KMR metadata on the classpath")
 }
+const decoded = metadata.map(bytes=>readArchive(new Int8Array(bytes)))
 const units = {
   syntax: sources.filter(p=>p.includes("/dev/evilkt/kmr/syntax/") || p.includes("/org/jetbrains/kotlin/kmp/") || p.endsWith("FlexLexer.kt")),
   frontend: sources,
@@ -37,24 +40,30 @@ for (const [unit, files] of Object.entries(units)) {
   assert.ok(files.length)
   const paths = files.map(p=>p.slice("commonMain/".length))
   const texts = files.map(p=>strFromU8(zip[p]))
-  const result = {unit, files:paths.length}
+  const result = {unit, files:paths.length, phase:"frontend"}
   try {
-    const js = compileKotlin("kmr-"+unit, paths, texts, metadata.map(bytes=>bytes.toString("base64")), false)
+    const sources = new Map(paths.map((path,i)=>[path,texts[i]]))
+    const ir = resolveModule(sources,"kmr-"+unit,constant("LibraryPlatform","JS"),decoded)
+    result.irFiles = read(ir,"files").length
+    assert.equal(result.irFiles,files.length)
+    result.phase = "backend"
+    const js = emitEsm(ir,false)
     assert.ok(!js.includes("./kmr/kjs-kmr-frontend.mjs"),"Generated module references the seed frontend")
+    result.phase = "emitted"
     result.sha256 = sha(js)
     result.bytes = Buffer.byteLength(js)
     result.output = unit + "-" + result.sha256 + ".mjs"
     writeFileSync(join(output,result.output),js)
   } catch (error) {
-    result.error = error.message
-    const m = /^(.*\.kt):(\d+): (.*)/.exec(error.message)
+    result.error = String(error.message || error)
+    const m = /^(.*\.kt):(\d+): (.*)/.exec(result.error)
     if (m && paths.includes(m[1])) {
       const lines = texts[paths.indexOf(m[1])].slice(0, Number(m[2])).split("\n")
       result.position = [m[1], lines.length, lines.at(-1).length+1].join(":")
     }
     process.exitCode = 1
   }
-  console.log(unit, result.files, result.position ?? "", result.error ?? result.sha256)
+  console.log(unit, result.files, result.phase, result.position ?? "", result.error ?? result.sha256)
   report.results.push(result)
   writeFileSync(join(output,"results.json"), JSON.stringify(report,null,2)+"\n")
 }

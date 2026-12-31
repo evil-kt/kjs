@@ -2,9 +2,27 @@
 
 `kmr-k2` 分支提供一个可选的 Kotlin → ES Module 编译器。KMR 负责在内存中生成 `IrModuleFragment`，KJS 用 Common Kotlin 将绑定后的声明、符号与表达式转换为 JavaScript。默认的 KJS 编译和 Vite、IDEA 流程保持原样。
 
+## 自举范围
+
+`npm run bootstrap:kmr` 构建种子和三代编译器。每一代重编译 `src/commonMain/kotlin` 下的全部后端、KMR 的 `KlibArchive.kt`、`Library.kt` 和 `CommonHeaders.kt`，以及负责导出的 `SupportApi.kt`。这些 Kotlin 源码随 JS 发行包提供。
+
+- 第 0 代由官方 Kotlin 2.5.0 构建，包括一个 Wasm 种子编译器和一个供各代使用的独立 KMR/JS 前端库。
+- 第 1 代由 Wasm 种子从源码生成 `backend.mjs` 和 `support.mjs`。前者发射 JS，后者读取 KLIB 并按所需函数元数生成标准库声明。
+- 第 2、3 代分别由上一代在 Node.js 下从相同源码重建。验证器关闭 Wasm 和子进程，只允许读取本代目录。三代的编译结果和包内每个文件都须逐字节一致。它还会变更乘法发射、KLIB 平台检查和标准库声明，检查生成代码或诊断是否相应变化。
+- `kmr/` 下的解析器、Raw FIR、Resolve、FIR2IR 及其基础类仍由官方 Kotlin/JS 构建。完整自举还要求从这些 Kotlin 源文件重建前端，并用重建后的编译器再次编译自己。`npm run test:kmr-frontend` 单独检查当前源码编译进度。
+
 ## 使用独立编译器
 
-解压 `kjs-kmr-wasm.zip`，在解压目录用支持 Wasm GC 的 Node.js 运行。测试使用 Node.js 23.11。无需安装 npm 依赖或启动 JVM。
+解压 `kjs-kmr-js.zip`，在解压目录用 Node.js 运行，无需 JVM、Wasm 或 npm 依赖。以下操作会从包内 Kotlin 源码还原两个生成模块。测试环境为 Node.js 23.11。
+
+```sh
+node --no-expose-wasm rebuild.mjs backend > next-backend.mjs
+node --no-expose-wasm rebuild.mjs support > next-support.mjs
+cmp backend.mjs next-backend.mjs
+cmp support.mjs next-support.mjs
+```
+
+编译普通工程时可使用下方命令。`kjs-kmr-wasm.zip` 也提供相同的命令行，需要支持 Wasm GC 的 Node.js。
 
 ```sh
 printf '%s\n' 'fun main() { println(6 * 7) }' > Main.kt
@@ -27,14 +45,19 @@ KJS 以 `kmr-ir-common.zip` 作为前端输入。它包含 KMR 的解析器、Ra
 
 ```sh
 export KMR_HOME="$(cd ../kmr && pwd)"
-npm run build:kmr
-node bin/kjs.mjs check --backend=kmr examples/kmr-esm
-node bin/kjs.mjs compile --backend=kmr examples/kmr-esm
+npm ci --ignore-scripts
+npm run bootstrap:kmr
+node --no-expose-wasm bin/kjs.mjs check --backend=kmr-js examples/kmr-esm
+node --no-expose-wasm bin/kjs.mjs compile --backend=kmr-js examples/kmr-esm
 node examples/kmr-esm/.kjs/kmr/kmr-example.mjs
 # user=KMR score=42
 ```
 
-`npm run build:kmr` 先构建 KMR 的 `:commonSourcesZip`，再生成 `compiler/kmr/build/distributions/kjs-kmr-wasm.zip`。本地依赖齐备时可设置 `KJS_OFFLINE=1`。已有独立源码包时，设置 `KMR_IR_SOURCES` 为绝对路径即可跳过前端源码打包。没有 KMR 检出目录时需要本机 Gradle，可用 `GRADLE` 指定可执行文件。实验性编译器单独打包，不随默认 npm 包发布。
+`npm run bootstrap:kmr` 将通过验证的发行包写入 `compiler/kmr/build/distributions/kjs-kmr-js.zip`。各代源码、元数据、固定前端依赖和生成模块的 SHA-256 见 `compiler/kmr/build/bootstrap-js.json`。
+
+构建时用 Git 在解压目录应用 `frontend/` 下的补丁。`stdlib.patch` 维护声明来源，`symbols.patch` 处理导入，`resolve.patch` 和 `fir2ir.patch` 处理类型与 IR 转换。JS 端以 `simpleName` 代替不支持的 JVM 插件键 `qualifiedName`，同名插件键可能冲突。KLIB 读取器的原始源码用于自编译，桥接库中的构造器改为 `internal`，用于接收已解码的包。
+
+只需 Wasm 版本时可选 `--backend=kmr`。`npm run build:kmr` 先构建 KMR 的 `:commonSourcesZip`，再生成 `compiler/kmr/build/distributions/kjs-kmr-wasm.zip`。本地依赖齐备时可设置 `KJS_OFFLINE=1`。已有独立源码包时，设置 `KMR_IR_SOURCES` 为绝对路径即可跳过前端源码打包。没有 KMR 检出目录时需要本机 Gradle，可用 `GRADLE` 指定可执行文件。实验性编译器单独打包，不随默认 npm 包发布。
 
 ## 内存入口
 
@@ -60,14 +83,19 @@ npm run test:kmr-backend
 "$KMR_HOME/gradlew" -p compiler/kmr compileCommonMainKotlinMetadata jvmTest wasmJsNodeTest --max-workers=2
 "$KMR_HOME/gradlew" -p "$KMR_HOME" kmrSourcesZip
 npm run test:kmr-fragments
+npm run bootstrap:kmr
+npm run test:kmr-js
+npm run test:kmr-frontend
 ```
 
 - `test:kmr-backend` 从源码构建发布 ZIP，验证 CLI、跨文件调用、命名实参求值顺序、委托、动态调用和失败时的输出保护，并在临时目录解压运行。另将实际的 `Numbers.kt` 和 `Literals.kt` 连同测试入口编译为 JS，用生成的代码发射第二个可执行模块，验证 32 位溢出和 UTF-16 转义。
 - `test:kmr-fragments` 从 KMR 的模块清单计算依赖，逐个编译、导入和调用 12 个无需 actual 的发布单元，再合编去重的 29 个文件，重复全部行为检查。可用 `KMR_LIBRARY_SOURCES` 指定 `kmr-sources-*.zip`。输出与摘要保存在 `compiler/kmr/build/verification/`。
+- `test:kmr-js` 核对 KLIB 读取结果、标准库生成、CLI 行为和 12 个发布单元的执行结果，同时逐份对照 Wasm 版与 JS 版生成的程序。
+- `test:kmr-frontend` 对 `kmr-ir-common.zip` 的原始源码分别检查解析器和整个前端。只提供外部依赖的声明元数据，排除前端自身的 KLIB。报告位于 `compiler/kmr/build/frontend-self/results.json`。`frontend` 代表尚未得到完整 IR，`backend` 代表已通过 IR 验证但发射 JS 失败，`emitted` 代表成功生成 JS。任一组失败都会返回非零状态。此检查仍在推进。
 - 默认 KJS 测试保持独立。构建原 CLI 后，资源紧张时可使用 `node --test --test-concurrency=1 test/*.test.mjs`。
 
 ## 边界
 
 这是供自举实验使用的后端。支持验证集中的函数、类与继承、接口与 SAM、枚举、数据类、属性、分支、循环、闭包、部分异常处理、访问器、标准库和序列构造。运行时覆盖范围有限，数值边界、可空类型、集合、异常和反射行为仍有差异。缺少通用协程状态机、任意 KLIB 函数体链接、完整 Kotlin/JS ABI、TypeScript 推断、增量编译、源码映射和 Vue 插件处理。遇到不支持的节点或无法链接的符号时应先检查编译诊断。
 
-当前仍需官方 Kotlin 编译器构建最初的 Wasm 编译器。两份发射器源码的自编译只是局部验证，尚未完成前端与后端整体自举。
+前端源码能生成 JavaScript 后，还需要验证这些模块能独立运行并重建下一代。后端的三代一致性只覆盖已经参与重编译的模块。

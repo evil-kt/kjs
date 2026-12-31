@@ -85,6 +85,10 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         "run" -> if (args.size == 1) "($a)()" else "__let($all)"
         "repeat" -> "__repeat($all)"
         "maxOf" -> "Math.max($all)"
+        "minOf" -> "Math.min($all)"
+        "lazy" -> "__lazyValue($all)"
+        "getValue" -> if (target.parameters.first().type.className() == "kotlin.Lazy")
+            "((lazy) => lazy.value)($all)" else unsupported()
         "byteArrayOf", "intArrayOf", "shortArrayOf", "longArrayOf", "floatArrayOf", "doubleArrayOf",
         "booleanArrayOf", "charArrayOf" -> "__primitive(${quote(e.type.className()!!)}, $a ?? [])"
         "arrayOf" -> "__markArray($a ?? [])"
@@ -96,6 +100,29 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         "asDynamic", "unsafeCast" -> a
         "<get-undefined>" -> "undefined"
         "jsTypeOf" -> "typeof ($a)"
+        else -> unsupported()
+    }
+    if (owner.endsWith(".Companion") && owner.removeSuffix(".Companion") in numericCompanions &&
+        name.startsWith("<get-") && name.endsWith(">")) {
+        val key = name.removePrefix("<get-").removeSuffix(">")
+        return "($a)[${quote(key)}]"
+    }
+    if (owner == "kotlin.reflect.KClass") return when (name) {
+        "<get-simpleName>" -> "(($a).__kotlinName?.split('.').at(-1) ?? null)"
+        "<get-qualifiedName>" -> "(($a).__kotlinName ?? null)"
+        else -> unsupported()
+    }
+    if (owner == "kotlin.Lazy") return when (name) {
+        "<get-value>" -> "($a).value"
+        "isInitialized" -> "($a).isInitialized()"
+        else -> unsupported()
+    }
+    if (owner == "kotlin.Char") return when (name) {
+        "rangeTo" -> "__chars($all)"
+        "minus" -> "(($a).charCodeAt(0) - ($b).charCodeAt(0))"
+        "compareTo" -> "__compare($all)"
+        "toString" -> a
+        "equals" -> "__eq($all)"
         else -> unsupported()
     }
     if (owner.startsWith("kotlin.reflect.K") && name in setOf("get", "set"))

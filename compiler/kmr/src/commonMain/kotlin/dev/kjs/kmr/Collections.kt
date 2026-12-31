@@ -38,7 +38,16 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
             }
             "component1", "component2" -> "($a)[${if (name == "component1") 0 else 1}]"
             "toPair" -> "[...$a]"
+            "get" -> "((m,k) => m.has(k) ? m.get(k) : null)($all)"
             "getValue" -> "__value($all)"
+            "asSequence" -> "((xs) => __sequence(function*() { yield* xs; }))($a)"
+            "generateSequence" -> "__generate($all)"
+            "reversed" -> "Array.from($a).reverse()"
+            "toIntArray", "toByteArray", "toShortArray", "toLongArray",
+            "toCharArray", "toBooleanArray", "toFloatArray", "toDoubleArray" ->
+                "__primitive(${quote(call.type.className()!!)}, Array.from($a))"
+            "contentEquals" -> "__contentsEqual($all)"
+            "contentHashCode" -> "__contentHash($a)"
             "getOrPut" -> "__getOrPut($all)"
             "getOrNull" -> "((xs,i)=> i >= 0 && i < xs.length ? xs[i] : null)($all)"
             "set" -> "void ($a).set($rest)"
@@ -47,6 +56,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
             "<get-indices>" -> "__range(0, ($a).length, false)"
             "<get-lastIndex>" -> "(($a).length - 1)"
             "toList", "toMutableList", "asList" -> "Array.from($a)"
+            "filterNotNull" -> "Array.from($a).filter(x => x != null)"
             "copyOf" -> "__copyOf($all)"
             "copyOfRange" -> "__copyRange($all)"
             "toTypedArray" -> "__markArray(Array.from($a))"
@@ -98,6 +108,9 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
         "trimIndent" -> "__trimIndent($a)"
         "trimEnd" -> if (args.size == 1) "($a).trimEnd()" else null
         "isLetterOrDigit" -> "__letterOrDigit($a)"
+        "isWhitespace" -> "__whitespace($a)"
+        "isHighSurrogate" -> "__surrogate($a, 0xd800)"
+        "isLowSurrogate" -> "__surrogate($a, 0xdc00)"
         "indexOf" -> "__index($all)"
         "removeSuffix" -> "((x,s)=>x.endsWith(s)?x.slice(0,x.length-s.length):x)($all)"
         "isBlank" -> "(($a).trim().length === 0)"
@@ -114,6 +127,9 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
         "substringAfterLast", "substringBeforeLast", "substringAfter", "substringBefore" ->
             "__substring(${name.endsWith("Last")}, ${name.startsWith("substringAfter")}, $all)"
         "uppercase" -> "($a).toUpperCase()"
+        "replaceFirstChar" -> "((s,f) => s ? f(s[0]) + s.slice(1) : s)($all)"
+        "uppercaseChar" -> "__upperChar($a)"
+        "forEach" -> "((s,f) => __charEach(s, (_,c) => f(c)))($all)"
         "lowercase" -> "($a).toLowerCase()"
         "toCharArray" -> "__markArray(($a).split(''))"
         "concatToString" -> "($a).join('')"
@@ -125,7 +141,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
     val map = owner.substringAfterLast('.').endsWith("Map")
     return when (name) {
         "coerceAtLeast" -> "Math.max($all)"
-        "subList" -> "($a).slice($rest)"
+        "subList", "subSequence" -> "($a).slice($rest)"
         "downTo" -> "__range($a, $b, true, -1)"
         "until" -> "__range($a, $b, false)"
         "append" -> if (owner == "kotlin.text.StringBuilder") "($a).append($rest)" else null
@@ -141,7 +157,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
         "addAll" -> "__addAll($all)"
         "removeFirst", "removeLast" -> "__pop($a, ${name == "removeLast"})"
         "last", "first" -> "__query(${quote(name)}, $a)"
-        "contains", "containsKey" -> if (owner == "kotlin.ranges.IntRange")
+        "contains", "containsKey" -> if (owner in setOf("kotlin.ranges.IntRange", "kotlin.ranges.LongRange", "kotlin.ranges.CharRange"))
             "((r,x)=>r.first<=x&&x<=r.last)($a, $b)" else "__contains($all)"
         "containsAll" -> "((xs,ys)=>Array.from(ys).every(y=>__contains(xs,y)))($all)"
         "iterator" -> "__iterator($a)"

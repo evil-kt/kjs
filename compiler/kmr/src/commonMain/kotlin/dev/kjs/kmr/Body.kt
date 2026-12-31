@@ -186,6 +186,11 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             IrConstKind.Long -> "${e.value}n"
             else -> e.value.toString()
         }
+        is IrGetClass -> "__classOf(${expression(e.argument)}, ${quote(e.argument.type.className() ?: "")})"
+        is IrClassReference -> {
+            val owner = e.symbol.owner as? IrClass ?: out.fail(e, "Unbound class literal")
+            if (owner.inSource()) id(owner) else "__builtinClass(${quote(qualified(owner))})"
+        }
         is IrGetValue -> id(e.symbol.owner)
         is IrSetValue -> "(${id(e.symbol.owner)} = ${expression(e.value)})"
         is IrGetField -> field(e)

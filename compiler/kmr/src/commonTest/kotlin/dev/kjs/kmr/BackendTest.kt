@@ -26,6 +26,18 @@ class BackendTest {
         assertContains(error.message!!, "KMR_JS_UNSUPPORTED")
     }
 
+    @Test fun assignmentsAreCheckedOnEveryPath() {
+        fun reject(source: String, code: String) {
+            val error = assertFailsWith<dev.evilkt.kmr.ir.IrCompilationException> {
+                compileToEsm(mapOf("Flow.kt" to source))
+            }
+            assertContains(error.message!!, "[$code]")
+        }
+        reject("fun f(b: Boolean): Int { val x: Int; if (b) x = 1; return x }", "UNINITIALIZED_VARIABLE")
+        reject("fun f(): Int { val x: Int; x = 1; x = 2; return x }", "VAL_REASSIGNMENT")
+        reject("fun f(a: String?): Int { var x = a; if (x != null) { x = null; return x.length }; return 0 }", "UNSAFE_CALL")
+    }
+
     @Test fun escapeCodeUnitsWithoutEscapingOutOfTheJsLiteral() {
         assertEquals("\"a\\\"\\\\\\n\\u2028\\ud800\"", quote("a\"\\\n\u2028\ud800"))
     }

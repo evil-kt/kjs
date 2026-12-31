@@ -1,0 +1,37 @@
+diff --git a/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt b/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt
+index 23ea301..cd3e3d1 100644
+--- a/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt
++++ b/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt
+@@ -21,6 +21,16 @@ class FirSymbolProvider(files: List<FirFile>, private val aliases: Map<String, S
+             while (!current.isRoot && packages.add(current)) current = current.parent()
+         }
+         fun registerNested(c: FirRegularClass) {
++            if (c.classKind == org.jetbrains.kotlin.descriptors.ClassKind.OBJECT) {
++                for (member in c.declarations) {
++                    val name = when (member) {
++                        is FirProperty -> member.name
++                        is FirNamedFunction -> member.name
++                        else -> continue
++                    }
++                    declarations.getOrPut(c.symbol.classId.asFqNameString() + "." + name.asString()) { mutableListOf() }.add(member)
++                }
++            }
+             for (child in c.declarations.filterIsInstance<FirRegularClass>()) {
+                 val id = child.symbol.classId
+                 classifiers[id] = child.symbol
+diff --git a/commonMain/org/jetbrains/kotlin/fir/scopes/impl/FirAbstractImportingScope.kt b/commonMain/org/jetbrains/kotlin/fir/scopes/impl/FirAbstractImportingScope.kt
+index 971cd64..1aa2807 100644
+--- a/commonMain/org/jetbrains/kotlin/fir/scopes/impl/FirAbstractImportingScope.kt
++++ b/commonMain/org/jetbrains/kotlin/fir/scopes/impl/FirAbstractImportingScope.kt
+@@ -85,9 +85,9 @@ abstract class FirAbstractImportingScope(
+             if (isExcluded(import, importedName)) continue
+             val parentClassId = import.resolvedParentClassId
+
+-            if (parentClassId != null) continue
++            val parent = parentClassId?.let { FqName(it.asFqNameString()) } ?: import.packageFqName
+             if (importedName.isSpecial || importedName.identifier.isNotEmpty()) {
+-                for (symbol in getTopLevelCallableSymbols(import.packageFqName, importedName)) {
++                for (symbol in getTopLevelCallableSymbols(parent, importedName)) {
+                     processor(symbol)
+                 }
+             }

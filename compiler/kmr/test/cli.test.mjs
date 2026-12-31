@@ -143,3 +143,80 @@ test("delegated locals, evaluation order, escapes and generated JS helper names"
   assert.equal(m.order(), 21)
   assert.equal(m.escaped(), 'a"b\\c\n')
 })
+
+test("interface delegation forwards members and respects overrides", async t => {
+  const m = await compile(t, `
+    interface Delegate {
+        val value: Int
+        fun count(delta: Int): Int
+        fun title(): String
+    }
+    class Base(override val value: Int) : Delegate {
+        override fun count(delta: Int): Int = value + delta
+        override fun title() = "base"
+    }
+    class Wrapper(val wrapped: Delegate) : Delegate by wrapped {
+        override fun title() = "override"
+    }
+    fun result(): String {
+        val wrapper = Wrapper(Base(20))
+        return wrapper.title() + ":" + (wrapper.value + wrapper.count(2))
+    }
+  `)
+  assert.equal(m.result(), "override:42")
+})
+
+test("delayed assignment, callable names, enum constructors and imported members", async t => {
+  const m = await compile(t, `
+    package sample
+    import sample.Settings.offset
+    object Settings { val offset = 40 }
+    enum class Choice(val code: Int, vararg val words: String) {
+        FIRST(1, "a", "b"), SECOND(2);
+        companion object { fun parse(s: String): Choice = valueOf(s) }
+    }
+    class Reader {
+        fun pick(name: String): Int {
+            val n: Int
+            if (name == "FIRST") n = Choice.parse(name).words.size else n = 1
+            return offset + n
+        }
+        fun label(): String = ::pick.name
+    }
+    typealias Selector = Reader
+    fun value(name: String): Int = Selector().pick(name)
+    fun label(): String = Reader().label()
+    fun size(a: String?): Int {
+        var s = a
+        var total = 0
+        while (s != null) {
+            total += s.length
+            s = null
+        }
+        return total
+    }
+  `)
+  assert.equal(m.value("FIRST"),42)
+  assert.equal(m.value("SECOND"),41)
+  assert.equal(m.label(),"pick")
+  assert.equal(m.size(null),0)
+  assert.equal(m.size("KMR"),3)
+})
+
+test("provideDelegate and lazy initialize the property once", async t => {
+  const m = await compile(t, `
+    import kotlin.reflect.KProperty
+    class Cell(val name: String) {
+        operator fun getValue(o: Any?, p: KProperty<*>) = name
+    }
+    object Provider {
+        operator fun provideDelegate(o: Any?, p: KProperty<*>) = Cell(p.name)
+    }
+    val key by Provider
+    var count = 0
+    val memo by lazy(LazyThreadSafetyMode.PUBLICATION) { count++; key }
+    fun read() = memo + count
+  `)
+  assert.equal(m.read(),"key1")
+  assert.equal(m.read(),"key1")
+})

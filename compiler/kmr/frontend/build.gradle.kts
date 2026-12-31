@@ -6,7 +6,7 @@ val kmr = providers.environmentVariable("KMR_HOME").orNull?.let(::file)
     ?: rootDir.resolve("../../../kmr")
 val sourceArchive = providers.environmentVariable("KMR_IR_SOURCES").orNull?.let(::file)
     ?: kmr.resolve("compiler/ir/build/distributions/kmr-ir-common.zip")
-val libraryPatch = file("stdlib.patch")
+val patches = listOf("stdlib", "symbols", "resolve", "fir2ir").map { file("$it.patch") }
 val operations = objects.newInstance<SourcePatch>()
 abstract class SourcePatch @Inject constructor(private val commands: ExecOperations) {
     fun applyTo(root: File, patch: File) {
@@ -21,7 +21,7 @@ abstract class SourcePatch @Inject constructor(private val commands: ExecOperati
 
 val unpackFrontend = tasks.register<Sync>("unpackFrontend") {
     inputs.property("portablePluginKey", 1)
-    inputs.file(libraryPatch)
+    inputs.files(patches)
     from(zipTree(sourceArchive)) {
         include("commonMain/**/*.kt")
         // Only the bridge needs to reconstruct an already decoded library.
@@ -35,7 +35,7 @@ val unpackFrontend = tasks.register<Sync>("unpackFrontend") {
         }
     }
     into(layout.buildDirectory.dir("sources"))
-    doLast { operations.applyTo(destinationDir, libraryPatch) }
+    doLast { patches.forEach { patch -> operations.applyTo(destinationDir, patch) } }
 }
 
 kotlin {

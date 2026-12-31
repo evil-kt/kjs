@@ -28,9 +28,9 @@ internal fun numericExpression(
         "or" -> op("|")
         "xor" -> op("^")
         "inv" -> "(~$left)"
-        "shl" -> op("<<")
-        "shr" -> op(">>")
-        "ushr" -> op(">>>")
+        "shl" -> if (long) "($left << BigInt(${args[1]} & 63))" else op("<<")
+        "shr" -> if (long) "($left >> BigInt(${args[1]} & 63))" else op(">>")
+        "ushr" -> if (long) "(BigInt.asUintN(64, $left) >> BigInt(${args[1]} & 63))" else op(">>>")
         "unaryMinus" -> "(-$left)"
         "unaryPlus" -> left
         "inc" -> "($left + ${if (long) "1n" else "1"})"

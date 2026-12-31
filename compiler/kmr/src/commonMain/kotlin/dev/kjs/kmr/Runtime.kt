@@ -96,6 +96,12 @@ function __eq(a, b) {
     return a.size===b.size && Array.from(a).every(v=>b.has(v));
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v,i) => __eq(v,b[i]));
 }
+function __contentsEqual(a,b) {
+  return a===b || a!=null && b!=null && a.length===b.length && a.every((v,i)=>__eq(v,b[i]));
+}
+function __contentHash(a) {
+  return a==null ? 0 : a.reduce((h,v)=>(Math.imul(h,31)+__hash(v))|0,1);
+}
 function __hash(x) {
   if (x == null) return 0;
   if (x.__hash) return x.__hash();
@@ -139,7 +145,39 @@ function __decode(bytes, start=0, end=bytes.length, strict=false) {
   if (start<0 || end>bytes.length || start>end) __fail("Invalid byte range");
   return new TextDecoder("utf-8", {fatal:strict, ignoreBOM:true}).decode(bytes.subarray(start,end));
 }
-function __range(first, end, inclusive, step=1) {
+const __builtins = new Map();
+function __builtinClass(name) {
+  if (!__builtins.has(name)) __builtins.set(name, Object.freeze({__kotlinName:name}));
+  return __builtins.get(name);
+}
+function __classOf(x, type) {
+  if (typeof x==="string") return __builtinClass(type==="kotlin.Char" ? type : "kotlin.String");
+  if (typeof x==="bigint") return __builtinClass("kotlin.Long");
+  if (typeof x==="number") return __builtinClass(["kotlin.Int","kotlin.Byte","kotlin.Short","kotlin.Float"].includes(type) ? type : "kotlin.Double");
+  if (typeof x==="boolean") return __builtinClass("kotlin.Boolean");
+  return x?.constructor ?? __builtinClass(type);
+}
+function __generate(seed, next) {
+  return __sequence(function*() { for (let x=seed; x!=null; x=next(x)) yield x; });
+}
+const __lazyModes = Object.fromEntries(["SYNCHRONIZED","PUBLICATION","NONE"].map((name,ordinal)=>[name,{name,ordinal,toString:()=>name}]));
+function __lazyValue(...args) {
+  let init=args.at(-1), value;
+  return {
+    get value() {
+      if (init) { value=init(); init=null; }
+      return value;
+    },
+    isInitialized() { return !init; },
+    toString() { return init ? "Lazy value not initialized yet." : __str(value); }
+  };
+}
+function __chars(first,last) {
+  return {first,last,*[Symbol.iterator]() {
+    for(let i=first.charCodeAt(0); i<=last.charCodeAt(0); i++) yield String.fromCharCode(i);
+  }};
+}
+function __range(first, end, inclusive, step=typeof first==="bigint" ? 1n : 1) {
   const last = inclusive ? end : end - 1;
   return { first, last, step, *[Symbol.iterator]() {
     for (let i=first; step>0 ? i<=last : i>=last; i+=step) yield i;
@@ -156,6 +194,23 @@ function __iterator(xs) {
 function __index(text, search, start=0, ignoreCase=false) {
   return ignoreCase ? text.toLowerCase().indexOf(search.toLowerCase(),start) : text.indexOf(search,start);
 }
+function __whitespace(c) { return /[\p{Z}\u0009-\u000d\u001c-\u001f]/u.test(c); }
+function __surrogate(c,start) { const n=c.charCodeAt(0); return n>=start && n<start+0x400; }
+const __limits = {
+  "kotlin.Int": {MIN_VALUE:-2147483648,MAX_VALUE:2147483647},
+  "kotlin.Byte": {MIN_VALUE:-128,MAX_VALUE:127},
+  "kotlin.Short": {MIN_VALUE:-32768,MAX_VALUE:32767},
+  "kotlin.Long": {MIN_VALUE:-9223372036854775808n,MAX_VALUE:9223372036854775807n},
+  "kotlin.Float": {MIN_VALUE:2**-149,MAX_VALUE:3.4028234663852886e38},
+  "kotlin.Double": {MIN_VALUE:Number.MIN_VALUE,MAX_VALUE:Number.MAX_VALUE},
+  "kotlin.UInt": {MIN_VALUE:0,MAX_VALUE:4294967295},
+  "kotlin.UByte": {MIN_VALUE:0,MAX_VALUE:255},
+  "kotlin.UShort": {MIN_VALUE:0,MAX_VALUE:65535},
+  "kotlin.ULong": {MIN_VALUE:0n,MAX_VALUE:18446744073709551615n},
+  "kotlin.Char": {MIN_VALUE:"\u0000",MAX_VALUE:"\uffff",MIN_HIGH_SURROGATE:"\ud800",MAX_HIGH_SURROGATE:"\udbff",
+    MIN_LOW_SURROGATE:"\udc00",MAX_LOW_SURROGATE:"\udfff"}
+};
+function __upperChar(c) { const upper=c.toUpperCase(); return upper.length===1 ? upper : c; }
 function __letterOrDigit(c) { return /[\p{L}\p{Nd}]/u.test(c); }
 function __prepend(text, prefix="    ") {
   return text.split(/\r\n?|\n/).map(s=>s.trim() ? prefix+s : s.length<prefix.length ? prefix : s).join("\n");
@@ -190,17 +245,22 @@ function __charEach(s, action) {
   for (let i=0; i<s.length; i++) action(i, s[i]);
 }
 function __builder(build) {
-  const target = {
+  const target = __stringBuilder();
+  build(target);
+  return target.text;
+}
+function __stringBuilder(capacity=16) {
+  if (capacity<0) __fail("Negative capacity");
+  return {
     text:"",
     append(value, start, end) {
       const s = __str(value);
       this.text += start === undefined ? s : s.slice(start, end);
       return this;
     },
+    get length() { return this.text.length; },
     toString() { return this.text; }
   };
-  build(target);
-  return target.text;
 }
 const __arrays = new WeakSet();
 function __markArray(items) { __arrays.add(items); return items; }

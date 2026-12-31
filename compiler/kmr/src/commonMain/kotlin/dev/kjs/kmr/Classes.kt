@@ -97,10 +97,13 @@ internal class Classes(private val out: Emitter) {
                     members += "set [${quote(d.id)}](v) { this.${out.slot(it)}(v); }"
                 }
             }
-            is IrClass, is IrAnonymousInitializer, is IrEnumEntry, is IrTypeAlias -> Unit
+            is IrField, is IrClass, is IrAnonymousInitializer, is IrEnumEntry, is IrTypeAlias -> Unit
             else -> out.fail(d, "Member ${d.toString()}")
         }
         out.declare("class $name$parent " + block(members))
+        if (!c.name.isSpecial) {
+            out.declare("Object.defineProperty($name, '__kotlinName', {value:${quote(qualified(c))}});")
+        }
         for ((key, impl) in copies) out.declare("$name.prototype.$key = $impl;")
         val tags = mutableSetOf<IrClass>()
         fun tag(i: IrClass) {
@@ -152,6 +155,10 @@ internal fun Body.initialize(c: IrClass): String {
         is IrProperty -> member.backingField?.let { field ->
             field.initializer?.let { init.add("this.${out.name(field)} = ${expression(it.expression)};") }
         }
+        is IrField -> {
+            val value = member.initializer ?: out.fail(member, "Missing delegate initializer")
+            init.add("this.${out.name(member)} = ${expression(value.expression)};")
+        }
         is IrAnonymousInitializer -> member.body.statements.forEach { init.add(statement(it)) }
         else -> Unit
     }
@@ -193,7 +200,9 @@ internal fun Body.construct(e: IrConstructorCall): String {
         "kotlin.FloatArray", "kotlin.DoubleArray", "kotlin.BooleanArray", "kotlin.CharArray" ->
             "__primitive(${quote(name)}, $args)"
         "kotlin.Array" -> "__array($args)"
-        "kotlin.collections.ArrayList", "kotlin.collections.ArrayDeque" -> "Array.from($args)".takeIf { args.isNotEmpty() } ?: "[]"
+        "kotlin.text.StringBuilder" -> "__stringBuilder($args)"
+        "kotlin.collections.ArrayList", "kotlin.collections.ArrayDeque" ->
+            if (args.isEmpty()) "[]" else "((arg) => typeof arg === 'number' ? [] : Array.from(arg))($args)"
         "kotlin.collections.LinkedHashSet", "kotlin.collections.HashSet" -> "new __Set($args)"
         "kotlin.collections.LinkedHashMap", "kotlin.collections.HashMap" -> "new __Map($args)"
         else -> out.fail(e, "Unlinked constructor $name")
