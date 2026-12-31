@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate"
-import { readArchive } from "../build/bootstrap-js/archive.mjs"
+import { readArchive, generateHeaders } from "../build/bootstrap-js/support.mjs"
 import { compileKotlin } from "../build/bootstrap-js/kjs-kmr.mjs"
 
 const headers = join(import.meta.dirname, "../build/bootstrap-js/headers")
@@ -25,6 +25,16 @@ test("the self-hosted reader agrees byte for byte with an independent ZIP decode
     }
     assert.ok(expected.size > 0, file)
     assert.deepEqual(new Map(fragments), expected, file)
+  }
+})
+
+test("the compiler generates the requested FunctionN builtins for each session", () => {
+  for (const arity of [0,1,8,22,3]) {
+    const headers = generateHeaders(arity).join("\n")
+    assert.ok(headers.includes("interface Function" + arity + "<"))
+    assert.ok(headers.includes("interface SuspendFunction" + arity + "<"))
+    assert.ok(!headers.includes("interface Function" + (arity + 1) + "<"))
+    assert.ok(headers.includes("interface MutableCollection<"))
   }
 })
 

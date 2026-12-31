@@ -13,24 +13,77 @@ index 62a3a11..416fe7e 100644
                      addAll(klass.declarations.filterIsInstance<FirConstructor>())
                  klass.samMethod()?.let { abstract ->
                      add(engine.samConstructors.getOrPut(klass) {
+diff --git a/commonMain/dev/evilkt/kmr/resolve/FirModule.kt b/commonMain/dev/evilkt/kmr/resolve/FirModule.kt
+index 627409e..f94b54e 100644
+--- a/commonMain/dev/evilkt/kmr/resolve/FirModule.kt
++++ b/commonMain/dev/evilkt/kmr/resolve/FirModule.kt
+@@ -85,9 +85,6 @@ internal class ResolutionFacts {
+     val klib = mutableSetOf<FirDeclaration>()
+ }
+
+-/** Select declaration signatures only. Both profiles run entirely in common code. */
+-enum class LibraryPlatform { JVM, JS }
+-
+ fun resolveFir(sources: Map<String, String>, moduleName: String = "kmr"): ResolvedFirModule =
+     resolveFir(sources, moduleName, LibraryPlatform.JVM)
+
+@@ -130,7 +127,9 @@ fun resolveFir(sources: Map<String, String>, moduleName: String, platform: Libra
+         requests.packages.getOrPut("com.IceCreamQAQ.KVUE.vdom.knode") { mutableSetOf() }
+             .addAll(listOf("emitTextElement", "textElementProp"))
+     }
+-    val builtins = SourceLibrary.files(parser, arity, platform)
++    val builtins = builtinSources(arity, platform).mapIndexed { i, source ->
++        parser.build("<builtins>/$i.kt", source)
++    }
+     // Explicit imports in generated Kotlin must not register a second copy of a
+     // built-in class, which would make fully qualified references ambiguous.
+     if (libraries.isNotEmpty()) {
 diff --git a/commonMain/dev/evilkt/kmr/resolve/Library.kt b/commonMain/dev/evilkt/kmr/resolve/Library.kt
-index 492378c..d7ceb3a 100644
+index 492378c..72e9ff6 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/Library.kt
 +++ b/commonMain/dev/evilkt/kmr/resolve/Library.kt
-@@ -13,9 +13,12 @@ internal object SourceLibrary {
+@@ -1,7 +1,7 @@
+ package dev.evilkt.kmr.resolve
+
+-import dev.evilkt.kmr.fir.RawFirBuilder
+-import org.jetbrains.kotlin.fir.declarations.FirFile
++/** Select declaration signatures only. Both profiles run entirely in common code. */
++enum class LibraryPlatform { JVM, JS }
+
+ /**
+  * Declaration-only classpath for the supported common library. Parse it into
+@@ -13,9 +13,30 @@ internal object SourceLibrary {
      val numbers = listOf("Byte", "Short", "Int", "Long", "Float", "Double")
      val primitive = numbers + listOf("Boolean", "Char")
 
 +    val arrayConstructors = primitive.map { "kotlin.${it}Array" }.toSet()
 +
++    val jvmAliases = mapOf(
++        "java.util.HashSet" to "kotlin.collections.HashSet",
++        "java.util.LinkedHashSet" to "kotlin.collections.LinkedHashSet",
++        "java.util.LinkedHashMap" to "kotlin.collections.LinkedHashMap",
++        "java.lang.StringBuilder" to "kotlin.text.StringBuilder",
++        "java.lang.IllegalArgumentException" to "kotlin.IllegalArgumentException",
++        "java.util.NoSuchElementException" to "kotlin.NoSuchElementException",
++        "java.util.Comparator" to "kotlin.Comparator",
++    )
++}
++
++// Pure source generation is independent of the FIR parser. Keep its state out
++// of SourceLibrary so a JS frontend never initializes the seed generator.
++internal object LibraryHeaders {
++    private val numbers = SourceLibrary.numbers
++    private val primitive = SourceLibrary.primitive
++
      private val core = buildString {
          appendLine("package kotlin")
          appendLine("open class Any { open fun toString(): String; open fun hashCode(): Int; open operator fun equals(other: Any?): Boolean }")
 +        appendLine("fun maxOf(a: Int, b: Int): Int")
++        appendLine("fun maxOf(a: Int, b: Int, c: Int): Int")
          appendLine("object Unit")
          appendLine("class Nothing")
          appendLine("abstract class Number { " + numbers.joinToString("; ") { "abstract fun to$it(): $it" } + " }")
-@@ -49,12 +52,16 @@ internal object SourceLibrary {
+@@ -49,12 +70,16 @@ internal object SourceLibrary {
              }
              for (op in listOf("unaryMinus", "unaryPlus")) appendLine("operator fun $op(): ${numbers[maxOf(index, 2)]}")
              for (op in listOf("inc", "dec")) appendLine("operator fun $op(): $name")
@@ -49,10 +102,11 @@ index 492378c..d7ceb3a 100644
          }
          appendLine("inline fun <reified T> emptyArray(): Array<T>")
          appendLine("inline fun <reified T> arrayOf(vararg elements: T): Array<T>")
-@@ -62,6 +69,11 @@ internal object SourceLibrary {
+@@ -62,6 +87,12 @@ internal object SourceLibrary {
 
      private fun collections(platform: LibraryPlatform) = buildString {
          appendLine("package kotlin.collections")
++        appendLine("fun <T> Iterable<T>.drop(n: Int): List<T>")
 +        for (name in primitive) {
 +            appendLine("fun ${name}Array.copyOf(newSize: Int): ${name}Array")
 +            appendLine("fun ${name}Array.copyOfRange(fromIndex: Int, toIndex: Int): ${name}Array")
@@ -61,7 +115,24 @@ index 492378c..d7ceb3a 100644
          appendLine("inline operator fun <T> Array<out T>.plus(element: T): Array<T>")
          appendLine("interface Grouping<out T, out K>")
          appendLine("class IndexedValue<out T> { val index: Int; val value: T; operator fun component1(): Int; operator fun component2(): T }")
-@@ -130,6 +142,13 @@ internal object SourceLibrary {
+@@ -111,16 +142,6 @@ internal object SourceLibrary {
+         appendLine("}")
+     }
+
+-    val jvmAliases = mapOf(
+-        "java.util.HashSet" to "kotlin.collections.HashSet",
+-        "java.util.LinkedHashSet" to "kotlin.collections.LinkedHashSet",
+-        "java.util.LinkedHashMap" to "kotlin.collections.LinkedHashMap",
+-        "java.lang.StringBuilder" to "kotlin.text.StringBuilder",
+-        "java.lang.IllegalArgumentException" to "kotlin.IllegalArgumentException",
+-        "java.util.NoSuchElementException" to "kotlin.NoSuchElementException",
+-        "java.util.Comparator" to "kotlin.Comparator",
+-    )
+-
+     private val output = buildString {
+         appendLine("package kotlin.io")
+         appendLine("inline fun println(): Unit")
+@@ -130,6 +151,13 @@ internal object SourceLibrary {
 
      private val ranges = """
          package kotlin.ranges
@@ -75,7 +146,16 @@ index 492378c..d7ceb3a 100644
          class IntRange : Iterable<Int> {
              val first: Int
              val last: Int
-@@ -158,7 +177,7 @@ internal object SourceLibrary {
+@@ -140,7 +168,7 @@ internal object SourceLibrary {
+         infix fun Int.until(to: Int): IntRange
+     """.trimIndent()
+
+-    fun files(parser: RawFirBuilder, maxArity: Int, platform: LibraryPlatform): List<FirFile> {
++    fun sources(maxArity: Int, platform: LibraryPlatform): List<String> {
+         val functions = buildString {
+             appendLine("package kotlin")
+             for (arity in 0..maxArity) {
+@@ -158,7 +186,7 @@ internal object SourceLibrary {
              }
          }
          val enums = "package kotlin.enums\ninterface EnumEntries<out E> : List<E>"
@@ -84,7 +164,7 @@ index 492378c..d7ceb3a 100644
          val platformHeaders = if (platform == LibraryPlatform.JVM) listOf(jvmCollections, """
              package java.util
              open class NoSuchElementException : Throwable
-@@ -185,6 +204,12 @@ internal object SourceLibrary {
+@@ -185,6 +213,13 @@ internal object SourceLibrary {
          """)
          val text = """
              package kotlin.text
@@ -94,6 +174,17 @@ index 492378c..d7ceb3a 100644
 +            fun String.substringBefore(delimiter: Char, missingDelimiterValue: String = this): String
 +            fun String.substringBeforeLast(delimiter: Char, missingDelimiterValue: String = this): String
 +            fun String.substringAfter(delimiter: Char, missingDelimiterValue: String = this): String
++            inline fun StringBuilder.appendLine(value: String?): StringBuilder
              inline fun buildString(builderAction: StringBuilder.() -> Unit): String
              class Regex(pattern: String)
              interface MatchResult { val groupValues: List<String> }
+@@ -210,8 +245,6 @@ internal object SourceLibrary {
+         """.trimIndent()
+         val reflect = "package kotlin.reflect\ninterface KClass<out T>\ninterface KProperty<out V> { val name: String }\ninterface KProperty1<in T, out V> : KProperty<V>, Function1<T, V>\ninterface KMutableProperty1<in T, V> : KProperty1<T,V>\ninterface KProperty0<out V> : KProperty<V> { fun get(): V }\ninterface KMutableProperty0<V> : KProperty0<V> { fun get(): V; fun set(value: V): Unit }"
+         val comparisons = "package kotlin.comparisons\nfun <T> compareBy(vararg selectors: (T) -> Comparable<*>?): Comparator<T>"
+-        return (listOf(core, collections(platform), ranges, if (platform == LibraryPlatform.JS) output.replace("inline ", "") else output, functions, suspendFunctions, enums, sequences, text, comparisons, reflect) + platformHeaders + commonHeaders).mapIndexed { i, source ->
+-            parser.build("<builtins>/$i.kt", source)
+-        }
++        return listOf(core, collections(platform), ranges, if (platform == LibraryPlatform.JS) output.replace("inline ", "") else output, functions, suspendFunctions, enums, sequences, text, comparisons, reflect) + platformHeaders + commonHeaders
+     }
+ }

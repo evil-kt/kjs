@@ -48,6 +48,14 @@ kotlin {
         binaries.executable()
     }
     wasmJs { nodejs() }
+    applyDefaultHierarchyTemplate {
+        common {
+            group("seed") {
+                withJvm()
+                withWasmJs()
+            }
+        }
+    }
     sourceSets {
         commonMain {
             kotlin.srcDir(unpackFrontend)
@@ -86,6 +94,7 @@ val jsApi = tasks.register<Zip>("jsApi") {
 }
 
 tasks.register<Sync>("stageJsFrontend") {
+    inputs.property("layoutVersion", 2)
     dependsOn("jsProductionExecutableCompileSync")
     from(layout.buildDirectory.dir("compileSync/js/main/productionExecutable/kotlin")) {
         include("*.mjs")
@@ -94,7 +103,12 @@ tasks.register<Sync>("stageJsFrontend") {
     // Rebuild the upstream reader verbatim, including its private constructor.
     from(zipTree(sourceArchive)) {
         include("commonMain/dev/evilkt/kmr/resolve/KlibArchive.kt")
-        eachFile { path = "archive/" + name }
+        eachFile { path = "support/" + name }
+        includeEmptyDirs = false
+    }
+    from(unpackFrontend) {
+        include("commonMain/dev/evilkt/kmr/resolve/Library.kt", "commonMain/dev/evilkt/kmr/resolve/CommonHeaders.kt")
+        eachFile { path = "support/" + name }
         includeEmptyDirs = false
     }
     from(jsApi) { into("headers") }

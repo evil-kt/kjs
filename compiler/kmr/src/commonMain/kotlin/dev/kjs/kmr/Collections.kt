@@ -77,6 +77,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
             "associate", "associateBy", "associateWith", "groupBy", "mapValues", "filterKeys" ->
                 "__associate(${quote(name)}, $all)"
             "joinToString" -> "__join($all)"
+            "drop" -> "__drop($all)"
             "take", "dropLast" -> "__slice($all, ${name == "dropLast"})"
             "sorted" -> "Array.from($a).sort(__compare)"
             "sortedBy", "sortedByDescending" -> "__sortBy($all, ${if (name == "sortedBy") 1 else -1})"
@@ -89,6 +90,9 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
     if (owner == "kotlin.text") return when (name) {
         "forEachIndexed" -> "__charEach($all)"
         "buildString" -> "__builder($a)"
+        "appendLine" -> "($a).append($b).append('\\n')"
+        "replace" -> if (target.parameters.getOrNull(1)?.type?.className() == "kotlin.text.Regex") null
+            else "__replace($all)"
         "map" -> "($a).split('').map($b)"
         "prependIndent" -> "__prepend($all)"
         "trimIndent" -> "__trimIndent($a)"

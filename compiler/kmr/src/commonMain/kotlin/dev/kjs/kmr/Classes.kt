@@ -124,7 +124,9 @@ internal class Classes(private val out: Emitter) {
             out.declare("$name.valueOf = key => __notNull($name.entries.find(e => e.name === key));")
         }
         val value = if (c.kind == ClassKind.OBJECT) {
-            out.declare("let ${name}_instance;\nfunction ${name}_get() { return ${name}_instance ??= new $name(); }")
+            out.declare("let ${name}_instance;\nfunction ${name}_get() { " +
+                "try { return ${name}_instance ??= new $name(); } " +
+                "catch (e) { ${name}_instance = undefined; throw e; } }")
             "${name}_get()"
         } else name
         if (c.parent is IrClass) {
@@ -142,6 +144,9 @@ internal val errorClasses = setOf("kotlin.Exception", "kotlin.Throwable", "kotli
 
 internal fun Body.initialize(c: IrClass): String {
     val init = mutableListOf<String>()
+    // Lambdas in initializers can read earlier properties through the object's
+    // global accessor. Publish the receiver after super, before those reads.
+    if (c.kind == ClassKind.OBJECT) init.add("${out.name(c)}_instance = this;")
     c.thisReceiver?.let { init.add("const ${out.name(it)} = this;") }
     for (member in c.declarations) when (member) {
         is IrProperty -> member.backingField?.let { field ->

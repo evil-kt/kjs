@@ -171,6 +171,17 @@ function __trimIndent(text) {
 function __match(op, value, other, ignoreCase = false) {
   return ignoreCase ? value.toLowerCase()[op](other.toLowerCase()) : value[op](other);
 }
+function __replace(text, old, value, ignoreCase=false) {
+  if (!ignoreCase || !old.length) return text.replaceAll(old, () => value);
+  const key = old.toLowerCase();
+  let result = "", start = 0;
+  for (let i=0; i<=text.length-old.length;) {
+    if (text.slice(i,i+old.length).toLowerCase() !== key) { i++; continue; }
+    result += text.slice(start,i) + value;
+    start = i += old.length;
+  }
+  return result + text.slice(start);
+}
 function __substring(last, after, s, delimiter, fallback=s) {
   const i=last ? s.lastIndexOf(delimiter) : s.indexOf(delimiter);
   return i<0 ? fallback : after ? s.substring(i+delimiter.length) : s.substring(0,i);
@@ -358,6 +369,10 @@ function __join(xs,sep=", ",prefix="",postfix="",limit=-1,truncated="...",transf
     parts.push(__str(transform ? transform(x) : x));
   }
   return prefix+parts.join(sep)+postfix;
+}
+function __drop(xs,n) {
+  if (n<0) __fail("Negative count");
+  return Array.from(xs).slice(n);
 }
 function __slice(xs,n,drop) {
   if (n<0) __fail("Negative count");

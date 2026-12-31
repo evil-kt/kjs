@@ -2,7 +2,7 @@ package dev.kjs.bridge
 
 import dev.evilkt.kmr.resolve.Klib
 
-// ArchiveApi.kt executes the actual KMR ZIP reader in the current generation.
+// SupportApi.kt executes the actual KMR ZIP reader in the current generation.
 // The bridge only changes the representation of its collections.
 internal fun decodedLibrary(parts: dynamic): Klib {
     val fragments = linkedMapOf<String, List<ByteArray>>()

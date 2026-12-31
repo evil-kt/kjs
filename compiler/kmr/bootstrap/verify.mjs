@@ -25,8 +25,8 @@ function assemble(dir) {
     "kjs-kmr-cli.mjs", "stdlib-headers.klib"]) cpSync(join(seed, file),join(dir,file))
   for (const file of ["kjs-kmr.mjs","rebuild.mjs","inputs.mjs"]) cpSync(join(import.meta.dirname,file),join(dir,file))
   cpSync(join(root,"src/commonMain/kotlin"), join(dir,"source"), {recursive:true})
-  cpSync(join(frontend,"archive"),join(dir,"archive"),{recursive:true})
-  cpSync(join(import.meta.dirname,"ArchiveApi.kt"),join(dir,"archive/ArchiveApi.kt"))
+  cpSync(join(frontend,"support"),join(dir,"support"),{recursive:true})
+  cpSync(join(import.meta.dirname,"SupportApi.kt"),join(dir,"support/SupportApi.kt"))
   cpSync(join(frontend,"kmr"),join(dir,"kmr"),{recursive:true})
   cpSync(join(frontend,"headers"),join(dir,"headers"),{recursive:true})
   // None of the producers' serialized IR or compiled bodies enter the classpath.
@@ -62,25 +62,25 @@ try {
   const {compileKotlin} = await import(pathToFileURL(join(seed, "kjs-kmr.mjs")))
   const report = {
     source:manifest(sourceRoot),
-    archiveSource:manifest(join(files,"archive")),
+    supportSource:manifest(join(files,"support")),
     frontend:manifest(join(files,"kmr")),
     metadata:manifest(join(files,"headers")),
     stages:[],
   }
   let code = Buffer.from(buildModule(files,compileKotlin,"backend"))
-  let archive = Buffer.from(buildModule(files,compileKotlin,"archive"))
+  let support = Buffer.from(buildModule(files,compileKotlin,"support"))
   const stage = n => join(work,"stage"+n)
   for (let n=1; n<=3; n++) {
     const dir = stage(n)
     cpSync(files,dir,{recursive:true})
     writeFileSync(join(dir,"backend.mjs"),code)
-    writeFileSync(join(dir,"archive.mjs"),archive)
+    writeFileSync(join(dir,"support.mjs"),support)
     const summary = {stage:n, bytes:code.length, sha256:digest(code),
-      archiveBytes:archive.length, archiveSha256:digest(archive)}
-    console.log("Stage",n,"backend",summary.bytes,summary.sha256,"reader",summary.archiveBytes,summary.archiveSha256)
+      supportBytes:support.length, supportSha256:digest(support)}
+    console.log("Stage",n,"backend",summary.bytes,summary.sha256,"support",summary.supportBytes,summary.supportSha256)
     report.stages.push(summary)
     if (n < 3) {
-      archive = rebuild(dir,"archive")
+      support = rebuild(dir,"support")
       code = rebuild(dir)
     }
   }
@@ -111,16 +111,28 @@ try {
   }
   // A reader rebuilt from a modified Kotlin source must actually be used
   // to load the compiler's KLIBs during the next compilation.
-  const input = join(changed,"archive/KlibArchive.kt")
+  const input = join(changed,"support/KlibArchive.kt")
   const originalReader = readFileSync(input,"utf8")
   const guard = 'require(manifest["builtins_platform"] == "JS") { "Expected a JS KLIB" }'
   assert.ok(originalReader.includes(guard))
   writeFileSync(input,originalReader.replace(guard,'require(manifest["builtins_platform"] != "JS") { "changed reader was invoked" }'))
-  const changedReader = rebuild(changed,"archive")
-  assert.notEqual(digest(changedReader),digest(archive))
-  writeFileSync(join(changed,"archive.mjs"),changedReader)
+  const changedReader = rebuild(changed,"support")
+  assert.notEqual(digest(changedReader),digest(support))
+  writeFileSync(join(changed,"support.mjs"),changedReader)
   assert.throws(() => rebuild(changed),e => e.stderr.toString().includes("changed reader was invoked"))
-  report.mutation = {sha256:digest(mutated), checkedGeneratedCode:true, checkedReader:true}
+  // Verify that the JS frontend parses declarations from this generation.
+  writeFileSync(input,originalReader)
+  writeFileSync(join(changed,"support.mjs"),support)
+  const headers = join(changed,"support/Library.kt")
+  const originalHeaders = readFileSync(headers,"utf8")
+  const header = 'appendLine("fun <T> Iterable<T>.drop(n: Int): List<T>")'
+  assert.ok(originalHeaders.includes(header))
+  writeFileSync(headers, originalHeaders.replace(header, 'appendLine("fun probeGeneration(): String")'))
+  const changedHeaders = rebuild(changed,"support")
+  assert.notEqual(digest(changedHeaders),digest(support))
+  writeFileSync(join(changed,"support.mjs"),changedHeaders)
+  assert.throws(() => rebuild(changed,"support"),e => /UNRESOLVED_REFERENCE.*'drop'/.test(e.stderr.toString()))
+  report.mutation = {sha256:digest(mutated), checkedGeneratedCode:true, checkedReader:true, checkedHeaders:true}
   report.stable = true
   const packed = zip(Object.fromEntries(list(stage(3)).map(f=>[f,readFileSync(join(stage(3),f))])))
   const distribution = join(build,"distributions/kjs-kmr-js.zip")
@@ -132,13 +144,13 @@ try {
     writeFileSync(file,bytes)
   }
   assert.equal(digest(rebuild(replay)),digest(code),"Replaying the ZIP did not reproduce Stage 3")
-  assert.equal(digest(rebuild(replay,"archive")),digest(archive),"Replaying the ZIP did not reproduce the reader")
+  assert.equal(digest(rebuild(replay,"support")),digest(support),"Replaying the ZIP did not reproduce the reader")
   if (existsSync(target)) rmSync(target,{recursive:true})
   cpSync(stage(3),target,{recursive:true})
   writeFileSync(distribution,packed)
   report.archiveSha256 = digest(packed)
   writeFileSync(join(build,"bootstrap-js.json"),JSON.stringify(report,null,2)+"\n")
-  console.log("Verified",sources.length,"KJS sources and the KMR KLIB reader with a separately built frontend:",distribution)
+  console.log("Verified",sources.length,"KJS sources, the KLIB reader and builtins with a separately built frontend:",distribution)
 } finally {
   rmSync(work,{recursive:true,force:true})
 }

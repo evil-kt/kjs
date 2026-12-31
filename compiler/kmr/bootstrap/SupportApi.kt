@@ -5,3 +5,6 @@ fun readArchive(bytes: ByteArray): Pair<String, Map<String, List<ByteArray>>> {
     val library = Klib.read(bytes)
     return library.name to library.fragments
 }
+
+/** Emit declarations for the target-appropriate number of FunctionN classes. */
+fun generateHeaders(maxArity: Int): List<String> = LibraryHeaders.sources(maxArity, LibraryPlatform.JS)

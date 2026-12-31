@@ -1,7 +1,7 @@
 // Node host adapter for the JS compiler. The generated backend takes a
 // native Map and passes opaque library handles to the frontend.
 import { compileToEsm } from "./backend.mjs"
-import { readArchive } from "./archive.mjs"
+import { readArchive } from "./support.mjs"
 
 export function compileKotlin(module, paths, texts, libraries = [], callMain = false) {
   if (!paths.length || paths.length !== texts.length) throw Error("Expected one text per source")
