@@ -94,6 +94,9 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         "jsTypeOf" -> "typeof ($a)"
         else -> unsupported()
     }
+    if (owner.startsWith("kotlin.reflect.K") && name in setOf("get", "set"))
+        return "($a).$name($rest)"
+    if (owner.startsWith("kotlin.reflect.K") && name == "<get-name>") return "($a).name"
     if (owner.startsWith("kotlin.Function") && name == "invoke") return "($a)($rest)"
     when (name) {
         "equals" -> return "__eq($all)"

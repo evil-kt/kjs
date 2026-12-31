@@ -1,7 +1,8 @@
 import { existsSync, globSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, extname, join, resolve } from "node:path"
 
-const compiler = new URL("../compiler/kmr/build/compiler/kjs-kmr.mjs", import.meta.url)
+const local = new URL("./kjs-kmr.mjs", import.meta.url)
+const compiler = existsSync(local) ? local : new URL("../compiler/kmr/build/compiler/kjs-kmr.mjs", import.meta.url)
 export const usage = "kjs <compile|check> --backend=kmr [root | file.kt ...] [-o output.mjs] [--klib path ...] [--main]"
 
 function inputs(args) {
@@ -18,7 +19,7 @@ function inputs(args) {
   const files = globSync(patterns, {cwd: single, exclude: project.exclude || ["**/node_modules/**", "**/build/**", "**/.kjs/**"]})
     .filter(f => f.endsWith(".kt")).map(f => resolve(single, f))
   const main = project.compiler?.main === "call" ||
-    (!project.compiler?.main && (project.output?.type ?? "application") === "application")
+    (existsSync(config) && !project.compiler?.main && (project.output?.type ?? "application") === "application")
   return {files, name, main, output: join(single, ".kjs/kmr", name.replace(/[^A-Za-z0-9_.-]/g, "_") + ".mjs")}
 }
 
@@ -34,8 +35,9 @@ export async function kmrCommand([cmd, ...args], values) {
   if (dest && dest !== "-" && extname(dest) !== ".mjs") throw Error("Expected a .mjs output")
   if (!existsSync(compiler)) throw Error("Build the experimental backend first with npm run build:kmr")
   const {compileKotlin} = await import(compiler)
+  const libraries = values.klib ?? [new URL("stdlib-headers.klib", compiler)]
   const code = compileKotlin(name, paths, paths.map(f => readFileSync(f, "utf8")),
-    (values.klib ?? []).map(f => readFileSync(f).toString("base64")), values.main ?? main ?? false)
+    libraries.map(f => readFileSync(f).toString("base64")), values.main ?? main ?? false)
   if (cmd === "check") return
   if (!dest || dest === "-") return process.stdout.write(code)
   const file = resolve(dest)

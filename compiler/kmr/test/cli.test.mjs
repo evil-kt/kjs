@@ -74,3 +74,52 @@ test("failed compilation does not overwrite an earlier result", t => {
   assert.equal(result.stdout, "")
   assert.equal(readFileSync(output, "utf8"), "unchanged")
 })
+
+test("loop conditions see body locals, dynamic calls retain this, and property references capture their receiver", async t => {
+  const m = await compile(t, `
+    data class Item(val id: Int)
+    fun ids() = listOf(Item(1), Item(2)).map(Item::id)
+    fun dynamicCall(obj: dynamic): String {
+        obj.value = obj.value + 1
+        return obj.show() as String
+    }
+    fun loop(): Int {
+        var sum = 0
+        do {
+            val before = sum
+            sum++
+            if (before == 0) continue
+        } while (before < 3)
+        return sum
+    }
+  `)
+  assert.deepEqual(m.ids(), [1,2])
+  const obj = {value:41, show() {return "value " + this.value}}
+  assert.equal(m.dynamicCall(obj), "value 42")
+  assert.equal(obj.value, 42)
+  assert.equal(m.loop(), 4)
+})
+
+test("delegated locals, evaluation order, escapes and generated JS helper names", async t => {
+  const m = await compile(t, `
+    import kotlin.reflect.KProperty
+    class Cell(var n: Int) {
+        operator fun getValue(owner: Any?, property: KProperty<*>) = n
+        operator fun setValue(owner: Any?, property: KProperty<*>, value: Int) { n = value }
+    }
+    fun delegated(): Int {
+        var a by Cell(2)
+        a = a * 4
+        return a
+    }
+    fun pair(a: Int, b: Int) = a * 10 + b
+    fun order(): Int {
+        var n = 1
+        return pair(b = n++, a = n++)
+    }
+    fun escaped() = "a\\"b\\\\c\\n"
+  `)
+  assert.equal(m.delegated(), 8)
+  assert.equal(m.order(), 21)
+  assert.equal(m.escaped(), 'a"b\\c\n')
+})

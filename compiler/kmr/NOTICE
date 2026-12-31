@@ -1,0 +1,11 @@
+KJS Common Kotlin backend
+Copyright the kjs contributors. Licensed under the Apache License, Version 2.0.
+
+The Wasm compiler contains KMR Common Kotlin IR, built from the supplied
+kmr-ir-common.zip source distribution. KMR includes adapted portions of
+Kotlin 2.5.0, JetBrains syntax API 0.3.376, and kotlinx.collections.immutable
+0.5.2. The accompanying stdlib-headers.klib contains the manifest and
+package metadata of kotlin-stdlib-js 2.5.0.
+
+Copyright JetBrains s.r.o. and Kotlin Programming Language contributors.
+Licensed under the Apache License, Version 2.0. See LICENSE.

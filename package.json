@@ -48,7 +48,7 @@
     "release:check": "npm test && npm run test:npm",
     "build:cli": "tsc -p tsconfig.json && node scripts/prepare-kmr.mjs",
     "build:kmr": "node scripts/build-kmr-backend.mjs",
-    "test:kmr-backend": "npm run build:kmr && node --test compiler/kmr/test/cli.test.mjs",
+    "test:kmr-backend": "npm run build:kmr && node --test compiler/kmr/test/*.test.mjs",
     "test:kmr-fragments": "node --test compiler/kmr/test/published.mjs",
     "sync:kmr": "node scripts/kmr-sources.mjs",
     "build:language": "npm run build:cli && node scripts/language-runtime.mjs",

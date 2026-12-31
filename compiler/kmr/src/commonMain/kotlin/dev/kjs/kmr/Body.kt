@@ -57,6 +57,8 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
     fun statement(node: IrStatement, result: Boolean = false): String = when (node) {
         is IrVariable -> (if (node.isVar || node.initializer == null) "let " else "const ") +
             id(node) + (node.initializer?.let { " = " + expression(it) } ?: "") + ";"
+        is IrLocalDelegatedProperty -> listOfNotNull(node.delegate, node.getter, node.setter)
+            .joinToString("\n") { statement(it) }
         is IrSimpleFunction -> "function ${id(node)}" + Body(out, node, this).function()
         is IrContainerExpression -> block(node.statements.mapIndexed { index, s ->
             statement(s, result && index == node.statements.lastIndex)
@@ -78,17 +80,14 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             }
         }
         is IrThrow -> "throw ${expression(node.value)};"
-        is IrLoop -> {
-            loops[node] = wrappers
-            val body = block(listOfNotNull(node.body?.let { statement(it) }))
-            val condition = expression(node.condition)
-            loops.remove(node)
-            val code = if (node is IrDoWhileLoop) "do $body while ($condition);" else "while ($condition) $body"
-            "${id(node)}: $code"
-        }
+        is IrLoop -> loop(node)
         is IrBreakContinue -> {
             if (loops[node.loop] != wrappers) out.fail(node, "Loop jump across expression boundary")
-            (if (node is IrBreak) "break " else "continue ") + id(node.loop) + ";"
+            when {
+                node is IrBreak -> "break ${id(node.loop)};"
+                node.loop is IrDoWhileLoop -> "break ${id(node.loop)}_condition;"
+                else -> "continue ${id(node.loop)};"
+            }
         }
         is IrTry -> buildString {
             append("try " + block(listOf(statement(node.tryResult, result))))
@@ -122,6 +121,61 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         else -> out.fail(node, "Statement ${node::class.simpleName}")
     }
 
+    private fun loop(node: IrLoop): String {
+        loops[node] = wrappers
+        val label = id(node)
+        try {
+            if (node !is IrDoWhileLoop) {
+                val condition = expression(node.condition)
+                val body = block(listOfNotNull(node.body?.let { statement(it) }))
+                return "$label: while ($condition) $body"
+            }
+            // Kotlin permits a body local in the trailing condition. Allocate it
+            // per iteration and route 'continue' through the condition.
+            val steps = (node.body as? IrContainerExpression)?.statements ?: listOfNotNull(node.body)
+            val scope = steps.filterIsInstance<IrVariable>().map { "let ${id(it)};" }.toMutableList()
+            val body = steps.map { step ->
+                if (step is IrVariable) step.initializer?.let { "${id(step)} = ${expression(it)};" } ?: ""
+                else statement(step)
+            }
+            scope += "${label}_condition: ${block(body)}"
+            scope += "if (!(${expression(node.condition)})) break $label;"
+            return "$label: while (true) ${block(scope)}"
+        } finally {
+            loops.remove(node)
+        }
+    }
+
+    private fun dynamic(node: IrDynamicOperatorExpression): String {
+        val member = node.receiver as? IrDynamicMemberExpression
+        // KMR currently represents dynamic arithmetic as an invocation of
+        // the corresponding Kotlin convention name (including explicit plus).
+        if (node.operator == IrDynamicOperator.INVOKE && member != null &&
+            member.memberName in setOf("plus", "minus", "times", "div", "rem") && node.arguments.size == 1) {
+            return "__dynamicBinary(${expression(member.receiver)}, ${quote(member.memberName)}, ${expression(node.arguments.single())})"
+        }
+        val receiver = expression(node.receiver)
+        val args = node.arguments.map(::expression)
+        val op = node.operator
+        return when (op) {
+            IrDynamicOperator.INVOKE -> "($receiver)(${args.joinToString()})"
+            IrDynamicOperator.ARRAY_ACCESS -> "($receiver)[${args.single()}]"
+            IrDynamicOperator.POSTFIX_INCREMENT, IrDynamicOperator.POSTFIX_DECREMENT -> "($receiver${op.image})"
+            IrDynamicOperator.PREFIX_INCREMENT, IrDynamicOperator.PREFIX_DECREMENT,
+            IrDynamicOperator.UNARY_PLUS, IrDynamicOperator.UNARY_MINUS, IrDynamicOperator.EXCL -> "(${op.image}$receiver)"
+            else -> "($receiver ${op.image} ${args.single()})"
+        }
+    }
+
+    private fun propertyReference(e: IrRichPropertyReference): String {
+        val property = e.reflectionTargetSymbol?.owner as? IrDeclarationWithName ?: out.fail(e, "Missing property reference")
+        val local = property as? IrLocalDelegatedProperty
+        val getter = local?.getter?.let(::id) ?: lambda(e.getterFunction)
+        val setter = local?.setter?.let(::id) ?: e.setterFunction?.let { lambda(it) } ?: "null"
+        val bound = e.boundValues.joinToString { expression(it) }
+        return "__property(${quote(property.id)}, $getter, $setter, [$bound])"
+    }
+
     private fun output(e: IrExpression, result: Boolean) = (if (result) "return " else "") + expression(e) + ";"
 
     fun expression(e: IrExpression): String = when (e) {
@@ -139,6 +193,9 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         is IrGetEnumValue -> "${id(e.symbol.owner.parent)}[${quote(e.symbol.owner.id)}]"
         is IrStringConcatenation -> e.arguments.joinToString(" + ", "(\"\" + ", ")") { "__str(${expression(it)})" }
         is IrFunctionExpression -> lambda(e.function)
+        is IrDynamicMemberExpression -> "(${expression(e.receiver)})[${quote(e.memberName)}]"
+        is IrDynamicOperatorExpression -> dynamic(e)
+        is IrRichPropertyReference -> propertyReference(e)
         is IrRichFunctionReference -> bind(lambda(e.invokeFunction), e.boundValues)
         is IrFunctionReference -> bind(id(e.symbol.owner), e.arguments.filterNotNull())
         is IrVararg -> e.elements.joinToString(", ", "[", "]") {

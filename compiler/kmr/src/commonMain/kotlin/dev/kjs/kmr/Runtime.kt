@@ -1,11 +1,49 @@
 package dev.kjs.kmr
 
-/** Runtime operations emitted with the module. They are independent of the
- * Wasm compiler and do not require a Kotlin installation on the JS host. */
-internal class Runtime {
-    fun source(): String = """
+/** Link the transitive runtime helpers referenced by this module. Helper
+ * definitions start at column zero and dependencies all use the __ prefix. */
+internal object Runtime {
+    private val definitions by lazy {
+        val source = source()
+        val starts = Regex("""(?m)^(?:function|class|const) (__[A-Za-z0-9_]+)""").findAll(source).toList()
+        starts.mapIndexed { i, match ->
+            val end = starts.getOrNull(i + 1)?.range?.first ?: source.length
+            match.groupValues[1] to source.substring(match.range.first, end).trimEnd()
+        }.toMap()
+    }
+
+    fun link(code: List<String>): String {
+        val selected = mutableSetOf<String>()
+        fun include(s: String) {
+            var i = 0
+            while (true) {
+                val start = s.indexOf("__", i)
+                if (start == -1) break
+                i = start + 2
+                while (i < s.length && (s[i].isLetterOrDigit() || s[i] == '_')) i++
+                val key = s.substring(start, i)
+                if (selected.add(key)) definitions[key]?.let(::include)
+            }
+        }
+        code.forEach(::include)
+        return definitions.filterKeys { it in selected }.values.joinToString("\n")
+    }
+
+    private fun source(): String = """
 function __fail(message) { throw new Error(String(message)); }
 function __check(x, lazy, fallback) { if (!x) __fail(lazy ? lazy() : fallback); }
+function __dynamicBinary(x, name, y) {
+  const method = x[name];
+  if (typeof method === "function") return method.call(x,y);
+  switch (name) {
+    case "plus": return x + y;
+    case "minus": return x - y;
+    case "times": return x * y;
+    case "div": return x / y;
+    case "rem": return x % y;
+    default: return __fail("Unsupported dynamic operation");
+  }
+}
 function __notNull(x, lazy) { return x != null ? x : __fail(lazy ? lazy() : "Required value was null."); }
 function __let(x, f) { return f(x); }
 function __also(x, f) { f(x); return x; }
@@ -272,6 +310,13 @@ function __search(xs,key,low=0,end=xs.length,selector) {
     else return mid;
   }
   return -low-1;
+}
+function __property(name, get, set, bound) {
+  const fn = bound.length ? get.bind(null, ...bound) : get;
+  Object.defineProperty(fn, "name", {value:name, configurable:true});
+  fn.get = fn;
+  if (set) fn.set = bound.length ? set.bind(null, ...bound) : set;
+  return fn;
 }
 function __sam(type,slot,fn) {
   const result=Object.create(type.prototype);
