@@ -35,7 +35,7 @@ internal fun numericExpression(
         "unaryPlus" -> left
         "inc" -> "($left + ${if (long) "1n" else "1"})"
         "dec" -> "($left - ${if (long) "1n" else "1"})"
-        "toLong" -> return if (owner == "kotlin.Long") a else "BigInt(Math.trunc($a))"
+        "toLong" -> return if (owner == "kotlin.Long") a else "((x) => typeof x === 'bigint' ? x : BigInt(Math.trunc(x)))($a)"
         "toInt" -> return if (owner == "kotlin.Long") "Number(BigInt.asIntN(32, $a))" else "__int($a)"
         "toByte" -> return "((Number($a) << 24) >> 24)"
         "toShort" -> return "((Number($a) << 16) >> 16)"

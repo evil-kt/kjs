@@ -91,7 +91,7 @@ function __take(x, f, whenTrue) { return f(x) === whenTrue ? x : null; }
 function __repeat(n, f) { if (n < 0) __fail("Negative count"); for (let i=0; i<n; i++) f(i); }
 function __div(a, b) { return b === 0 ? __fail("Division by zero") : (a / b) | 0; }
 function __rem(a, b) { return b === 0 ? __fail("Division by zero") : a % b; }
-function __int(x) { return x > 2147483647 ? 2147483647 : x < -2147483648 ? -2147483648 : x | 0; }
+function __int(x) { if (typeof x==="bigint") return Number(BigInt.asIntN(32,x)); return x > 2147483647 ? 2147483647 : x < -2147483648 ? -2147483648 : x | 0; }
 function __compare(a, b) { return a === b ? 0 : a == null ? -1 : b == null ? 1 : a < b ? -1 : 1; }
 function __str(x) {
   if (x === undefined) return "kotlin.Unit";
@@ -212,6 +212,131 @@ function __iterator(xs) {
     next() { if (!this.hasNext()) __fail("Iterator exhausted"); const v=row.value; row=null; return v; }
   };
 }
+function __persistent(op,src,key,value) {
+  const next = src instanceof Map ? new __Map(src) : src instanceof Set ? new __Set(src) : Array.from(src);
+  if (op==="putting") next.set(key,value);
+  else if (op==="adding") __add(next,key);
+  else __discard(next,key);
+  return next;
+}
+function __mapEntries(map) {
+  return Array.from(map,([key,value])=>{
+    const pair=[key,value];
+    Object.defineProperty(pair,"setValue",{value(next) {
+      const old=map.get(key);
+      map.set(key,next);
+      pair[1]=next;
+      return old;
+    }});
+    return pair;
+  });
+}
+function __putAll(target, entries) {
+  for (const [k,v] of entries) target.set(k,v);
+}
+function __copyMap(op, map, target, f) {
+  for (const pair of map) {
+    if (op==="mapValuesTo") target.set(pair[0],f(pair));
+    else if (op==="mapKeysTo") target.set(f(pair),pair[1]);
+    else if (f(pair)) target.set(pair[0],pair[1]);
+  }
+  return target;
+}
+class __AbstractMap {
+  get size() { return __size(this.entries); }
+  get(key) { for (const entry of this.entries) if (__eq(entry[0],key)) return entry[1]; return null; }
+  has(key) { for (const entry of this.entries) if (__eq(entry[0],key)) return true; return false; }
+  *keys() { for(const [key] of this.entries) yield key; }
+  *values() { for(const [,value] of this.entries) yield value; }
+  [Symbol.iterator]() { return this.entries[Symbol.iterator](); }
+}
+function __step(range, n) {
+  if (n<=0) __fail("Step must be positive");
+  return __range(range.first,range.last,true,range.step<0 ? -n : n);
+}
+function __retain(xs, items, keep) {
+  xs=xs.__delegateList ?? xs;
+  const selected=items===xs ? Array.from(xs) : items;
+  let changed=false;
+  for(let i=xs.length-1;i>=0;i--) {
+    if (__contains(selected,xs[i])!==keep) { xs.splice(i,1); changed=true; }
+  }
+  return changed;
+}
+function __partition(xs, predicate) {
+  const result=[[],[]];
+  for (const x of xs) result[predicate(x)?0:1].push(x);
+  return result;
+}
+function __sumOf(xs,f) {
+  let total=0;
+  for (const x of xs) total=(total+f(x))|0;
+  return total;
+}
+function __indexWhere(xs, predicate) {
+  let i=0;
+  for (const x of xs) { if (predicate(x)) return i; i++; }
+  return -1;
+}
+function __intersect(xs,ys) {
+  const inRight = new __Set(ys), result = new __Set();
+  for (const x of xs) if (inRight.has(x)) result.add(x);
+  return result;
+}
+function __reduce(xs,op) {
+  let seen=false,value=null;
+  for (const x of xs) { value=seen ? op(value,x) : x; seen=true; }
+  return value;
+}
+function __best(xs,compare) {
+  let found=false,result=null;
+  for(const x of xs) if (!found || compare(x,result)>0) { result=x; found=true; }
+  return result;
+}
+function __minBy(xs,key) { return __best(xs,(x,y)=>__compare(key(y),key(x))); }
+function __joinTo(xs,target,...args) { target.append(__join(xs,...args)); return target; }
+function __takeLast(xs,n) {
+  if (n<0) __fail("Negative count");
+  const all=Array.from(xs);
+  return all.slice(Math.max(0,all.length-n));
+}
+function __trim(text,side,chars) {
+  const test=typeof chars==="function" ? chars : chars?.length ? c=>chars.includes(c) : __whitespace;
+  let start=0,end=text.length;
+  if (side!=="trimEnd") while (start<end && test(text[start])) start++;
+  if (side!=="trimStart") while (end>start && test(text[end-1])) end--;
+  return text.slice(start,end);
+}
+function __split(text,delimiters,ignoreCase=false,limit=0) {
+  if (limit<0) __fail("Negative limit");
+  const list=Array.isArray(delimiters)?delimiters:[delimiters], result=[];
+  let start=0, pos=0;
+  while(pos<=text.length && (!limit||result.length+1<limit)) {
+    const sep=list.find(d=>__region(text,pos,d,0,d.length,ignoreCase));
+    if(sep===undefined) { pos++; continue; }
+    result.push(text.slice(start,pos));
+    start=pos+sep.length;
+    pos=start + (sep.length===0 ? 1 : 0);
+  }
+  result.push(text.slice(start));
+  return result;
+}
+function __pad(text,n,pad=" ") { if(n<0) __fail("Negative width"); return text.padStart(n,pad); }
+function __escapePattern(s) { return s.replace(/[.*+?^$\{\}()|[\]\\]/g,"\\$&"); }
+function __matchResult(m) {
+  if (m==null) return null;
+  return {value:m[0],groupValues:Array.from(m,x=>x??""),range:__range(m.index,m.index+m[0].length,false)};
+}
+function __regexReplace(regex,text,f) {
+  let out="",pos=0;
+  for(const match of regex.findAll(text)) {
+    out+=text.slice(pos,match.range.first)+f(match);
+    pos=match.range.last+1;
+  }
+  return out + text.slice(pos);
+}
+function __replaceIndent(s,prefix="") { return __trimIndent(s).split("\n").map(l=>prefix+l).join("\n"); }
+function __initialized(value) { return { value, isInitialized:()=>true, toString:()=>__str(value) }; }
 function __integral(text,radix=10,bits=32,unsigned=false,nullable=false) {
   if (radix<2 || radix>36) __fail("Invalid radix: " + radix);
   const invalid=()=>nullable ? null : __fail("Invalid integer: " + text);
@@ -244,11 +369,17 @@ function __regex(pattern) {
   const rx=new RegExp(source,flags);
   return {
     matches(s) { const match=rx.exec(s); return match!==null && match.index===0 && match[0].length===s.length; },
+    containsMatchIn(s) { return rx.test(s); },
+    find(s,from=0) {
+      const search=new RegExp(source,flags+"g");
+      search.lastIndex=from;
+      return __matchResult(search.exec(s));
+    },
     findAll(s,from=0) {
       return __sequence(function*() {
         const search=new RegExp(source,flags+"g");
         search.lastIndex=from;
-        for (const match of s.matchAll(search)) yield {value:match[0],groupValues:match.map(x=>x??"")};
+        for (const match of s.matchAll(search)) yield __matchResult(match);
       });
     }
   };
@@ -262,6 +393,7 @@ function __replaceFirst(text,old,value,ignoreCase=false) {
   return i<0 ? text : text.slice(0,i)+value+text.slice(i+old.length);
 }
 function __listIndex(xs,value,backwards) {
+  xs=xs.__delegateList ?? xs;
   const len=__size(xs);
   for (let i=0;i<len;i++) {
     const j=backwards?len-i-1:i;
@@ -270,6 +402,7 @@ function __listIndex(xs,value,backwards) {
   return -1;
 }
 function __listIterator(xs,i=0) {
+  xs=xs.__delegateList ?? xs;
   if (i<0 || i>__size(xs)) __fail("Index out of bounds: "+i);
   let last=-1;
   return {
@@ -375,26 +508,55 @@ function __markArray(items) { __arrays.add(items); return items; }
 
 // Kotlin data-class keys have structural equality. Keep insertion order and
 // use JS Map/Set fast paths for primitives and identical object references.
-function __key(container, key) {
+const __keyIndex = new WeakMap();
+function __key(container, key, op=0) {
   if (key === null || typeof key !== "object") return key;
-  // Opaque compiler symbols are identity keys, even when the map also
-  // contains Kotlin data-class keys with value equality.
   if (!key.__equals && !Array.isArray(key) && !(key instanceof Set) && !(key instanceof Map)) return key;
-  const base = container instanceof Map ? Map.prototype : Set.prototype;
-  if (base.has.call(container, key)) return key;
-  for (const existing of container.keys()) if (__eq(existing, key)) return existing;
+  const base=container instanceof Map ? Map.prototype : Set.prototype;
+  if (op>=0 && base.has.call(container,key)) return key;
+  // Hash only Kotlin values which supply both halves of the equality
+  // contract. Collision buckets preserve the original insertion key.
+  if (key.__equals && key.__hash) {
+    const hash=key.__hash();
+    let index=__keyIndex.get(container);
+    if (!index) {
+      if (op!==1) return key;
+      __keyIndex.set(container,index=new Map());
+    }
+    let bucket=index.get(hash);
+    if (bucket) {
+      for (let i=0;i<bucket.length;i++) {
+        const existing=bucket[i];
+        if (!__eq(existing,key)) continue;
+        if (op<0) {
+          bucket.splice(i,1);
+          if (!bucket.length) index.delete(hash);
+        }
+        return existing;
+      }
+    }
+    if (op===1) {
+      if (!bucket) index.set(hash,bucket=[]);
+      bucket.push(key);
+    }
+    return key;
+  }
+  for (const existing of container.keys()) if (__eq(existing,key)) return existing;
   return key;
 }
 class __Map extends Map {
-  has(k) { return super.has(__key(this, k)); }
-  get(k) { return super.get(__key(this, k)); }
-  set(k, v) { return super.set(__key(this, k), v); }
-  delete(k) { return super.delete(__key(this, k)); }
+  constructor(arg) { super(typeof arg==="number" ? undefined : arg); }
+  has(k) { return super.has(__key(this,k)); }
+  get(k) { return super.get(__key(this,k)); }
+  set(k,v) { return super.set(__key(this,k,1),v); }
+  delete(k) { return super.delete(__key(this,k,-1)); }
+  clear() { __keyIndex.delete(this); super.clear(); }
 }
 class __Set extends Set {
-  has(k) { return super.has(__key(this, k)); }
-  add(k) { return super.add(__key(this, k)); }
-  delete(k) { return super.delete(__key(this, k)); }
+  has(k) { return super.has(__key(this,k)); }
+  add(k) { return super.add(__key(this,k,1)); }
+  delete(k) { return super.delete(__key(this,k,-1)); }
+  clear() { __keyIndex.delete(this); super.clear(); }
 }
 function __value(map, key) {
   if (!map.has(key)) __fail("Missing key: " + __str(key));
@@ -435,37 +597,50 @@ function __reverseView(xs) {
   }();
 }
 function __removeAt(xs,i) {
+  xs=xs.__delegateList ?? xs;
   if (i<0 || i>=xs.length) __fail("Index out of bounds: "+i);
   return xs.splice(i,1)[0];
 }
 function __at(xs,i) {
+  xs=xs.__delegateList ?? xs;
   if (xs instanceof __AbstractList || typeof xs.get === "function") return xs.get(i);
   if (i < 0 || i >= xs.length) __fail("Index out of bounds: " + i);
   return xs[i];
 }
 function __set(xs,i,x) {
+  xs=xs.__delegateList ?? xs;
   const old=__at(xs,i);
   xs[i]=x;
   return old;
 }
 function __discard(xs,x) {
+  xs=xs.__delegateList ?? xs;
   if (xs.delete) return xs.delete(x);
   const i=xs.findIndex(it=>__eq(x,it));
   if (i < 0) return false;
   xs.splice(i,1);
   return true;
 }
-function __add(xs,x) {
+function __add(xs,x,element) {
+  xs=xs.__delegateList ?? xs;
+  if (arguments.length===3) {
+    if (x<0 || x>xs.length) __fail("Index out of bounds: "+x);
+    xs.splice(x,0,element);
+    return;
+  }
   if (xs.add) { const size=xs.size; xs.add(x); return xs.size !== size; }
   xs.push(x);
   return true;
 }
-function __clear(xs) { if (xs.clear) xs.clear(); else xs.length=0; }
+function __clear(xs) {
+  xs=xs.__delegateList ?? xs; if (xs.clear) xs.clear(); else xs.length=0; }
 function __pop(xs,last) {
+  xs=xs.__delegateList ?? xs;
   if (!xs.length) __fail("Empty collection");
   return last ? xs.pop() : xs.shift();
 }
 function __addAll(xs,ys,items) {
+  xs=xs.__delegateList ?? xs;
   if (items !== undefined) {
     if (ys<0 || ys>xs.length) __fail("Index out of bounds: "+ys);
     const inserted=Array.from(items);
@@ -491,6 +666,9 @@ function __each(xs, f, indexed=false) {
   let i=0;
   for (const x of xs) { if (indexed) f(i++,x); else f(x); }
 }
+function __concatSequence(left,right) {
+  return __sequence(function*() { yield* left; yield* right; });
+}
 function __sequence(block) {
   return { [Symbol.iterator]() { return block({}); } };
 }
@@ -502,6 +680,7 @@ function __lazy(op,xs,f) {
       switch (op) {
         case "map": yield f(x); break;
         case "mapIndexed": yield f(index,x); break;
+        case "mapIndexedNotNull": { const v=f(index,x); if (v!=null) yield v; break; }
         case "mapNotNull": { const v=f(x); if (v!=null) yield v; break; }
         case "flatMap": yield* f(x); break;
         case "flatMapIndexed": yield* f(index,x); break;

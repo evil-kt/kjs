@@ -16,6 +16,14 @@ internal fun Body.call(e: IrCall): String {
         val lambda = e.arguments.singleOrNull() as? IrFunctionExpression ?: out.fail(e, "Sequence builder must be a lambda")
         return "__sequence(function* " + Body(out, lambda.function, this, generator = true).function() + ")"
     }
+    if (generator && qualified(target.parent) == "kotlin" && target.id == "let") {
+        val action = e.arguments.getOrNull(1) as? IrFunctionExpression
+        val value = e.arguments.firstOrNull()
+        if (action != null && value != null) {
+            val code = Body(out, action.function, this, generator = true).function()
+            return "(yield* (function* $code)(${expression(value)}))"
+        }
+    }
     val args = arguments(e)
     val all = args.joinToString()
     val rest = args.tail().joinToString()
@@ -59,12 +67,35 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
     fun unsupported(): Nothing = out.fail(e, "Unlinked call $owner.$name")
     if (syntaxOwner(owner)) return out.syntaxCall(e, owner, name, args)
     if (isKmrPackage(owner)) return out.libraryCall(e, owner, name, args)
+    if (owner == "kotlinx.collections.immutable") return when (name) {
+        "persistentMapOf" -> "new __Map($a ?? [])"
+        "persistentSetOf" -> "new __Set($a ?? [])"
+        "persistentListOf" -> "Array.from($a ?? [])"
+        else -> unsupported()
+    }
+    if (owner.startsWith("kotlinx.collections.immutable.")) return when (name) {
+        "putting", "adding", "removing" -> "__persistent(${quote(name)}, $all)"
+        "<get-keys>" -> "new __Set(($a).keys())"
+        "<get-entries>" -> "new __Set(($a).entries())"
+        "get" -> "((m,k)=>m.has(k) ? m.get(k) : null)($all)"
+        else -> unsupported()
+    }
     if (!owner.startsWith("kotlin.") && owner != "kotlin") unsupported()
+    if (owner == "kotlin.Comparator" && name == "compare") return "($a)($rest)"
+    if (owner == "kotlin.Throwable" && name == "<get-message>") return "(($a).message ?? null)"
+    if (owner == "kotlin.text.Regex.Companion" && name == "escape") return "__escapePattern($b)"
+    if (owner == "kotlin.text.Regex" && name == "replace") return "__regexReplace($all)"
+    if (owner == "kotlin.text.MatchResult" && name == "<get-range>") return "($a).range"
+    if (owner in setOf("kotlin.UByte", "kotlin.UShort", "kotlin.UInt")) {
+        if (name == "toByte") return "((Number($a) << 24) >> 24)"
+        if (name == "toShort") return "((Number($a) << 16) >> 16)"
+        if (name == "toInt") return "(Number($a) | 0)"
+    }
     if (owner == "kotlin.math" && name in setOf("min","max")) return "Math.$name($all)"
     if (owner == "kotlin.Enum" && name == "compareTo") return "__compare(($a).ordinal, ($b).ordinal)"
     if (owner == "kotlin.ULong" && name == "toLong") return "BigInt.asIntN(64,$a)"
     if (owner in setOf("kotlin.UInt","kotlin.UShort","kotlin.UByte") && name == "toLong") return "BigInt($a)"
-    if (owner == "kotlin.text.Regex" && name in setOf("matches","findAll")) return "($a).$name($rest)"
+    if (owner == "kotlin.text.Regex" && name in setOf("matches","findAll","find","containsMatchIn")) return "($a).$name($rest)"
     if (owner == "kotlin.text.MatchResult" && name == "<get-groupValues>") return "($a).groupValues"
     if (owner == "kotlin.internal.ir") return when (name) {
         "EQEQ" -> "__eq($all)"
@@ -97,6 +128,7 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         "maxOf" -> "Math.max($all)"
         "minOf" -> "Math.min($all)"
         "lazy" -> "__lazyValue($all)"
+        "lazyOf" -> "__initialized($a)"
         "getValue" -> if (target.parameters.first().type.className() == "kotlin.Lazy")
             "((lazy) => lazy.value)($all)" else unsupported()
         "byteArrayOf", "intArrayOf", "shortArrayOf", "longArrayOf", "floatArrayOf", "doubleArrayOf",

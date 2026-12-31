@@ -84,7 +84,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
     private fun inlineBlock(value: IrExpression): String {
         wrappers++
         val body = try { statement(value, true) } finally { wrappers-- }
-        return "(() => ${block(listOf(body))})()"
+        return if (generator) "(yield* (function*() ${block(listOf(body))})())" else "(() => ${block(listOf(body))})()"
     }
 
     fun statement(node: IrStatement, result: Boolean = false): String = when (node) {
@@ -151,6 +151,8 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             val ctor = fn as? IrConstructor ?: out.fail(node, "Constructor delegation outside constructor")
             val c = ctor.parent as IrClass
             when {
+                !ctor.isPrimary && node.symbol.owner.parent == c && !node.symbol.owner.isPrimary ->
+                    "const ${id(c.thisReceiver!!)} = ${id(c)}.${id(node.symbol.owner)}.apply(this,[${arguments(node).joinToString()}]);"
                 !ctor.isPrimary -> "const ${id(c.thisReceiver!!)} = Reflect.construct(${id(c)}, [${arguments(node).joinToString()}], this);"
                 c.isInner -> delegate(node) + "this.__outer = ${id(ctor.dispatchReceiverParameter!!)};"
                 else -> delegate(node)
@@ -296,14 +298,16 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         call.arguments.map { it?.let(::expression) ?: "undefined" }
 
     fun typeTest(type: IrType, x: String): String {
-        val klass = type.classOrNull?.owner ?: return "$x != null"
+        val klass = type.classOrNull?.owner ?: return if (type.isMarkedNullable()) "true" else "$x != null"
         val test = when (qualified(klass)) {
             "kotlin.Any" -> "$x != null"
             "kotlin.String", "kotlin.Char" -> "typeof $x === 'string'"
             "kotlin.Boolean" -> "typeof $x === 'boolean'"
             "kotlin.Long" -> "typeof $x === 'bigint'"
+            "kotlin.UByte", "kotlin.UShort", "kotlin.UInt", "kotlin.ULong" -> "$x?.__unsignedType === ${quote(klass.id)}"
             "kotlin.Byte", "kotlin.Short", "kotlin.Int" -> "Number.isInteger($x)"
-            "kotlin.Float", "kotlin.Double", "kotlin.Number" -> "typeof $x === 'number'"
+            "kotlin.Number" -> "(typeof $x === 'number' || typeof $x === 'bigint')"
+            "kotlin.Float", "kotlin.Double" -> "typeof $x === 'number'"
             in errorClasses -> "$x instanceof Error"
             "kotlin.collections.List", "kotlin.collections.MutableList" ->
                 "(Array.isArray($x) || $x instanceof __AbstractList || $x?.__kotlinList === true)"
@@ -333,6 +337,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             IrTypeOperator.IMPLICIT_DYNAMIC_CAST -> arg
             IrTypeOperator.SAM_CONVERSION -> {
                 val c = e.typeOperand.classOrNull?.owner ?: out.fail(e, "Unknown SAM type")
+                if (qualified(c) == "kotlin.Comparator") return arg
                 val method = c.declarations.filterIsInstance<IrSimpleFunction>().singleOrNull {
                     !it.isFakeOverride && it.body == null
                 } ?: out.fail(e, "Unknown SAM method in ${c.id}")

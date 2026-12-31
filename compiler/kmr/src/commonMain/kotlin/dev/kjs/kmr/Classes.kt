@@ -51,6 +51,7 @@ internal class Classes(private val out: Emitter) {
         val parent = when {
             base == null -> ""
             base in owners || base.inSource() -> " extends ${out.name(base)}"
+            qualified(base) == "kotlin.collections.AbstractMap" -> " extends __AbstractMap"
             qualified(base) == "kotlin.collections.AbstractList" -> " extends __AbstractList"
             syntaxOwner(qualified(base)) -> " extends " +
                 (out.syntaxClass(qualified(base)) ?: out.fail(c, "Unknown syntax base ${qualified(base)}"))
@@ -65,8 +66,13 @@ internal class Classes(private val out: Emitter) {
             qualified(it) in setOf("kotlin.collections.Iterable", "kotlin.collections.Collection",
                 "kotlin.collections.List", "kotlin.collections.MutableList", "kotlin.collections.Set")
         }
-        if (c.superTypes.any { it.className() in setOf("kotlin.collections.List","kotlin.collections.MutableList") })
+        if (c.superTypes.any { it.className() in setOf("kotlin.collections.List","kotlin.collections.MutableList") }) {
             members += "get __kotlinList() { return true; }"
+            val field = c.declarations.filterIsInstance<IrField>().firstOrNull {
+                it.initializer?.expression?.type?.className() in setOf("kotlin.collections.List", "kotlin.collections.MutableList")
+            }
+            if (field != null) members += "get __delegateList() { return this.${out.name(field)}; }"
+        }
         if (iterable && c.kind != ClassKind.INTERFACE)
             members += "*[Symbol.iterator]() { const it = this.iterator(); while (it.hasNext()) yield it.next(); }"
         fun method(fn: IrSimpleFunction) {
@@ -148,7 +154,9 @@ internal class Classes(private val out: Emitter) {
                 out.initialize("$name[$key] = new $name(${args.joinToString()});")
             }
             out.initialize("$name.entries = Object.freeze([" + entries.joinToString { "$name[${quote(it.id)}]" } + "]);")
-            out.declare("$name.prototype.toString = function() { return this.name; };")
+            if (c.declarations.filterIsInstance<IrSimpleFunction>().none {
+                    it.id == "toString" && it.parameters.size == 1 && !it.isFakeOverride && it.body != null
+                }) out.declare("$name.prototype.toString = function() { return this.name; };")
             out.declare("$name.values = () => $name.entries.slice();")
             out.declare("$name.valueOf = key => __notNull($name.entries.find(e => e.name === key));")
         }

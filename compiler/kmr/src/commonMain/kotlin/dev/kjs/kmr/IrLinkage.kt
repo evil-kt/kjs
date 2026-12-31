@@ -17,6 +17,7 @@ internal val numericCompanions = setOf("kotlin.Int", "kotlin.Short", "kotlin.Byt
     "kotlin.Float", "kotlin.Double", "kotlin.UInt", "kotlin.UByte", "kotlin.UShort", "kotlin.ULong")
 
 internal fun Emitter.libraryConstant(c: IrClass, name: String): String {
+    if (name == "Companion" && qualified(c) == "kotlin.text.Regex") return "__regex"
     if (name == "Companion" && qualified(c) in numericCompanions) return "__limits[${quote(qualified(c))}]"
     if (qualified(c) == "kotlin.LazyThreadSafetyMode") return "__lazyModes[${quote(name)}]"
     if (!isKmrPackage(qualified(c))) fail(c, "Unknown constant ${qualified(c)}.$name")

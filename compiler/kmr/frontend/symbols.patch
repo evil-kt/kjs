@@ -62,7 +62,7 @@ index 1589843..996a549 100644
                      parameter.isVararg ->
                          result[parameter] = ResolvedCallArgument.VarargArgument(emptyList())
 diff --git a/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt b/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt
-index 23ea301..cd3e3d1 100644
+index 23ea301..5d6461a 100644
 --- a/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt
 +++ b/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt
 @@ -21,6 +21,16 @@ class FirSymbolProvider(files: List<FirFile>, private val aliases: Map<String, S
@@ -82,6 +82,19 @@ index 23ea301..cd3e3d1 100644
              for (child in c.declarations.filterIsInstance<FirRegularClass>()) {
                  val id = child.symbol.classId
                  classifiers[id] = child.symbol
+@@ -47,6 +57,12 @@ class FirSymbolProvider(files: List<FirFile>, private val aliases: Map<String, S
+         }
+     }
+
++    // Local classes participate in type lookup by id. Name lookup remains
++    // scoped to the FirLocalScope of their declaring block.
++    fun registerLocalClass(source: FirRegularClass) {
++        classifiers[source.symbol.classId] = source.symbol
++    }
++
+     fun hasPackage(name: FqName) = name in packages
+     fun getClassLikeSymbolByClassId(id: ClassId) = classifiers[id]
+     fun declarations(name: String): List<FirDeclaration> = declarations[name].orEmpty()
 diff --git a/commonMain/org/jetbrains/kotlin/fir/scopes/impl/FirAbstractImportingScope.kt b/commonMain/org/jetbrains/kotlin/fir/scopes/impl/FirAbstractImportingScope.kt
 index 971cd64..1aa2807 100644
 --- a/commonMain/org/jetbrains/kotlin/fir/scopes/impl/FirAbstractImportingScope.kt

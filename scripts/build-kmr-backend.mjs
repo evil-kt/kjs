@@ -22,4 +22,5 @@ if (!process.env.KMR_IR_SOURCES && existsSync(join(home, "compiler/ir/build.grad
 }
 if (!existsSync(archive)) throw Error("Set KMR_IR_SOURCES to kmr-ir-common.zip or KMR_HOME to a KMR checkout")
 run(join(root, "compiler/kmr"), ":compilerZip",
-  ...(bootstrap ? [":frontend:stageJsFrontend", ":syntax-runtime:stageSyntax"] : []))
+  ...(bootstrap ? [":frontend:stageJsFrontend", ":syntax-runtime:stageSyntax"] : []),
+  ...(process.argv.includes("--full") ? [":frontend:jsDependencies", ":syntax-runtime:stageSyntax"] : []))

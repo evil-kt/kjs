@@ -21,10 +21,10 @@ index f3b84c2..3a62606 100644
          val starts = mutableListOf(0)
          text.forEachIndexed { offset, char -> if (char == '\n') starts += offset + 1 }
 diff --git a/commonMain/dev/evilkt/kmr/resolve/Body.kt b/commonMain/dev/evilkt/kmr/resolve/Body.kt
-index b7a0391..1d5ac4f 100644
+index b7a0391..c198cca 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/Body.kt
 +++ b/commonMain/dev/evilkt/kmr/resolve/Body.kt
-@@ -44,7 +44,45 @@ internal class FirBody(
+@@ -44,7 +44,47 @@ internal class FirBody(
      val lexicalOwners = generateSequence(owner) { engine.facts.owners[it] }.toList()
      private val resolver = SourceTypes(file, parameters, lexicalOwners.asReversed())
      private val scopes = mutableListOf(FirLocalScope(engine.session))
@@ -32,6 +32,8 @@ index b7a0391..1d5ac4f 100644
 +    private val smart: MutableMap<List<FirVariable>, ConeKotlinType> =
 +        outer?.smart?.filterKeys { path -> path.none { it.isVar } }?.toMutableMap() ?: mutableMapOf()
 +    private val writes = mutableListOf<FirVariable>()
++    private var lastBlockFacts = emptyMap<List<FirVariable>, ConeKotlinType>()
++    private val conditionalFacts = mutableMapOf<FirBooleanOperatorExpression, Map<List<FirVariable>, ConeKotlinType>>()
 +    private enum class Init { NEVER, MAYBE, ALWAYS }
 +    private val delayed = mutableMapOf<FirProperty, Init>()
 +    private var writeTarget: FirExpression? = null
@@ -55,7 +57,7 @@ index b7a0391..1d5ac4f 100644
 +        var context: FirBody? = this
 +        while (context != null) {
 +            context.writes.add(variable)
-+            context.smart.keys.removeAll { variable in it }
++            for (key in context.smart.keys.filter { variable in it }) context.smart.remove(key)
 +            context = context.outer
 +        }
 +    }
@@ -71,7 +73,7 @@ index b7a0391..1d5ac4f 100644
      private var subject: FirVariable? = null
      private var safe: ConeKotlinType? = null
      private var extensionReceiver: ConeKotlinType? = null
-@@ -65,6 +103,7 @@ internal class FirBody(
+@@ -65,6 +105,7 @@ internal class FirBody(
          ?: outer?.implicitReceiver() ?: owner?.defaultType()
 
      fun receivers(): Sequence<ConeKotlinType> = sequence {
@@ -79,7 +81,7 @@ index b7a0391..1d5ac4f 100644
          (extensionReceiver ?: declaration.receiverParameter?.typeRef?.coneTypeOrNull)?.let { yield(it) }
          if (outer != null) yieldAll(outer.receivers()) else owner?.let { yield(it.defaultType()) }
      }
-@@ -73,12 +112,14 @@ internal class FirBody(
+@@ -73,12 +114,14 @@ internal class FirBody(
 
      fun implicitThis(type: ConeKotlinType): FirThisReceiverExpression {
          val body = generateSequence(this) { it.outer }.firstOrNull {
@@ -96,7 +98,7 @@ index b7a0391..1d5ac4f 100644
          }
          if (body != null) engine.facts.receiverOwners[expr] = body.declaration
          return expr
-@@ -91,6 +132,20 @@ internal class FirBody(
+@@ -91,6 +134,20 @@ internal class FirBody(
      fun enclosingOwners(): Sequence<FirRegularClass> =
          generateSequence(owner) { if (it.status.isInner) engine.facts.owners[it] else null }
 
@@ -117,7 +119,27 @@ index b7a0391..1d5ac4f 100644
      fun classReceiver(required: FirRegularClass) = buildThisReceiverExpression {
          isImplicit = true
          coneTypeOrNull = required.defaultType()
-@@ -133,6 +188,25 @@ internal class FirBody(
+@@ -102,6 +159,11 @@ internal class FirBody(
+             implicitReceiver()?.let { types.corresponding(it, required.symbol.classId) } == null && required !in enclosingOwners())
+             return outer.receiverFor(access, required)
+         val explicit = access.explicitReceiver
++        if (explicit == null && required != null && outer != null) {
++            val receiver = implicitReceiver()
++            if (receiver != null && types.corresponding(receiver, required.symbol.classId) != null)
++                return implicitThis(receiver)
++        }
+         if (explicit == null) return buildThisReceiverExpression {
+             isImplicit = true
+             val fromClass = required?.takeIf { it != implicitReceiver()?.let(types::classifier) && it in enclosingOwners() }
+@@ -126,25 +188,46 @@ internal class FirBody(
+     fun bind(v: FirVariable) {
+         if (v.name == org.jetbrains.kotlin.name.SpecialNames.UNDERSCORE_FOR_UNUSED_VAR) return
+         val current = scopes.last()
+-        if (v.name in current.properties) fail(v, "REDECLARATION", v.name.asString())
++        if (!v.name.isSpecial && v.name in current.properties) fail(v, "REDECLARATION", v.name.asString())
+         scopes[scopes.lastIndex] = current.storeVariable(v, engine.session)
+     }
+
      fun local(name: Name): FirVariable? =
          scopes.asReversed().firstNotNullOfOrNull { it.properties[name]?.fir } ?: outer?.local(name)
 
@@ -143,9 +165,10 @@ index b7a0391..1d5ac4f 100644
      fun localFunctions(name: Name): List<List<FirFunction>> = scopes.asReversed().mapNotNull { frame ->
          frame.getFunctions(name).map { it.fir }.ifEmpty { null }
      } + outer?.localFunctions(name).orEmpty()
-@@ -140,11 +214,11 @@ internal class FirBody(
+
      private inline fun <T> nested(run: () -> T): T {
          scopes.add(FirLocalScope(engine.session))
++        val savedImports = file.scopes
          val saved = smart.toMap()
 +        val lastWrite = writes.size
          val savedThis = narrowedThis
@@ -153,11 +176,20 @@ index b7a0391..1d5ac4f 100644
              scopes.removeLast()
 -            smart.clear()
 -            smart.putAll(saved)
++            file.scopes = savedImports
 +            restoreFacts(saved, lastWrite)
              narrowedThis = savedThis
          }
      }
-@@ -173,7 +247,13 @@ internal class FirBody(
+@@ -161,6 +244,7 @@ internal class FirBody(
+             type = statement(s, expected.takeIf { index == block.statements.lastIndex })
+         }
+         if (block.coneTypeOrNull == null) block.replaceConeTypeOrNull(type)
++        lastBlockFacts = smart.toMap()
+         type
+     }
+
+@@ -173,7 +257,13 @@ internal class FirBody(
                      bind(s)
                      return StandardTypes.Unit
                  }
@@ -172,7 +204,21 @@ index b7a0391..1d5ac4f 100644
                  val type = expression(init, ref?.coneType)
                  if (ref != null && !types.subtype(type, ref.coneType)) mismatch(init, type, ref.coneType, "INITIALIZER_TYPE_MISMATCH")
                  if (ref == null && type is ConeIntersectionType && init is FirPropertyAccessExpression) {
-@@ -193,7 +273,12 @@ internal class FirBody(
+@@ -182,6 +272,13 @@ internal class FirBody(
+                 } else s.replaceReturnTypeRef(ref ?: type.nonFlexible().toFirResolvedTypeRef())
+                 bind(s)
+             }
++            is FirRegularClass -> {
++                if (s.name in scopes.last().classLikeSymbols) fail(s, "REDECLARATION", s.name.asString())
++                val local = FirLocalScope(engine.session).storeClassOrTypeAlias(s, engine.session)
++                scopes[scopes.lastIndex] = scopes.last().storeClassOrTypeAlias(s, engine.session)
++                file.scopes = listOf(local) + file.scopes
++                engine.localClass(s, this)
++            }
+             is FirNamedFunction -> {
+                 scopes[scopes.lastIndex] = scopes.last().storeFunction(s, engine.session)
+                 engine.local(s, this)
+@@ -193,7 +290,12 @@ internal class FirBody(
              }
              is FirLoop -> {
                  checked(s.condition, StandardTypes.Boolean)
@@ -186,7 +232,7 @@ index b7a0391..1d5ac4f 100644
                  if ((s.condition as? FirLiteralExpression)?.value == true) {
                      var exits = false
                      s.block.accept(object : org.jetbrains.kotlin.fir.visitors.FirVisitorVoid() {
-@@ -205,7 +290,21 @@ internal class FirBody(
+@@ -205,7 +307,21 @@ internal class FirBody(
                      if (!exits) return StandardTypes.Nothing
                  }
              }
@@ -209,7 +255,7 @@ index b7a0391..1d5ac4f 100644
              is FirAugmentedAssignment -> {
                  val left = expression(s.leftArgument)
                  val assign = s.assignOperatorCall()
-@@ -215,10 +314,16 @@ internal class FirBody(
+@@ -215,10 +331,16 @@ internal class FirBody(
                      val type = writable(s.leftArgument)
                      val call = s.simpleOperatorCall()
                      checked(call, type)
@@ -227,7 +273,7 @@ index b7a0391..1d5ac4f 100644
              else -> fail(s, "UNSUPPORTED_STATEMENT", s::class.simpleName.orEmpty())
          }
          return StandardTypes.Unit
-@@ -230,9 +335,10 @@ internal class FirBody(
+@@ -230,9 +352,10 @@ internal class FirBody(
              as? FirVariable ?: fail(e, "VARIABLE_EXPECTED", "Expected a variable")
          if (e.dispatchReceiver?.let { engine.projection?.readonly(it.coneTypeOrNull) } == true)
              fail(e, "VAL_REASSIGNMENT", v.name.asString())
@@ -240,7 +286,7 @@ index b7a0391..1d5ac4f 100644
      }
 
      fun qualifiedName(e: FirExpression?): String? {
-@@ -250,6 +356,36 @@ internal class FirBody(
+@@ -250,6 +373,36 @@ internal class FirBody(
      private fun access(e: FirPropertyAccessExpression): ConeKotlinType {
          val original = e.calleeReference
          val name = original.name
@@ -277,7 +323,7 @@ index b7a0391..1d5ac4f 100644
          if (engine.projection != null && e.explicitReceiver == null && local(name) == null) {
              for (receiver in receivers()) {
                  val t = engine.projection.slotField(receiver, name.asString()) ?: continue
-@@ -265,16 +401,43 @@ internal class FirBody(
+@@ -265,16 +418,56 @@ internal class FirBody(
              }
          }
          if (e.explicitReceiver != null) qualifiedName(e)?.let { path ->
@@ -319,10 +365,23 @@ index b7a0391..1d5ac4f 100644
 +                return engine.facts.owners.getValue(entry.fir).defaultType()
 +            }
 +        }
++        if (e.explicitReceiver != null) {
++            val klass = qualifier(e)
++            val singleton = if (klass?.classKind == ClassKind.OBJECT) klass else
++                klass?.declarations?.filterIsInstance<FirRegularClass>()?.firstOrNull { it.status.isCompanion }
++            if (singleton != null) {
++                e.replaceCalleeReference(buildResolvedNamedReference {
++                    source = original.source
++                    this.name = name
++                    resolvedSymbol = singleton.symbol
++                })
++                return singleton.defaultType()
++            }
++        }
          val staticOwner = qualifier(e.explicitReceiver) ?: if (e.explicitReceiver == null && local(name) == null)
              lexicalOwners.firstOrNull { it.classKind == ClassKind.ENUM_CLASS } else null
          staticOwner?.let { klass ->
-@@ -338,9 +501,18 @@ internal class FirBody(
+@@ -338,9 +531,18 @@ internal class FirBody(
                  engine.facts.types[originalReceiver] = declared
              }
          }
@@ -341,7 +400,7 @@ index b7a0391..1d5ac4f 100644
                  if (member != null) {
                      receiver = c.defaultType()
                      break
-@@ -348,8 +520,18 @@ internal class FirBody(
+@@ -348,8 +550,18 @@ internal class FirBody(
              }
          }
          if (local == null && member == null && explicit == null) {
@@ -362,7 +421,7 @@ index b7a0391..1d5ac4f 100644
              val property = companion?.declarations?.filterIsInstance<FirProperty>()?.find { it.name == name }
              if (property != null) {
                  member = property
-@@ -357,17 +539,39 @@ internal class FirBody(
+@@ -357,17 +569,39 @@ internal class FirBody(
              }
          }
          if (local == null && member == null && (explicit != null || implicitReceiver() != null)) {
@@ -408,7 +467,7 @@ index b7a0391..1d5ac4f 100644
                  }
              if (extension != null) {
                  e.replaceCalleeReference(buildResolvedNamedReference {
-@@ -377,11 +581,7 @@ internal class FirBody(
+@@ -377,11 +611,7 @@ internal class FirBody(
                  })
                  e.replaceExtensionReceiver(if (explicit == null) implicitThis(input) else receiverFor(e))
                  engine.facts.owners[extension]?.let { c ->
@@ -421,7 +480,7 @@ index b7a0391..1d5ac4f 100644
                  }
                  if (bindings.isNotEmpty()) engine.facts.propertyArguments[e] = extension.typeParameters.map { bindings.getValue(it.symbol) }
                  return types.apply(engine.result(extension), bindings)
-@@ -405,7 +605,10 @@ internal class FirBody(
+@@ -405,7 +635,10 @@ internal class FirBody(
          })
          if (variable == null) return obj!!.defaultType()
          if (local != null) {
@@ -432,7 +491,7 @@ index b7a0391..1d5ac4f 100644
              smart[listOf(local)]?.let { narrowed ->
                  e.replaceConeTypeOrNull(declared)
                  engine.facts.smartCasts[e] = narrowed
-@@ -414,11 +617,19 @@ internal class FirBody(
+@@ -414,11 +647,19 @@ internal class FirBody(
              return declared
          }
          val result = engine.result(variable)
@@ -455,7 +514,7 @@ index b7a0391..1d5ac4f 100644
          val base = containing?.let { types.corresponding(receiver, it.symbol.classId) } ?: receiver
          val type = types.apply(result, types.bindings(base))
          stable(e)?.let { smart[it] }?.let { narrowed ->
-@@ -431,15 +642,16 @@ internal class FirBody(
+@@ -431,15 +672,16 @@ internal class FirBody(
 
      fun lambda(e: FirAnonymousFunctionExpression, inputs: List<ConeKotlinType>?, result: ConeKotlinType?,
                 extension: Pair<Name, ConeKotlinType>? = null, builder: Constraints? = null,
@@ -474,7 +533,7 @@ index b7a0391..1d5ac4f 100644
              fn.receiverParameter?.replaceTypeRef(extension.second.toFirResolvedTypeRef())
          }
          if (!fn.hasExplicitParameterList && inputs?.size == 1 && fn.valueParameters.isEmpty())
-@@ -455,7 +667,11 @@ internal class FirBody(
+@@ -455,7 +697,11 @@ internal class FirBody(
              t.unnamed()
          }
          val body = fn.body ?: fail(fn, "MISSING_BODY", "Lambda")
@@ -487,7 +546,7 @@ index b7a0391..1d5ac4f 100644
          if (result != null && result != StandardTypes.Unit && !types.subtype(last, result)) mismatch(fn, last, result)
          val value = if (last == StandardTypes.Unit && result == StandardTypes.NullableAny) last else result ?: child.returnType?.let { types.common(last, it) } ?: last
          val receiver = extension?.second?.let { if (builder == null) it else types.apply(it, builder.partial()) }
-@@ -479,7 +695,11 @@ internal class FirBody(
+@@ -479,7 +725,11 @@ internal class FirBody(
                  }
              })
          }
@@ -500,7 +559,7 @@ index b7a0391..1d5ac4f 100644
          fn.replaceReturnTypeRef(value.toFirResolvedTypeRef())
          fn.replaceTypeRef(signature.toFirResolvedTypeRef())
          engine.facts.types[e] = signature
-@@ -491,15 +711,25 @@ internal class FirBody(
+@@ -491,15 +741,25 @@ internal class FirBody(
          val t = when (e) {
              is FirAnonymousObjectExpression -> engine.anonymous(e, this)
              is FirCollectionLiteral -> {
@@ -530,7 +589,7 @@ index b7a0391..1d5ac4f 100644
              }
              is FirLiteralExpression -> {
                  if (e.kind == ConstantValueKind.Error) fail(e, "UNSUPPORTED_LITERAL", e.kind.toString())
-@@ -527,6 +757,15 @@ internal class FirBody(
+@@ -527,6 +787,15 @@ internal class FirBody(
                  ?: fail(e, "SUPER_IS_NOT_AN_EXPRESSION", "super")
              is FirThisReceiverExpression -> {
                  val label = e.calleeReference.labelName
@@ -546,7 +605,24 @@ index b7a0391..1d5ac4f 100644
                  val labeled = label?.let { id -> generateSequence(this) { it.outer }.firstOrNull {
                      (it.declaration.symbol.name.asString() == id && it.declaration.receiverParameter != null) ||
                          engine.facts.extensionLambdas[it.declaration as? FirAnonymousFunction]?.asString() == id
-@@ -587,7 +826,7 @@ internal class FirBody(
+@@ -546,7 +815,7 @@ internal class FirBody(
+                 if (target in engine.facts.library && target.symbol.callableId.packageName.asString() == "kotlin" &&
+                     target.symbol.name.asString() in setOf("requireNotNull", "checkNotNull")) {
+                     val arg = e.argumentList.arguments.first()
+-                    stable(arg)?.let { smart[it] = it.last().returnTypeRef.coneType.withNullability(false) }
++                    assumeNonNull(arg)
+                 }
+                 result
+             }
+@@ -580,6 +849,7 @@ internal class FirBody(
+                 nested {
+                     narrow(e.leftOperand, e.kind == LogicOperationKind.AND)
+                     checked(e.rightOperand, StandardTypes.Boolean)
++                    conditionalFacts[e] = smart.toMap()
+                 }
+                 StandardTypes.Boolean
+             }
+@@ -587,7 +857,7 @@ internal class FirBody(
                  val argument = expression(e.argumentList.arguments.single())
                  val raw = e.conversionTypeRef as? FirUserTypeRef
                  val bare = if (raw != null && raw.qualifier.last().typeArgumentList.typeArguments.isEmpty())
@@ -555,7 +631,7 @@ index b7a0391..1d5ac4f 100644
                          ?.takeIf { it.typeParameters.isNotEmpty() } else null
                  val ref = if (bare == null) resolve(e.conversionTypeRef) else {
                      val pattern = bare.defaultType()
-@@ -600,7 +839,16 @@ internal class FirBody(
+@@ -600,32 +870,67 @@ internal class FirBody(
                  val type = ref.coneType
                  when (e.operation) {
                      FirOperation.IS, FirOperation.NOT_IS -> {
@@ -573,7 +649,14 @@ index b7a0391..1d5ac4f 100644
                              fail(e, "CANNOT_CHECK_FOR_ERASED", type.display())
                          StandardTypes.Boolean
                      }
-@@ -612,20 +860,26 @@ internal class FirBody(
+                     FirOperation.AS -> {
+-                        stable(e.argumentList.arguments.single())?.let { smart[it] = type }
++                        val value = e.argumentList.arguments.single()
++                        if (value is FirThisReceiverExpression && value.calleeReference.labelName == null) narrowedThis = type
++                        stable(value)?.let { smart[it] = type }
+                         type
+                     }
+                     FirOperation.SAFE_AS -> type.withNullability(true)
                      else -> fail(e, "UNSUPPORTED_TYPE_OPERATOR", e.operation.name)
                  }
              }
@@ -593,7 +676,16 @@ index b7a0391..1d5ac4f 100644
 -                val right = expression(e.rhs, expected)
 -                if (right == StandardTypes.Nothing) stable(e.lhs)?.let { smart[it] = left }
 +                val left = expression(e.lhs, expected?.withNullability(true)).withNullability(false)
-+                val right = expression(e.rhs, expected ?: left.takeIf { e.rhs is FirFunctionCall && (e.rhs as FirFunctionCall).argumentList.arguments.isEmpty() })
++                val fallback = e.rhs as? FirFunctionCall
++                val nullableBase = left.id?.asFqNameString()
++                val factoryType = when {
++                    fallback?.calleeReference?.name?.asString() == "emptyList" && nullableBase == "kotlin.collections.MutableList" ->
++                        StandardClassIds.List.constructClassType(left.arguments)
++                    fallback?.calleeReference?.name?.asString() == "emptySet" && nullableBase == "kotlin.collections.MutableSet" ->
++                        StandardClassIds.Set.constructClassType(left.arguments)
++                    else -> left
++                }
++                val right = expression(e.rhs, expected ?: factoryType.takeIf { fallback?.argumentList?.arguments?.isEmpty() == true })
 +                if (right == StandardTypes.Nothing) assumeNonNull(e.lhs)
                  types.common(left, right)
              }
@@ -601,30 +693,48 @@ index b7a0391..1d5ac4f 100644
                  val old = safe
                  safe = expression(e.receiver).withNullability(false)
 -                try { expression(e.selector as? FirExpression ?: fail(e, "UNSUPPORTED_SAFE_CALL", "Assignment")).withNullability(true) }
-+                try { expression(e.selector as? FirExpression ?: fail(e, "UNSUPPORTED_SAFE_CALL", "Assignment"), expected).withNullability(true) }
++                try {
++                    nested {
++                        assumeNonNull(e.receiver)
++                        when (val selector = e.selector) {
++                            is FirVariableAssignment -> statement(selector, null)
++                            is FirExpression -> expression(selector, expected).withNullability(true)
++                            else -> fail(e, "UNSUPPORTED_SAFE_CALL", "Selector")
++                        }
++                    }
++                }
                  finally { safe = old }
              }
              is FirCheckedSafeCallSubject -> safe ?: fail(e, "INVALID_SAFE_CALL", "No subject")
-@@ -657,12 +911,32 @@ internal class FirBody(
+@@ -657,12 +962,41 @@ internal class FirBody(
          return t
      }
 
 +    private fun assumeNonNull(value: FirExpression) {
-+        stable(value)?.let { smart[it] = it.last().returnTypeRef.coneType.withNullability(false) }
++        stable(value)?.let { smart[it] = (engine.facts.types[value] ?: it.last().returnTypeRef.coneType).withNullability(false) }
 +        when (value) {
 +            is FirSafeCallExpression -> assumeNonNull(value.receiver)
 +            is FirThisReceiverExpression -> if (value.calleeReference.labelName == null)
 +                narrowedThis = value.coneTypeOrNull?.withNullability(false)
 +            is FirTypeOperatorCall -> if (value.operation == FirOperation.SAFE_AS) {
 +                val subject = value.argumentList.arguments.single()
++                assumeNonNull(subject)
 +                val type = value.conversionTypeRef.coneType.withNullability(false)
 +                if (subject is FirThisReceiverExpression) narrowedThis = type
-+                stable(subject)?.let { smart[it] = type }
++                stable(subject)?.let { path ->
++                    val original = (smart[path] ?: engine.facts.types[subject] ?: path.last().returnTypeRef.coneType).withNullability(false)
++                    smart[path] = when {
++                        types.subtype(type, original) -> type
++                        types.subtype(original, type) -> original
++                        else -> ConeIntersectionType(listOf(original, type), type)
++                    }
++                }
 +            }
 +        }
 +    }
 +
      private fun stable(ref: FirExpression?): List<FirVariable>? {
++        if (ref is FirSmartCastExpression) return stable(ref.originalExpression)
          val access = ref as? FirPropertyAccessExpression ?: return null
          val variable = (access.calleeReference as? FirResolvedNamedReference)?.resolvedSymbol?.fir as? FirVariable
              ?: return null
@@ -640,7 +750,7 @@ index b7a0391..1d5ac4f 100644
          val receiver = access.explicitReceiver ?: return listOf(variable)
          if (receiver is FirThisReceiverExpression) return listOf(variable)
          return stable(receiver)?.plus(variable)
-@@ -678,9 +952,11 @@ internal class FirBody(
+@@ -678,17 +1012,21 @@ internal class FirBody(
                  if (test.calleeReference.name.asString() == "not" && test.origin == FirFunctionCallOrigin.Operator)
                      test.explicitReceiver?.let { narrow(it, !success) }
                  val fn = engine.facts.calls[test]?.target
@@ -654,18 +764,40 @@ index b7a0391..1d5ac4f 100644
 +                }
              }
              is FirBooleanOperatorExpression -> if ((test.kind == LogicOperationKind.AND) == success) {
++                conditionalFacts[test]?.let { smart.putAll(it) }
                  narrow(test.leftOperand, success)
-@@ -709,6 +985,9 @@ internal class FirBody(
+                 narrow(test.rightOperand, success)
+             }
+             is FirTypeOperatorCall -> if (test.operation == if (success) FirOperation.IS else FirOperation.NOT_IS) {
+                 val value = test.argumentList.arguments.single()
+                 if (value is FirThisReceiverExpression) narrowedThis = test.conversionTypeRef.coneType
++                if (value is FirSafeCallExpression && !test.conversionTypeRef.coneType.isMarkedNullable) assumeNonNull(value.receiver)
+                 stable(value)?.let { smart[it] = test.conversionTypeRef.coneType }
+             }
+             is FirEqualityOperatorCall -> {
+@@ -697,9 +1035,7 @@ internal class FirBody(
+                 if (positive == success) for (i in 0..1) {
+                     val safe = args[i] as? FirSafeCallExpression ?: continue
+                     val other = engine.facts.types[args[1 - i]] ?: continue
+-                    if (!other.isMarkedNullable && other !is JsDynamicType) stable(safe.receiver)?.let {
+-                        smart[it] = it.last().returnTypeRef.coneType.withNullability(false)
+-                    }
++                    if (!other.isMarkedNullable && other !is JsDynamicType) assumeNonNull(safe.receiver)
+                 }
+                 if (success && test.operation == FirOperation.IDENTITY) for (i in 0..1) {
+                     val path = stable(args[i]) ?: continue
+@@ -709,6 +1045,10 @@ internal class FirBody(
                          smart[path] = other
                  }
                  if (positive != success && args.any { it is FirLiteralExpression && it.value == null }) {
++                    args.filterIsInstance<FirSafeCallExpression>().forEach(::assumeNonNull)
 +                    args.filterIsInstance<FirThisReceiverExpression>().firstOrNull { it.calleeReference.labelName == null }?.let {
 +                        narrowedThis = engine.facts.types[it]?.withNullability(false)
 +                    }
                      if (args.first() is FirWhenSubjectExpression) {
                          subject?.let { value ->
                              val type = value.returnTypeRef.coneType.withNullability(false)
-@@ -722,6 +1001,7 @@ internal class FirBody(
+@@ -722,6 +1062,7 @@ internal class FirBody(
                          smart[path] = variable.returnTypeRef.coneType.withNullability(false)
                          // A non-null safe call result also proves the receiver passed a preceding safe cast.
                          val init = (variable as? FirProperty)?.initializer as? FirSafeCallExpression
@@ -673,7 +805,7 @@ index b7a0391..1d5ac4f 100644
                          val cast = init?.receiver as? FirTypeOperatorCall
                          if (cast?.operation == FirOperation.SAFE_AS) {
                              stable(cast.argumentList.arguments.single())?.let { smart[it] = cast.conversionTypeRef.coneType }
-@@ -748,11 +1028,16 @@ internal class FirBody(
+@@ -748,17 +1089,41 @@ internal class FirBody(
          val subjectClass = type?.let(types::classifier)
          val cases = mutableSetOf<FirRegularClass>()
          val entries = mutableSetOf<FirEnumEntry>()
@@ -682,6 +814,7 @@ index b7a0391..1d5ac4f 100644
 +        val beforeBranches = writes.size
 +        val beforeInit = delayed.toMap()
 +        val exits = mutableListOf<Map<FirProperty, Init>>()
++        val exitFacts = mutableListOf<Map<List<FirVariable>, ConeKotlinType>>()
          val initialThis = narrowedThis
          var result: ConeKotlinType = StandardTypes.Nothing
          var hasElse = false
@@ -690,7 +823,38 @@ index b7a0391..1d5ac4f 100644
              val test = case.condition
              val otherwise = test is FirElseIfTrueCondition
              if (otherwise) hasElse = true else checked(test, StandardTypes.Boolean)
-@@ -795,10 +1080,28 @@ internal class FirBody(
+             val saved = smart.toMap()
+             val savedThis = narrowedThis
+             narrow(test, true)
++            // A guarded type test and a comma-separated test both refine the
++            // subject. For alternatives only retain what is true of every arm.
++            fun testedType(condition: FirExpression): ConeKotlinType? {
++                if (condition is FirTypeOperatorCall && condition.operation == FirOperation.IS &&
++                    condition.argumentList.arguments.singleOrNull() is FirWhenSubjectExpression)
++                    return condition.conversionTypeRef.coneType
++                if (condition !is FirBooleanOperatorExpression) return null
++                val left = testedType(condition.leftOperand)
++                val right = testedType(condition.rightOperand)
++                if (condition.kind == LogicOperationKind.AND) return left ?: right
++                return if (left != null && right != null) types.common(left, right) else null
++            }
++            if (variable != null && test is FirBooleanOperatorExpression) testedType(test)?.let { refined ->
++                smart[listOf(variable)] = refined
++                val original = variable.initializer
++                if (original is FirThisReceiverExpression) narrowedThis = refined
++                stable(original)?.let { smart[it] = refined }
++            }
+             if (test is FirTypeOperatorCall && test.operation == FirOperation.IS) {
+                 val value = test.argumentList.arguments.single()
+                 var t = test.conversionTypeRef.coneType
+@@ -791,26 +1156,54 @@ internal class FirBody(
+                         collectEntries(condition.leftOperand)
+                         collectEntries(condition.rightOperand)
+                     }
++                    is FirTypeOperatorCall -> if (condition.operation == FirOperation.IS &&
++                            condition.argumentList.arguments.firstOrNull() is FirWhenSubjectExpression)
++                        types.classifier(condition.conversionTypeRef.coneType)?.let(cases::add)
+                     is FirEqualityOperatorCall -> if (condition.operation == FirOperation.EQ &&
                              condition.argumentList.arguments.first() is FirWhenSubjectExpression) {
                          val entry = condition.argumentList.arguments.last() as? FirPropertyAccessExpression
                          ((entry?.calleeReference as? FirResolvedNamedReference)?.resolvedSymbol?.fir as? FirEnumEntry)?.let(entries::add)
@@ -700,6 +864,9 @@ index b7a0391..1d5ac4f 100644
                  }
              }
              if (test is FirBooleanOperatorExpression) collectEntries(test)
+-            val branchType = block(case.result, expected ?: result.takeIf { it != StandardTypes.Nothing && it.id != StandardClassIds.Nothing }
+-                ?.takeIf { case.result.statements.singleOrNull() is FirFunctionCall &&
+-                    (case.result.statements.single() as FirFunctionCall).argumentList.arguments.isEmpty() })
 +            fun nonNullCase(part: FirExpression): Boolean = when (part) {
 +                is FirBooleanOperatorExpression -> part.kind == LogicOperationKind.OR &&
 +                    nonNullCase(part.leftOperand) && nonNullCase(part.rightOperand)
@@ -716,14 +883,20 @@ index b7a0391..1d5ac4f 100644
 +                    if (local?.isLocal == true && !local.isVar) local.initializer?.let(::assumeNonNull)
 +                }
 +            }
-             val branchType = block(case.result, expected ?: result.takeIf { it != StandardTypes.Nothing && it.id != StandardClassIds.Nothing }
-                 ?.takeIf { case.result.statements.singleOrNull() is FirFunctionCall &&
-                     (case.result.statements.single() as FirFunctionCall).argumentList.arguments.isEmpty() })
-@@ -806,11 +1109,12 @@ internal class FirBody(
++            val lastCall = case.result.statements.singleOrNull() as? FirFunctionCall
++            val previousType = result.takeIf { it != StandardTypes.Nothing && it.id != StandardClassIds.Nothing &&
++                lastCall?.argumentList?.arguments?.isEmpty() == true }
++            val branchExpected = if (previousType != null && (expected == null || !types.subtype(previousType, expected)))
++                previousType else expected
++            val branchType = block(case.result, branchExpected)
+             narrowedThis = savedThis
              smart.clear()
              smart.putAll(saved)
              narrow(test, false)
-+            if (branchType != StandardTypes.Nothing) exits.add(delayed.toMap())
++            if (branchType != StandardTypes.Nothing) {
++                exits.add(delayed.toMap())
++                exitFacts.add(lastBlockFacts)
++            }
 +            if (expected != null && !types.subtype(branchType, expected)) branchesConform = false
              result = types.common(result, branchType)
          }
@@ -734,8 +907,28 @@ index b7a0391..1d5ac4f 100644
              narrowedThis = initialThis
          }
          subject = previous
-@@ -828,6 +1132,22 @@ internal class FirBody(
-             }
+@@ -818,16 +1211,48 @@ internal class FirBody(
+         val sealed = subjectClass?.status?.modality == Modality.SEALED
+         val boolean = type?.id == StandardClassIds.Boolean
+         val enum = subjectClass?.classKind == ClassKind.ENUM_CLASS
++        fun covered(c: FirRegularClass, seen: Set<FirRegularClass> = emptySet()): Boolean {
++            if (c in cases) return true
++            if (c in seen || c.status.modality != Modality.SEALED) return false
++            val inheritors = c.getSealedClassInheritors(engine.session)
++            return inheritors.isNotEmpty() && inheritors.all { id ->
++                val subclass = types.classifier(id.constructClassType())
++                subclass != null && covered(subclass, seen + c)
++            }
++        }
+         val complete = when {
+             type == null -> false
+             type.isMarkedNullable && SourceWhenExhaustiveness.missesNull(e) -> false
+             enum -> entries.containsAll(subjectClass.declarations.filterIsInstance<FirEnumEntry>())
+             boolean -> SourceWhenExhaustiveness.missingBooleans(e).isEmpty()
+-            sealed -> subjectClass.getSealedClassInheritors(engine.session).let { ids ->
+-                ids.isNotEmpty() && cases.map { it.symbol.classId }.containsAll(ids)
+-            }
++            sealed -> covered(subjectClass)
              else -> false
          }
 +        if (!hasElse && e.branches.size == 1) {
@@ -752,12 +945,21 @@ index b7a0391..1d5ac4f 100644
 +                    smart[target] = target.last().returnTypeRef.coneType.withNullability(false)
 +            }
 +        }
++        if ((complete || hasElse) && exitFacts.isNotEmpty()) {
++            for ((path, value) in exitFacts.first()) {
++                if (exitFacts.all { it[path] != null }) {
++                    var merged = value
++                    for (exit in exitFacts.drop(1)) merged = types.common(merged,exit.getValue(path))
++                    if (types.subtype(merged, path.last().returnTypeRef.coneType)) smart[path] = merged
++                }
++            }
++        }
 +        if (!complete && !hasElse) exits.add(beforeInit)
 +        mergeInit(beforeInit, exits)
          if (!complete && !hasElse && (e.usedAsExpression || sealed || boolean || enum)) {
              val missing = buildList {
                  if (boolean) addAll(SourceWhenExhaustiveness.missingBooleans(e))
-@@ -843,6 +1163,10 @@ internal class FirBody(
+@@ -843,6 +1268,10 @@ internal class FirBody(
          }
          e.replaceExhaustivenessStatus(if (hasElse || complete) ExhaustivenessStatus.ProperlyExhaustive
              else ExhaustivenessStatus.NotExhaustive.noElseBranch(type))
@@ -769,7 +971,7 @@ index b7a0391..1d5ac4f 100644
          if (!e.usedAsExpression && hasElse && trailingIf != null && !trailingIf.isExhaustive)
              return StandardTypes.Unit
 diff --git a/commonMain/dev/evilkt/kmr/resolve/Calls.kt b/commonMain/dev/evilkt/kmr/resolve/Calls.kt
-index 62a3a11..a5d3b8f 100644
+index 62a3a11..83a17e1 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/Calls.kt
 +++ b/commonMain/dev/evilkt/kmr/resolve/Calls.kt
 @@ -64,12 +64,38 @@ private fun FirBody.groups(name: Name, receiver: ConeKotlinType?): List<List<Fir
@@ -827,16 +1029,22 @@ index 62a3a11..a5d3b8f 100644
          if (members.isNotEmpty()) groups.add(members)
      }
      for (outer in enclosingOwners()) {
-@@ -100,7 +125,7 @@ private fun FirBody.groups(name: Name, receiver: ConeKotlinType?): List<List<Fir
+@@ -100,7 +125,13 @@ private fun FirBody.groups(name: Name, receiver: ConeKotlinType?): List<List<Fir
          }
          if (nested.isNotEmpty()) groups.add(nested)
      }
 -    if (receiver == null) for (owner in enclosingOwners()) {
++    if (receiver == null) for (holder in lexicalOwners) {
++        if (holder != c && holder.classKind == ClassKind.OBJECT) {
++            val functions = holder.declarations.filterIsInstance<FirNamedFunction>().filter { it.name == name && it.receiverParameter == null }
++            if (functions.isNotEmpty()) groups.add(functions)
++        }
++    }
 +    if (receiver == null) for (owner in companionOwners()) {
          for (companion in owner.declarations.filterIsInstance<FirRegularClass>().filter { it.status.isCompanion }) {
              val members = companion.declarations.filterIsInstance<FirNamedFunction>().filter { it.name == name }
              if (members.isNotEmpty()) groups.add(members)
-@@ -113,9 +138,16 @@ private fun FirBody.groups(name: Name, receiver: ConeKotlinType?): List<List<Fir
+@@ -113,9 +144,16 @@ private fun FirBody.groups(name: Name, receiver: ConeKotlinType?): List<List<Fir
                  if (f.receiverParameter != null || receiver == null) add(f)
              }
              if (receiver == null) for (symbol in scope.getClassifiers(name)) {
@@ -856,7 +1064,7 @@ index 62a3a11..a5d3b8f 100644
                      addAll(klass.declarations.filterIsInstance<FirConstructor>())
                  klass.samMethod()?.let { abstract ->
                      add(engine.samConstructors.getOrPut(klass) {
-@@ -129,6 +161,14 @@ private fun FirBody.groups(name: Name, receiver: ConeKotlinType?): List<List<Fir
+@@ -129,6 +167,14 @@ private fun FirBody.groups(name: Name, receiver: ConeKotlinType?): List<List<Fir
              if (extensions.isNotEmpty()) groups.add(extensions)
              if (top.isNotEmpty()) groups.add(top)
          }
@@ -871,12 +1079,15 @@ index 62a3a11..a5d3b8f 100644
      }
      return groups
  }
-@@ -149,18 +189,41 @@ private fun FirBody.argument(raw: FirExpression): Argument {
+@@ -149,18 +195,49 @@ private fun FirBody.argument(raw: FirExpression): Argument {
                  last.argumentList.arguments.isEmpty() && last.explicitReceiver == null &&
                  groups(last.calleeReference.name, null).flatten().any { fn -> fn.typeParameters.isNotEmpty() }
          }) null else expression(e)
 -        is FirFunctionCall -> if (e.explicitReceiver == null && e.typeArguments.isEmpty() &&
-+        is FirFunctionCall -> if (e.typeArguments.isEmpty() && (e.explicitReceiver == null &&
++        is FirFunctionCall -> if (e.typeArguments.isEmpty() && (
++            e.explicitReceiver != null && qualifier(e.explicitReceiver)?.declarations?.filterIsInstance<FirRegularClass>()?.any {
++                it.name == e.calleeReference.name && it.typeParameters.isNotEmpty()
++            } == true || e.explicitReceiver == null &&
              groups(e.calleeReference.name, null).flatten().any { target ->
                  target is FirConstructor && engine.facts.owners[target]?.typeParameters?.isNotEmpty() == true ||
                      target is FirNamedFunction && target.typeParameters.isNotEmpty() &&
@@ -886,7 +1097,12 @@ index 62a3a11..a5d3b8f 100644
 +                            target.returnTypeRef.coneTypeOrNull?.id == org.jetbrains.kotlin.name.StandardClassIds.Array ||
 +                            target.returnTypeRef.coneTypeOrNull is ConeTypeParameterType &&
 +                                target.valueParameters.any { it.defaultValue != null })
-+            } || e.explicitReceiver != null && e.argumentList.arguments.isEmpty() && (
++            } || e.explicitReceiver != null && e.argumentList.arguments.all { it is FirAnonymousFunctionExpression } && (
++                e.argumentList.arguments.isEmpty() || file.scopes.asSequence()
++                    .flatMap { it.getFunctions(e.calleeReference.name).asSequence() }
++                    .map { it.fir }.filter { it.receiverParameter != null }
++                    .toList().groupBy { it.receiverParameter?.typeRef?.coneTypeOrNull?.id }.values.none { it.size > 1 }
++            ) && (
 +                file.scopes.any { scope -> scope.getFunctions(e.calleeReference.name).any {
 +                    it.fir.typeParameters.isNotEmpty() && it.fir.receiverParameter != null
 +                } } || qualifier(e.explicitReceiver)?.declarations?.filterIsInstance<FirRegularClass>()?.any { companion ->
@@ -916,14 +1132,14 @@ index 62a3a11..a5d3b8f 100644
  private fun FirBody.match(
      site: FirExpression, target: FirFunction, receiver: ConeKotlinType?, args: List<Argument>,
      explicit: List<ConeKotlinType>, expected: ConeKotlinType?, problems: MutableList<CallProblem>?
-@@ -172,15 +235,23 @@ private fun FirBody.match(
+@@ -172,15 +249,23 @@ private fun FirBody.match(
          target.origin == FirDeclarationOrigin.SamConstructor -> types.classifier(target.returnTypeRef.coneType)!!.typeParameters
          else -> target.typeParameters
      }.map { it.symbol }
 -    if (explicit.isNotEmpty() && explicit.size != variables.size) return null
 +    val captured = if (target is FirConstructor && container?.status?.isInner == true) {
 +        val outerClass = engine.facts.owners[container] ?: return null
-+        val outerType = receivers().firstNotNullOfOrNull { types.corresponding(it, outerClass.symbol.classId) }
++        val outerType = (receivers() + enclosingOwners().map { it.defaultType() }).firstNotNullOfOrNull { types.corresponding(it, outerClass.symbol.classId) }
 +            ?: return null
 +        types.bindings(outerType)
 +    } else emptyMap()
@@ -943,7 +1159,7 @@ index 62a3a11..a5d3b8f 100644
      val constraints = Constraints(types, variables, bindings + variables.zip(explicit))
      val extension = target.receiverParameter?.typeRef?.coneType?.let { types.apply(it, bindings) }
      if (extension != null) {
-@@ -190,9 +261,27 @@ private fun FirBody.match(
+@@ -190,9 +275,27 @@ private fun FirBody.match(
          if (extension is ConeTypeParameterType) for (bound in extension.lookupTag.fir.bounds)
              constraints.collect(bound.coneType, input)
      }
@@ -972,7 +1188,7 @@ index 62a3a11..a5d3b8f 100644
      )
      if (argumentMapping.diagnostics.isNotEmpty()) {
          if (problems != null) argumentMapping.diagnostics.mapNotNullTo(problems) { it.onCall(site) }
-@@ -217,11 +306,21 @@ private fun FirBody.match(
+@@ -217,11 +320,21 @@ private fun FirBody.match(
      if (delegated != null) {
          val carrier = target.returnTypeRef.coneTypeOrNull ?: return null
          val getter = types.classifier(carrier)?.let(engine.members::of)?.filterIsInstance<FirNamedFunction>()
@@ -998,7 +1214,26 @@ index 62a3a11..a5d3b8f 100644
      }
      if (expected?.id == org.jetbrains.kotlin.name.StandardClassIds.Array &&
          target.returnTypeRef.coneTypeOrNull?.id == expected.id &&
-@@ -277,12 +376,14 @@ private fun FirBody.match(
+@@ -269,7 +382,17 @@ private fun FirBody.match(
+         val postponed = inputs.any { constraints.hasUnknown(it, subst) }
+         val returnsBound = extension is ConeTypeParameterType &&
+             extension.lookupTag.fir.bounds.any { it.coneType == formal[i].functionSignature()?.last() && it.coneType is ConeTypeParameterType }
+-        val output = signature.last().takeUnless { returnsBound || constraints.hasUnknown(it, subst) }
++        val output = signature.last().takeUnless { returnsBound || constraints.hasUnknown(it, subst) } ?: run {
++            val body = (arg.source as? FirAnonymousFunctionExpression)?.anonymousFunction?.body
++            val fallback = body?.statements?.singleOrNull() as? FirFunctionCall
++            val id = when (fallback?.calleeReference?.name?.asString()) {
++                "emptySet" -> org.jetbrains.kotlin.name.StandardClassIds.Set
++                "emptyList" -> org.jetbrains.kotlin.name.StandardClassIds.List
++                "emptyMap" -> org.jetbrains.kotlin.name.StandardClassIds.Map
++                else -> null
++            }
++            if (returnsBound && id != null && receiver != null) types.corresponding(receiver, id) else null
++        }
+         val value = when (val source = arg.source) {
+             is FirAnonymousFunctionExpression -> {
+                 val declared = mapping.getValue(arg.raw).returnTypeRef as? FirResolvedTypeRef
+@@ -277,12 +400,14 @@ private fun FirBody.match(
                      ?: (declared?.delegatedTypeRef as? FirFunctionTypeRef)?.receiverTypeRef ?:
                      if (target.origin == FirDeclarationOrigin.SamConstructor)
                          types.classifier(target.returnTypeRef.coneType)?.samMethod()?.receiverParameter?.typeRef else null
@@ -1016,7 +1251,7 @@ index 62a3a11..a5d3b8f 100644
              }
              is FirCallableReferenceAccess -> reference(source, inputs, output)
              else -> return null
-@@ -312,6 +413,10 @@ private fun FirBody.match(
+@@ -312,6 +437,10 @@ private fun FirBody.match(
      for ((i, arg) in args.withIndex()) {
          val t = actual[i] ?: return null
          val builder = builderConstraints
@@ -1027,7 +1262,7 @@ index 62a3a11..a5d3b8f 100644
          if (builder != null && builder.hasUnknown(signature[i], emptyMap())) {
              builder.collect(signature[i], t)
              continue
-@@ -340,6 +445,11 @@ private fun FirBody.choose(site: FirExpression, candidates: List<Candidate>): Ca
+@@ -340,6 +469,11 @@ private fun FirBody.choose(site: FirExpression, candidates: List<Candidate>): Ca
 
  private fun FirBody.finish(site: FirQualifiedAccessExpression, candidate: Candidate, invoke: FirVariable?): ConeKotlinType {
      val fn = candidate.function
@@ -1039,7 +1274,7 @@ index 62a3a11..a5d3b8f 100644
      var result = types.apply(engine.result(fn), candidate.substitutions)
      val old = site.calleeReference
      val owner = engine.facts.owners[fn]
-@@ -384,11 +494,12 @@ private fun FirBody.finish(site: FirQualifiedAccessExpression, candidate: Candid
+@@ -384,11 +518,12 @@ private fun FirBody.finish(site: FirQualifiedAccessExpression, candidate: Candid
                  site.replaceDispatchReceiver(if (value == null || c in enclosingOwners()) classReceiver(c) else implicitThis(value))
              }
          }
@@ -1053,7 +1288,7 @@ index 62a3a11..a5d3b8f 100644
                  value != null && owner !in enclosingOwners() -> implicitThis(value)
                  else -> receiverFor(site, owner)
              })
-@@ -444,9 +555,20 @@ internal fun FirBody.tryAssign(site: FirFunctionCall, receiver: ConeKotlinType):
+@@ -444,9 +579,20 @@ internal fun FirBody.tryAssign(site: FirFunctionCall, receiver: ConeKotlinType):
      val targets = groups(site.calleeReference.name, receiver)
      if (targets.isEmpty()) return false
      val args = site.argumentList.arguments.map(::argument)
@@ -1075,7 +1310,7 @@ index 62a3a11..a5d3b8f 100644
          }
          if (matches.isEmpty()) continue
          val result = finish(site, choose(site, matches), null)
-@@ -480,9 +602,16 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
+@@ -480,9 +626,16 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
          }
      }
      val qualified = qualifiedName(site.explicitReceiver)?.let { engine.session.symbolProvider.declarations(it + "." + name.asString()) }.orEmpty()
@@ -1093,7 +1328,7 @@ index 62a3a11..a5d3b8f 100644
          } else null
      val explicit = if (nestedClass != null || qualified.isNotEmpty()) null else site.explicitReceiver?.let {
          val type = expression(it)
-@@ -505,7 +634,9 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
+@@ -505,7 +658,9 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
      if (engine.projection != null && explicit != null && name.asString().startsWith("on")) {
          componentCallback(site, engine.projection)?.let { return it }
      }
@@ -1104,7 +1339,7 @@ index 62a3a11..a5d3b8f 100644
          val type = variable.returnTypeRef.coneType
          type.functionSignature() != null || type is JsDynamicType || types.classifier(type)?.let { c ->
              engine.members.of(c).any { it is FirNamedFunction && it.name.asString() == "invoke" && it.status.isOperator }
-@@ -524,7 +655,7 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
+@@ -524,7 +679,7 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
              calleeReference = site.calleeReference
          }
      }
@@ -1113,7 +1348,12 @@ index 62a3a11..a5d3b8f 100644
      val indexed = if (name.asString() == "get" && site.origin == FirFunctionCallOrigin.Operator)
          engine.projection?.indexed(receiver) else null
      if (indexed != null) {
-@@ -537,17 +668,23 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
+@@ -533,21 +688,27 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
+     }
+     val anyMember = receiver is JsDynamicType && name.asString() in setOf("toString", "hashCode", "equals")
+     val dynamic = indexed != null || receiver is JsDynamicType && !anyMember && name.asString() !in setOf("unsafeCast", "asDynamic")
+-    val groups = if (anyMember) groups(name, StandardTypes.Any) else if (dynamic) {
++    val groups: List<List<FirFunction>> = if (anyMember) groups(name, StandardTypes.Any) else if (dynamic) {
          val fn = engine.dynamicScope.function(if (invoke == null) name else Name.identifier("invoke"))
          engine.varargs[fn.valueParameters.single()] = JsDynamicType
          listOf(listOf(fn))
@@ -1140,7 +1380,7 @@ index 62a3a11..a5d3b8f 100644
          args.add(0, argument(first))
      }
      val typeArgs = site.typeArguments.map {
-@@ -595,18 +732,37 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
+@@ -595,18 +756,41 @@ internal fun FirBody.call(site: FirFunctionCall, expected: ConeKotlinType?): Con
      })
  }
 
@@ -1158,6 +1398,10 @@ index 62a3a11..a5d3b8f 100644
 +}
 +
  private fun FirBody.reference(site: FirCallableReferenceAccess, inputs: List<ConeKotlinType>, result: ConeKotlinType?): ConeKotlinType {
++    fun adaptedResult(candidate: Candidate): ConeKotlinType {
++        val actual = finish(site, candidate, null)
++        return if (result == StandardTypes.Unit) StandardTypes.Unit else actual
++    }
      val qualifier = qualifier(site.explicitReceiver)?.takeIf { it.classKind != ClassKind.OBJECT }
      val receiver = qualifier?.defaultType() ?: site.explicitReceiver?.let { expression(it) }
 -    if (qualifier != null && !types.subtype(inputs.single(), receiver!!)) fail(site, "TYPE_MISMATCH", receiver.display())
@@ -1178,12 +1422,21 @@ index 62a3a11..a5d3b8f 100644
              if (matches.isEmpty()) continue
              val chosen = choose(site, matches)
 -            val type = functionType(listOf(receiver!!), finish(site, chosen, null))
-+            val type = functionType(listOf(receiver!!) + chosen.parameters.takeLast(arguments.size), finish(site, chosen, null))
++            val type = functionType(listOf(receiver!!) + chosen.parameters.takeLast(arguments.size), adaptedResult(chosen))
              site.replaceExtensionReceiver(null)
              site.replaceDispatchReceiver(null)
              site.replaceConeTypeOrNull(type)
+@@ -621,7 +805,7 @@ private fun FirBody.reference(site: FirCallableReferenceAccess, inputs: List<Con
+         }
+         if (matches.isEmpty()) continue
+         val chosen = choose(site, matches)
+-        val type = functionType(chosen.parameters.takeLast(inputs.size), finish(site, chosen, null))
++        val type = functionType(chosen.parameters.takeLast(inputs.size), adaptedResult(chosen))
+         site.replaceConeTypeOrNull(type)
+         return type
+     }
 diff --git a/commonMain/dev/evilkt/kmr/resolve/Constraints.kt b/commonMain/dev/evilkt/kmr/resolve/Constraints.kt
-index 9eba754..435d153 100644
+index 9eba754..8e36cc3 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/Constraints.kt
 +++ b/commonMain/dev/evilkt/kmr/resolve/Constraints.kt
 @@ -1,6 +1,7 @@
@@ -1194,7 +1447,7 @@ index 9eba754..435d153 100644
  import org.jetbrains.kotlin.fir.symbols.impl.FirTypeParameterSymbol
  import org.jetbrains.kotlin.fir.types.*
  import org.jetbrains.kotlin.resolve.calls.inference.components.ResultTypeResolver
-@@ -21,7 +22,8 @@ internal class Constraints(
+@@ -21,8 +22,14 @@ internal class Constraints(
          if (formal is ConeTypeParameterType) {
              val variable = formal.lookupTag
              if (variable in variables && variable !in fixed) {
@@ -1202,9 +1455,28 @@ index 9eba754..435d153 100644
 +                val nonNull = kind != ConstraintKind.UPPER || variable.fir.bounds.any { !it.coneType.isMarkedNullable }
 +                val t = if (formal.isMarkedNullable && nonNull) actual.withNullability(false) else actual
                  constraints.getOrPut(variable) { mutableListOf() }.add(Bound(kind, t))
++                if (kind.impliesLower()) for (ref in variable.fir.bounds) {
++                    val parent = (ref.coneType as? ConeTypeParameterType)?.lookupTag ?: continue
++                    if (parent in variables && parent !in fixed && parent != variable)
++                        constraints.getOrPut(parent) { mutableListOf() }.add(Bound(ConstraintKind.LOWER, t))
++                }
              }
              return
-@@ -59,7 +61,12 @@ internal class Constraints(
+         }
+@@ -46,7 +53,11 @@ internal class Constraints(
+                 Variance.IN_VARIANCE -> kind.opposite()
+                 Variance.OUT_VARIANCE -> kind
+             }
+-            collect(arg.element, other.element, relation)
++            if (other is ConeStarProjection && kind == ConstraintKind.UPPER) continue
++            val argument = if (other is ConeStarProjection) {
++                types.bindings(matching)[params[i].symbol] ?: other.element
++            } else other.element
++            collect(arg.element, argument, relation)
+         }
+     }
+
+@@ -59,7 +70,12 @@ internal class Constraints(
              .filter { t -> bounds.all { !it.kind.impliesUpper() || types.subtype(t, it.type) } }
          // Equal rigid upper bounds can carry different type-use annotations. Keep
          // the last representative after removing redundant non-null supertypes.
@@ -1218,6 +1490,29 @@ index 9eba754..435d153 100644
          val upper = if (first is ConeTypeParameterType && types.subtype(first, StandardTypes.Any))
              upperCandidates.last { it == first } else first
          fun satisfies(t: ConeKotlinType) = bounds.all {
+@@ -75,7 +91,21 @@ internal class Constraints(
+     }
+
+     fun solve(): Bindings? {
+-        val result = partial()
++        // A bound such as S : Symbol<D> can infer D after S has been
++        // selected from a value argument. Follow these relations to a fixpoint.
++        var result = partial()
++        while (variables.any { it !in result }) {
++            val before = result.size
++            for (variable in variables) {
++                val supplied = result[variable] ?: continue
++                for (ref in variable.fir.bounds) {
++                    val formal = ref.coneType
++                    if (hasUnknown(formal, result)) collect(formal, supplied)
++                }
++            }
++            result = partial()
++            if (result.size == before) break
++        }
+         for (variable in variables) {
+             val t = result[variable] ?: return null
+             val bounds = variable.fir.bounds.map { it.coneType }.ifEmpty { listOf(StandardTypes.NullableAny) }
 diff --git a/commonMain/dev/evilkt/kmr/resolve/Delegates.kt b/commonMain/dev/evilkt/kmr/resolve/Delegates.kt
 index 969709f..fba8b4a 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/Delegates.kt
@@ -1274,7 +1569,7 @@ index 969709f..fba8b4a 100644
          fn.replaceReturnTypeRef(result.toFirResolvedTypeRef())
          return result
 diff --git a/commonMain/dev/evilkt/kmr/resolve/Engine.kt b/commonMain/dev/evilkt/kmr/resolve/Engine.kt
-index 6853cf1..c77ab49 100644
+index 6853cf1..868195c 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/Engine.kt
 +++ b/commonMain/dev/evilkt/kmr/resolve/Engine.kt
 @@ -59,7 +59,7 @@ internal class FirEngine(files: List<FirFile>, library: List<FirFile>, platform:
@@ -1350,7 +1645,7 @@ index 6853cf1..c77ab49 100644
                  } else (member as FirAnonymousInitializer).body?.let { context.block(it) }
              }
          }
-@@ -158,13 +188,17 @@ internal class FirEngine(files: List<FirFile>, library: List<FirFile>, platform:
+@@ -158,20 +188,44 @@ internal class FirEngine(files: List<FirFile>, library: List<FirFile>, platform:
          org.jetbrains.kotlin.fir.resolve.transformers.FirStatusResolver(session, org.jetbrains.kotlin.fir.resolve.ScopeSession())
              .visit(c, null, null)
          facts.objects[expression] = c
@@ -1373,7 +1668,35 @@ index 6853cf1..c77ab49 100644
          }
          return c.superTypeRefs.single().coneType
      }
-@@ -193,14 +227,24 @@ internal class FirEngine(files: List<FirFile>, library: List<FirFile>, platform:
+
++    fun localClass(c: FirRegularClass, parent: FirBody) {
++        val file = parent.file
++        session.symbolProvider.registerLocalClass(c)
++        val types = SourceTypes(file, parent.parameters, parent.lexicalOwners.asReversed())
++        types.superTypes(c)
++        types.transformRegularClass(c, null)
++        org.jetbrains.kotlin.fir.resolve.transformers.FirStatusResolver(session, org.jetbrains.kotlin.fir.resolve.ScopeSession())
++            .visit(c, null, null)
++        origins[c] = file
++        checkClass(file, c)
++        for (member in c.declarations) {
++            if (member !is FirFunction && member !is FirProperty)
++                file.fail(member, "UNSUPPORTED_MEMBER", "Local class member")
++            origins[member] = file
++            facts.owners[member] = c
++            if (member is FirFunction) prepareFunction(member, c)
++        }
++        c.declarations.forEach { resolve(it as FirCallableDeclaration, parent) }
++    }
++
+     fun local(function: FirNamedFunction, parent: FirBody) {
+         origins[function] = parent.file
+-        SourceTypes(parent.file, parent.parameters).transformNamedFunction(function, null)
++        SourceTypes(parent.file, parent.parameters, parent.lexicalOwners.asReversed()).transformNamedFunction(function, null)
+         prepareFunction(function, null)
+         resolve(function, parent)
+     }
+@@ -193,14 +247,24 @@ internal class FirEngine(files: List<FirFile>, library: List<FirFile>, platform:
          val declared = d.returnTypeRef.coneTypeOrNull
          val type = when (d) {
              is FirProperty -> {
@@ -1400,7 +1723,7 @@ index 6853cf1..c77ab49 100644
                      d.delegate != null -> context.delegate(d, declared)
                      init != null -> context.expression(init, declared)
                      d.getter?.body != null -> {
-@@ -230,37 +274,74 @@ internal class FirEngine(files: List<FirFile>, library: List<FirFile>, platform:
+@@ -230,37 +294,77 @@ internal class FirEngine(files: List<FirFile>, library: List<FirFile>, platform:
              }
              is FirFunction -> {
                  val generated = d.source?.kind is KtFakeSourceElementKind.DataClassGeneratedMembers
@@ -1417,6 +1740,19 @@ index 6853cf1..c77ab49 100644
 +                    }
                      context.bind(p)
                  }
++                fun bind(target: FirConstructor, args: List<FirExpression>): List<FirExpression?>? {
++                    val parameters = target.valueParameters
++                    val values = MutableList<FirExpression?>(parameters.size) { null }
++                    var next = 0
++                    for (raw in args) {
++                        val index = if (raw is FirNamedArgumentExpression) parameters.indexOfFirst { it.name == raw.name } else next
++                        if (index !in parameters.indices || values[index] != null) return null
++                        values[index] = (raw as? FirNamedArgumentExpression)?.expression ?: raw
++                        next = index + 1
++                    }
++                    if (parameters.indices.any { values[it] == null && parameters[it].defaultValue == null }) return null
++                    return values
++                }
                  if (d is FirConstructor && d.isPrimary && owner != null) {
                      val base = owner.superTypeRefs.map { it.coneType }.firstOrNull {
                          val superClass = types.classifier(it)
@@ -1432,21 +1768,8 @@ index 6853cf1..c77ab49 100644
 -                            args.zip(ctor.valueParameters).all { (arg, p) ->
 -                                types.subtype(context.expression(arg), types.apply(p.returnTypeRef.coneType, types.bindings(base)))
 +                        val bindings = types.bindings(base)
-+                        fun bind(target: FirConstructor): List<FirExpression?>? {
-+                            val parameters = target.valueParameters
-+                            val values = MutableList<FirExpression?>(parameters.size) { null }
-+                            var next = 0
-+                            for (raw in args) {
-+                                val index = if (raw is FirNamedArgumentExpression) parameters.indexOfFirst { it.name == raw.name } else next
-+                                if (index !in parameters.indices || values[index] != null) return null
-+                                values[index] = (raw as? FirNamedArgumentExpression)?.expression ?: raw
-+                                next = index + 1
-+                            }
-+                            if (parameters.indices.any { values[it] == null && parameters[it].defaultValue == null }) return null
-+                            return values
-+                        }
 +                        val matches = types.classifier(base)!!.declarations.filterIsInstance<FirConstructor>()
-+                            .mapNotNull { ctor -> bind(ctor)?.let { ctor to it } }
++                            .mapNotNull { ctor -> bind(ctor, args)?.let { ctor to it } }
 +                        val selected = matches.singleOrNull() ?: matches.singleOrNull { (ctor, values) ->
 +                            values.zip(ctor.valueParameters).all { (arg, parameter) ->
 +                                arg == null || types.subtype(context.expression(arg), types.apply(parameter.returnTypeRef.coneType, bindings))
@@ -1474,17 +1797,20 @@ index 6853cf1..c77ab49 100644
 +                            owner?.superTypeRefs.orEmpty().any { it.coneType.id != org.jetbrains.kotlin.name.StandardClassIds.Any })
 +                            file.fail(d, "UNSUPPORTED_CONSTRUCTOR", "Secondary constructor requires the implicit Any constructor")
 +                    } else {
-+                        if (delegate?.isThis != true || delegate.argumentList.arguments.size != target.valueParameters.size)
-+                            file.fail(d, "UNSUPPORTED_CONSTRUCTOR", "Expected a call to the primary constructor")
-+                        val arguments = delegate.argumentList.arguments.zip(target.valueParameters).map { (arg, p) ->
-+                            val value = if (arg is FirNamedArgumentExpression) {
-+                                if (p.name != arg.name) file.fail(arg, "UNSUPPORTED_CONSTRUCTOR", "Arguments out of order")
-+                                arg.expression
-+                            } else arg
-+                            context.checked(value, p.returnTypeRef.coneType)
-+                            value
-+                        }
++                        if (delegate?.isThis != true) file.fail(d, "UNSUPPORTED_CONSTRUCTOR", "A delegated constructor is required")
++                        val candidates = requireNotNull(owner).declarations.filterIsInstance<FirConstructor>()
++                            .filterNot { it == d }
++                            .mapNotNull { ctor -> bind(ctor, delegate.argumentList.arguments)?.let { ctor to it } }
++                        val valid = candidates.singleOrNull() ?: candidates.singleOrNull { (ctor, args) ->
++                            args.zip(ctor.valueParameters).all { (arg, parameter) ->
++                                arg == null || types.subtype(context.expression(arg), parameter.returnTypeRef.coneType)
++                            }
++                        } ?: file.fail(d, "UNSUPPORTED_CONSTRUCTOR", "No matching delegation")
++                        val (constructor, arguments) = valid
++                        for ((arg, p) in arguments.zip(constructor.valueParameters))
++                            if (arg != null) context.checked(arg, p.returnTypeRef.coneType)
 +                        facts.superArguments[d] = arguments
++                        facts.superConstructors[d] = constructor
                      }
                      d.body?.let { context.block(it) }
                  }
@@ -1714,22 +2040,88 @@ index 5ffb382..234589b 100644
          is ConeClassLikeType -> {
              val arguments = if (typeArguments.isEmpty()) "" else typeArguments.joinToString(",", "<", ">") {
 diff --git a/commonMain/dev/evilkt/kmr/resolve/Types.kt b/commonMain/dev/evilkt/kmr/resolve/Types.kt
-index 471b237..c3990bb 100644
+index 471b237..1ac3fe1 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/Types.kt
 +++ b/commonMain/dev/evilkt/kmr/resolve/Types.kt
-@@ -166,8 +166,15 @@ internal class ConeTypes(val session: FirSession) {
+@@ -31,7 +31,9 @@ internal fun ConeKotlinType.withNullability(nullable: Boolean): ConeKotlinType =
+     isMarkedNullable == nullable -> this
+     this is ConeClassLikeType -> ConeClassLikeTypeImpl(classId, typeArguments, nullable, typeMarkers)
+     this is ConeTypeParameterType -> ConeTypeParameterType(lookupTag, nullable, typeMarkers)
+-    this is ConeIntersectionType -> requireNotNull(upperBoundForApproximation).withNullability(nullable)
++    this is ConeIntersectionType -> ConeIntersectionType(
++        intersectedTypes.map { it.withNullability(nullable) }, upperBoundForApproximation?.withNullability(nullable)
++    )
+     this is ConeCapturedType -> copy(isMarkedNullable = nullable)
+     this is ConeFlexibleType -> if (nullable) upperBound else lowerBound
+     else -> error("Unexpected type: $this")
+@@ -91,7 +93,15 @@ internal class ConeTypes(val session: FirSession) {
+     fun classifier(type: ConeKotlinType): FirRegularClass? =
+         (if (type is ConeIntersectionType) type.upperBoundForApproximation?.id else type.id)?.let { session.symbolProvider.getClassLikeSymbolByClassId(it)?.fir as? FirRegularClass }
+
++    // Reuse the same capture for the corresponding star projection when
++    // solving a receiver and checking that receiver against the solution.
++    private val captures = mutableMapOf<ConeKotlinType, Bindings>()
+     fun bindings(type: ConeKotlinType): Bindings {
++        return if (type.arguments.any { it is ConeStarProjection }) captures.getOrPut(type) { bindArguments(type) }
++        else bindArguments(type)
++    }
++
++    private fun bindArguments(type: ConeKotlinType): Bindings {
+         val c = classifier(type) ?: return emptyMap()
+         return c.typeParameters.zip(type.arguments.asList()).associate { (p, arg) ->
+             p.symbol to if (arg is ConeStarProjection) {
+@@ -106,6 +116,7 @@ internal class ConeTypes(val session: FirSession) {
+
+     fun directSupertypes(type: ConeKotlinType): List<ConeKotlinType> {
+         if (type is ConeIntersectionType) return type.intersectedTypes.toList().asReversed()
++        if (type is ConeCapturedType) return type.constructor.supertypes.orEmpty().toList()
+         if (type is ConeTypeParameterType)
+             return type.lookupTag.fir.bounds.map { it.coneType }.ifEmpty { listOf(StandardTypes.NullableAny) }
+         val owner = classifier(type) ?: return emptyList()
+@@ -145,9 +156,13 @@ internal class ConeTypes(val session: FirSession) {
+         val target = required as? ConeClassLikeType ?: return false
+         val matching = corresponding(actual, target.classId) ?: return false
+         if (matching.arguments.isEmpty()) return target.arguments.isEmpty()
+-        val arguments = if (matching.arguments.any { it is ConeStarProjection }) matching.arguments.map {
+-            if (it is ConeStarProjection) StandardTypes.NullableAny else it
+-        }.toTypedArray() else matching.arguments
++        val arguments = if (matching.arguments.any { it is ConeStarProjection }) {
++            val parameters = classifier(matching)?.typeParameters.orEmpty()
++            val captured = bindings(matching)
++            matching.arguments.mapIndexed { index, arg ->
++                if (arg is ConeStarProjection) captured[parameters[index].symbol] ?: StandardTypes.NullableAny else arg
++            }.toTypedArray()
++        } else matching.arguments
+         return checker.isSubtypeForSameConstructor(arguments, target)
+     }
+
+@@ -166,8 +181,29 @@ internal class ConeTypes(val session: FirSession) {
          subtype(b.withNullability(false), a.withNullability(false)) -> a.withNullability(true)
          else -> {
              val nullable = a.isMarkedNullable || b.isMarkedNullable
 -            val common = directSupertypes(a).firstOrNull { subtype(b.withNullability(false), it) }
 -                ?: directSupertypes(b).firstOrNull { subtype(a.withNullability(false), it) } ?: StandardTypes.Any
-+            val shared = (directSupertypes(a).filter { subtype(b.withNullability(false), it) } +
-+                directSupertypes(b).filter { subtype(a.withNullability(false), it) }).distinct()
++            fun ancestry(value: ConeKotlinType): List<ConeKotlinType> {
++                val result = mutableListOf<ConeKotlinType>()
++                val queue = ArrayDeque<ConeKotlinType>()
++                val seen = mutableSetOf<ConeKotlinType>()
++                queue.addAll(directSupertypes(value))
++                while (queue.isNotEmpty()) {
++                    val parent = queue.removeFirst()
++                    if (!seen.add(parent)) continue
++                    result.add(parent)
++                    queue.addAll(directSupertypes(parent))
++                }
++                return result
++            }
++            val shared = (ancestry(a).filter { subtype(b.withNullability(false), it) } +
++                ancestry(b).filter { subtype(a.withNullability(false), it) }).distinct()
 +            val minimal = shared.filter { candidate ->
 +                shared.none { other -> other != candidate && subtype(other, candidate) && !subtype(candidate, other) }
 +            }
 +            val common = when {
-+                minimal.size > 1 && !nullable -> ConeIntersectionType(minimal, minimal.first())
++                minimal.size > 1 -> ConeIntersectionType(minimal,
++                    minimal.firstOrNull { classifier(it)?.classKind == org.jetbrains.kotlin.descriptors.ClassKind.CLASS } ?: minimal.first())
 +                else -> minimal.firstOrNull() ?: StandardTypes.Any
 +            }
              if (common == StandardTypes.Any && directSupertypes(a).any { it.id == StandardClassIds.Comparable } &&

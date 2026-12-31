@@ -1,5 +1,5 @@
 diff --git a/commonMain/dev/evilkt/kmr/resolve/CommonHeaders.kt b/commonMain/dev/evilkt/kmr/resolve/CommonHeaders.kt
-index fd7226e..7b31646 100644
+index fd7226e..e2f6eb3 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/CommonHeaders.kt
 +++ b/commonMain/dev/evilkt/kmr/resolve/CommonHeaders.kt
 @@ -28,6 +28,8 @@ fun retainAll(elements: Collection<E>): Boolean
@@ -20,8 +20,17 @@ index fd7226e..7b31646 100644
  override fun add(element: E): Boolean
  override fun remove(element: E): Boolean
  override fun addAll(elements: Collection<E>): Boolean
+@@ -93,7 +97,7 @@ fun putAll(from: Map<out K, V>): Unit
+ fun clear(): Unit
+ override val keys: MutableSet<K>
+ override val values: MutableCollection<V>
+-interface MutableEntry<K, V> : Map.Entry<K, V> { val key: K; val value: V }
++interface MutableEntry<K, V> : Map.Entry<K, V> { val key: K; val value: V; fun setValue(newValue: V): V }
+ operator fun get(key: K): V?
+ fun isEmpty(): Boolean
+ val size: Int
 diff --git a/commonMain/dev/evilkt/kmr/resolve/Library.kt b/commonMain/dev/evilkt/kmr/resolve/Library.kt
-index 492378c..86aff48 100644
+index 492378c..a218956 100644
 --- a/commonMain/dev/evilkt/kmr/resolve/Library.kt
 +++ b/commonMain/dev/evilkt/kmr/resolve/Library.kt
 @@ -1,7 +1,7 @@
@@ -113,7 +122,7 @@ index 492378c..86aff48 100644
          for ((index, name) in numbers.withIndex()) {
              appendLine("class $name : Number, Comparable<$name> {")
              appendLine("open fun toString(): String; open fun toChar(): Char")
-@@ -49,19 +90,66 @@ internal object SourceLibrary {
+@@ -49,35 +90,115 @@ internal object SourceLibrary {
              }
              for (op in listOf("unaryMinus", "unaryPlus")) appendLine("operator fun $op(): ${numbers[maxOf(index, 2)]}")
              for (op in listOf("inc", "dec")) appendLine("operator fun $op(): $name")
@@ -155,6 +164,10 @@ index 492378c..86aff48 100644
 +        appendLine("inline fun <K, V> Iterable<K>.associateWith(valueSelector: (K) -> V): Map<K, V>")
 +        appendLine("interface ListIterator<out T> : Iterator<T> { fun hasPrevious(): Boolean; fun previous(): T; fun previousIndex(): Int; fun nextIndex(): Int }")
 +        appendLine("interface MutableListIterator<T> : ListIterator<T>, MutableIterator<T> { fun add(element: T): Unit; fun set(element: T): Unit }")
++        appendLine("inline fun <K,V,R,M : MutableMap<in R,in V>> Map<out K,V>.mapKeysTo(destination: M, transform: (Map.Entry<K,V>) -> R): M")
++        appendLine("inline fun <K,V,R,M : MutableMap<in K,in R>> Map<out K,V>.mapValuesTo(destination: M, transform: (Map.Entry<K,V>) -> R): M")
++        appendLine("inline fun <T> Iterable<T>.sumOf(selector: (T) -> Int): Int")
++        if (platform == LibraryPlatform.JS) appendLine("fun <T, A : Appendable> Iterable<T>.joinTo(buffer: A, separator: CharSequence = \", \", prefix: CharSequence = \"\", postfix: CharSequence = \"\", limit: Int = -1, truncated: CharSequence = \"...\", transform: ((T) -> CharSequence)? = null): A")
 +        appendLine("inline fun <K, V, R> Map<out K, V>.mapKeys(transform: (Map.Entry<K, V>) -> R): Map<R, V>")
 +        appendLine("inline fun <K,V,M : MutableMap<in K, in V>> Map<out K,V>.filterTo(destination: M, predicate: (Map.Entry<K,V>) -> Boolean): M")
 +        appendLine("inline fun <K, V> Map<out K, V>.filterValues(predicate: (V) -> Boolean): Map<K, V>")
@@ -182,7 +195,13 @@ index 492378c..86aff48 100644
          appendLine("inline operator fun <T> Array<out T>.plus(element: T): Array<T>")
          appendLine("interface Grouping<out T, out K>")
          appendLine("class IndexedValue<out T> { val index: Int; val value: T; operator fun component1(): Int; operator fun component2(): T }")
-@@ -70,14 +158,37 @@ internal object SourceLibrary {
+         appendLine("fun <T : Any> listOfNotNull(element: T?): List<T>")
++        appendLine("fun <T : Any> listOfNotNull(vararg elements: T?): List<T>")
++        appendLine("inline fun <T> List<T>.indexOf(element: T): Int")
++        appendLine("fun <T : Comparable<T>> Iterable<T>.maxOrNull(): T?")
++        appendLine("fun <T> Iterable<T>.maxWithOrNull(comparator: Comparator<in T>): T?")
++        appendLine("inline fun <T, R : Comparable<R>> Iterable<T>.minByOrNull(selector: (T) -> R): T?")
+         appendLine("interface Iterator<out T> { operator fun hasNext(): Boolean; operator fun next(): T }")
          for (p in primitive) appendLine("abstract class ${p}Iterator { abstract operator fun hasNext(): Boolean; operator fun next(): $p }")
          appendLine("interface MutableIterator<out T> : Iterator<T> { operator fun hasNext(): Boolean; operator fun next(): T }")
          if (platform == LibraryPlatform.JS) {
@@ -198,6 +217,7 @@ index 492378c..86aff48 100644
          }
 -        appendLine("class ArrayDeque<E> : MutableList<E> { constructor(); constructor(elements: Collection<E>); fun last(): E; open fun add(element: E): Boolean; fun addLast(element: E): Unit; fun removeLast(): E; fun removeFirst(): E; open fun addAll(elements: Collection<E>): Boolean; open fun isEmpty(): Boolean }")
 +        appendLine("class ArrayDeque<E> : MutableList<E> { constructor(); constructor(elements: Collection<E>); fun last(): E; open fun add(element: E): Boolean; fun addLast(element: E): Unit; fun addFirst(element: E): Unit; fun removeLast(): E; fun removeFirst(): E; open fun addAll(elements: Collection<E>): Boolean; open fun isEmpty(): Boolean }")
++        appendLine("inline fun <T, R> Array<out T>.mapIndexed(transform: (Int, T) -> R): List<R>")
 +        appendLine("fun <T> Array<out T>.isEmpty(): Boolean")
 +        appendLine("fun <T> Array<out T>.single(): T")
 +        appendLine("fun <T> Array<out T>.singleOrNull(): T?")
@@ -223,15 +243,17 @@ index 492378c..86aff48 100644
          appendLine("val <T> List<T>.lastIndex: Int")
          appendLine("fun <T> Iterable<Iterable<T>>.flatten(): List<T>")
          appendLine("inline fun <reified R> Iterable<*>.filterIsInstance(): List<@kotlin.internal.NoInfer R>")
-@@ -88,6 +199,7 @@ internal object SourceLibrary {
+@@ -87,7 +208,8 @@ internal object SourceLibrary {
+         appendLine("inline fun <T> listOf(): List<T>")
          appendLine("fun <T> listOf(element: T): List<T>")
          appendLine("fun <T> listOf(vararg elements: T): List<T>")
-         appendLine("inline fun <C : Collection<*>, R> C.ifEmpty(defaultValue: () -> R): R")
+-        appendLine("inline fun <C : Collection<*>, R> C.ifEmpty(defaultValue: () -> R): R")
++        appendLine("inline fun <C, R> C.ifEmpty(defaultValue: () -> R): R where C : Collection<*>, C : R")
 +        appendLine("fun <T : Comparable<T>> List<T?>.binarySearch(element: T?, fromIndex: Int = 0, toIndex: Int = size): Int")
          appendLine("inline fun <T, K> List<T>.binarySearchBy(key: K?, fromIndex: Int = 0, toIndex: Int = size, crossinline selector: (T) -> K?): Int")
          appendLine("fun <T> emptyList(): List<T>")
          appendLine("inline fun <T, R> Iterable<T>.map(transform: (T) -> R): List<R>")
-@@ -111,16 +223,6 @@ internal object SourceLibrary {
+@@ -111,16 +233,6 @@ internal object SourceLibrary {
          appendLine("}")
      }
 
@@ -248,7 +270,7 @@ index 492378c..86aff48 100644
      private val output = buildString {
          appendLine("package kotlin.io")
          appendLine("inline fun println(): Unit")
-@@ -130,7 +232,25 @@ internal object SourceLibrary {
+@@ -130,7 +242,25 @@ internal object SourceLibrary {
 
      private val ranges = """
          package kotlin.ranges
@@ -275,7 +297,7 @@ index 492378c..86aff48 100644
              val first: Int
              val last: Int
              val step: Int
-@@ -140,13 +260,13 @@ internal object SourceLibrary {
+@@ -140,13 +270,13 @@ internal object SourceLibrary {
          infix fun Int.until(to: Int): IntRange
      """.trimIndent()
 
@@ -291,7 +313,7 @@ index 492378c..86aff48 100644
              }
          }
          val suspendFunctions = buildString {
-@@ -154,11 +274,11 @@ internal object SourceLibrary {
+@@ -154,11 +284,11 @@ internal object SourceLibrary {
              for (arity in 0..maxArity) {
                  val args = (1..arity).joinToString("") { "in P$it, " }
                  val params = (1..arity).joinToString { "p$it: P$it" }
@@ -301,11 +323,11 @@ index 492378c..86aff48 100644
          }
          val enums = "package kotlin.enums\ninterface EnumEntries<out E> : List<E>"
 -        val sequences = "package kotlin.sequences\ninline fun <reified R> Sequence<*>.filterIsInstance(): Sequence<@kotlin.internal.NoInfer R>\ninterface Sequence<out T> { operator fun iterator(): Iterator<T> }\nabstract class SequenceScope<in T> { abstract suspend fun yield(value: T): Unit }\nfun <T> sequence(block: suspend SequenceScope<T>.() -> Unit): Sequence<T>"
-+        val sequences = "package kotlin.sequences\nfun <T : Any> generateSequence(seed: T?, nextFunction: (T) -> T?): Sequence<T>\ninline fun <reified R> Sequence<*>.filterIsInstance(): Sequence<@kotlin.internal.NoInfer R>\ninterface Sequence<out T> { operator fun iterator(): Iterator<T> }\nfun <T> Sequence<T>.last(): T\noperator fun <T> Sequence<T>.contains(element: T): Boolean\nfun <T> sequenceOf(vararg elements: T): Sequence<T>\ninline fun <T, K, V> Sequence<T>.associate(transform: (T) -> Pair<K, V>): Map<K, V>\nabstract class SequenceScope<in T> { abstract suspend fun yield(value: T): Unit; abstract suspend fun yieldAll(sequence: Sequence<T>): Unit; suspend fun yieldAll(elements: Iterable<T>): Unit }\nfun <T> sequence(block: suspend SequenceScope<T>.() -> Unit): Sequence<T>"
++        val sequences = "package kotlin.sequences\nfun <T : Any> generateSequence(seed: T?, nextFunction: (T) -> T?): Sequence<T>\ninline fun <reified R> Sequence<*>.filterIsInstance(): Sequence<@kotlin.internal.NoInfer R>\ninterface Sequence<out T> { operator fun iterator(): Iterator<T> }\nfun <T> Sequence<T>.first(): T\ninline fun <T> Sequence<T>.first(predicate: (T) -> Boolean): T\ninline fun <T> Sequence<T>.none(predicate: (T) -> Boolean): Boolean\nfun <T> Sequence<T>.last(): T\noperator fun <T> Sequence<T>.plus(other: Sequence<T>): Sequence<T>\noperator fun <T> Sequence<T>.contains(element: T): Boolean\nfun <T> sequenceOf(vararg elements: T): Sequence<T>\ninline fun <T, K, V> Sequence<T>.associate(transform: (T) -> Pair<K, V>): Map<K, V>\nabstract class SequenceScope<in T> { abstract suspend fun yield(value: T): Unit; abstract suspend fun yieldAll(sequence: Sequence<T>): Unit; suspend fun yieldAll(elements: Iterable<T>): Unit }\nfun <T> sequence(block: suspend SequenceScope<T>.() -> Unit): Sequence<T>"
          val platformHeaders = if (platform == LibraryPlatform.JVM) listOf(jvmCollections, """
              package java.util
              open class NoSuchElementException : Throwable
-@@ -171,23 +291,102 @@ internal object SourceLibrary {
+@@ -171,23 +301,108 @@ internal object SourceLibrary {
                  open fun append(p0: @FlexibleNullability CharSequence?, p1: Int, p2: Int): @FlexibleNullability StringBuilder?
              }
          """) else listOf("""
@@ -324,7 +346,7 @@ index 492378c..86aff48 100644
              open class NoSuchElementException : Throwable
 -            open class IllegalStateException(message: String?) : Throwable
 -            interface Comparator<in T>
-+            open class IllegalStateException(message: String? = null) : Throwable
++            open class IllegalStateException(message: String? = null) : Throwable { constructor(message: String?, cause: Throwable?) }
 +            open class NumberFormatException(message: String? = null) : IllegalArgumentException
 +            open class AssertionError(message: Any? = null) : Throwable
 +            inline fun TODO(): Nothing
@@ -377,6 +399,7 @@ index 492378c..86aff48 100644
 +            fun String.removeSurrounding(delimiter: CharSequence): String
 +            fun String.drop(n: Int): String
 +            fun String.dropLast(n: Int): String
++            fun Char.isUpperCase(): Boolean
 +            fun Char.isDigit(): Boolean
 +            fun Char.isLetter(): Boolean
 +            fun String.regionMatches(thisOffset: Int, other: String, otherOffset: Int, length: Int, ignoreCase: Boolean = false): Boolean
@@ -398,14 +421,19 @@ index 492378c..86aff48 100644
 +                fun find(input: CharSequence, startIndex: Int = 0): MatchResult?
 +                fun findAll(input: CharSequence, startIndex: Int = 0): Sequence<MatchResult>
 +                fun containsMatchIn(input: CharSequence): Boolean
++                fun replace(input: CharSequence, transform: (MatchResult) -> CharSequence): String
 +                fun matches(input: CharSequence): Boolean
 +            }
 +            interface MatchResult { val groupValues: List<String>; val value: String; val range: IntRange }
 +            inline fun String.replaceFirstChar(transform: (Char) -> Char): String
++            fun Char.isSurrogate(): Boolean
++            fun Char.isISOControl(): Boolean
++            fun CharSequence.lines(): List<String>
 +            inline fun String.trimStart(): String
 +            inline fun CharSequence.trimStart(): CharSequence
 +            fun String.replaceIndent(newIndent: String = ""): String
 +            fun String.toByte(radix: Int = 10): Byte
++            fun Int.toString(radix: Int): String
 +            fun String.substringBefore(delimiter: String, missingDelimiterValue: String = this): String
 +            fun String.substringAfter(delimiter: String, missingDelimiterValue: String = this): String
 +            fun String.substringBeforeLast(delimiter: String, missingDelimiterValue: String = this): String
@@ -415,7 +443,7 @@ index 492378c..86aff48 100644
              inline fun CharSequence.replace(regex: Regex, transform: (MatchResult) -> CharSequence): String
              inline fun String.uppercase(): String
              inline fun String.lowercase(): String
-@@ -195,6 +394,9 @@ internal object SourceLibrary {
+@@ -195,6 +410,9 @@ internal object SourceLibrary {
              inline fun CharSequence.isNotEmpty(): Boolean
              inline fun CharSequence.isNotBlank(): Boolean
              fun CharSequence.isBlank(): Boolean
@@ -425,7 +453,7 @@ index 492378c..86aff48 100644
              fun CharSequence.startsWith(char: Char, ignoreCase: Boolean = false): Boolean
              fun String.removePrefix(prefix: CharSequence): String
              fun Char.isLetterOrDigit(): Boolean
-@@ -208,10 +410,8 @@ internal object SourceLibrary {
+@@ -208,10 +426,8 @@ internal object SourceLibrary {
              inline fun String.substring(startIndex: Int, endIndex: Int): String
              fun String.substringAfterLast(delimiter: Char, missingDelimiterValue: String = this): String
          """.trimIndent()
