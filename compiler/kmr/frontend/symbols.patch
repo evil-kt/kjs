@@ -1,3 +1,41 @@
+diff --git a/commonMain/org/jetbrains/kotlin/fir/resolve/calls/stages/FirArgumentsToParametersMapper.kt b/commonMain/org/jetbrains/kotlin/fir/resolve/calls/stages/FirArgumentsToParametersMapper.kt
+index 1589843..996a549 100644
+--- a/commonMain/org/jetbrains/kotlin/fir/resolve/calls/stages/FirArgumentsToParametersMapper.kt
++++ b/commonMain/org/jetbrains/kotlin/fir/resolve/calls/stages/FirArgumentsToParametersMapper.kt
+@@ -53,6 +53,7 @@ fun mapArguments(
+     function: FirFunction,
+     callSiteIsOperatorCall: Boolean,
+     lookInContextParameters: Boolean,
++    inheritedDefaults: Set<Int> = emptySet(),
+ ): ArgumentMapping {
+     if (arguments.isEmpty() && function.valueParameters.isEmpty()) {
+         return EmptyArgumentMapping
+@@ -82,7 +83,7 @@ fun mapArguments(
+             && function.name == OperatorNameConventions.SET
+             && function.origin !is FirDeclarationOrigin.DynamicScope
+
+-    val processor = FirCallArgumentsProcessor(function, isIndexedSetOperator, lookInContextParameters)
++    val processor = FirCallArgumentsProcessor(function, isIndexedSetOperator, lookInContextParameters, inheritedDefaults)
+     processor.processNonLambdaArguments(nonLambdaArguments)
+     if (externalArgument != null) {
+         processor.processExternalArgument(externalArgument)
+@@ -97,6 +98,7 @@ private class FirCallArgumentsProcessor(
+     private val function: FirFunction,
+     private val isIndexedSetOperator: Boolean,
+     private val lookInContextParameters: Boolean,
++    private val inheritedDefaults: Set<Int>,
+ ) {
+     private var state = State.POSITION_ARGUMENTS
+     private var currentPositionedParameterIndex = 0
+@@ -265,7 +267,7 @@ private class FirCallArgumentsProcessor(
+             if (!result.containsKey(parameter)) {
+                 when {
+
+-                    parameter.defaultValue != null ->
++                    parameter.defaultValue != null || index in inheritedDefaults ->
+                         result[parameter] = ResolvedCallArgument.DefaultArgument
+                     parameter.isVararg ->
+                         result[parameter] = ResolvedCallArgument.VarargArgument(emptyList())
 diff --git a/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt b/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt
 index 23ea301..cd3e3d1 100644
 --- a/commonMain/org/jetbrains/kotlin/fir/resolve/providers/FirSymbolProvider.kt

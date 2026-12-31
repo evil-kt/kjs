@@ -1,5 +1,6 @@
 package dev.kjs.kmr
 
+import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.ir.IrStatement
 import org.jetbrains.kotlin.ir.declarations.*
 import org.jetbrains.kotlin.ir.expressions.*
@@ -24,6 +25,11 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         if (function is IrSimpleFunction && function.isSuspend && !generator) out.fail(function, "Suspend function ${function.id} requires coroutine lowering")
         val params = function.parameters.filter { function is IrConstructor || it.kind != IrParameterKind.DispatchReceiver }
         val statements = mutableListOf<String>()
+        if (function is IrConstructor && function.isPrimary && (function.parent as IrClass).kind == ClassKind.ENUM_CLASS) {
+            // Enum initializers can read name and ordinal.
+            statements.add("this.name = arguments[${params.size}];")
+            statements.add("this.ordinal = arguments[${params.size + 1}];")
+        }
         if (function !is IrConstructor) function.dispatchReceiverParameter?.let { dispatch ->
             statements.add("const ${id(dispatch)} = this;")
             val inner = function.parent as? IrClass
@@ -108,7 +114,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         }
         is IrTypeOperatorCall -> if (node.operator == IrTypeOperator.IMPLICIT_COERCION_TO_UNIT)
             statement(node.argument) + (if (result) "\nreturn;" else "") else output(node, result)
-        is IrInstanceInitializerCall -> initialize(node.classSymbol.owner)
+        is IrInstanceInitializerCall -> initialize(node.classSymbol.owner, fn is IrConstructor && !fn.isPrimary)
         is IrDelegatingConstructorCall -> {
             val ctor = fn as? IrConstructor ?: out.fail(node, "Constructor delegation outside constructor")
             val c = ctor.parent as IrClass
@@ -192,7 +198,10 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             val owner = e.symbol.owner as? IrClass ?: out.fail(e, "Unbound class literal")
             if (owner.inSource()) id(owner) else "__builtinClass(${quote(qualified(owner))})"
         }
-        is IrGetValue -> id(e.symbol.owner)
+        is IrGetValue -> {
+            val value = e.symbol.owner
+            if (value is IrVariable && value.isLateinit) "__lateinit(${id(value)}, ${quote(value.id)})" else id(value)
+        }
         is IrSetValue -> "(${id(e.symbol.owner)} = ${expression(e.value)})"
         is IrGetField -> field(e)
         is IrSetField -> "(${field(e)} = ${expression(e.value)})"

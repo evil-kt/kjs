@@ -220,3 +220,64 @@ test("provideDelegate and lazy initialize the property once", async t => {
   assert.equal(m.read(),"key1")
   assert.equal(m.read(),"key1")
 })
+
+test("FIR-style builders keep list state per instance and check lateinit reads", async t => {
+  const m = await compile(t, `
+    open class Parent(val offset: Int = 41, val delta: Int = 3)
+    class Builder : Parent(delta = 1) {
+        lateinit var name: String
+        val seen: MutableList<String> = []
+        fun render() = name + (offset + delta)
+    }
+    fun use(): String {
+        val first = Builder()
+        first.seen.add("one")
+        first.name = "item"
+        val second = Builder()
+        return first.render() + "/" + second.seen.size
+    }
+    fun uninitialized() = Builder().render()
+  `)
+  assert.equal(m.use(), "item42/0")
+  assert.throws(() => m.uninitialized(), /lateinit property name has not been initialized/)
+})
+
+test("secondary constructors, class literals and anonymous visitor state", async t => {
+  const m = await compile(t, `
+    class Key {
+        val value: String
+        val start: Int = 1
+        constructor(value: String) { this.value = value }
+        constructor(value: Int) { this.value = value.toString() }
+    }
+    abstract class Visitor { abstract fun visit(): Int }
+    fun run(): String {
+        val key = Key(42)
+        val visitor = object : Visitor() {
+            private var calls = 0
+            override fun visit(): Int { calls++; return calls }
+        }
+        return key::class.simpleName.orEmpty() + "/" + key.value + "/" + (key.start + visitor.visit() + visitor.visit())
+    }
+  `)
+  assert.equal(m.run(),"Key/42/4")
+})
+test("local lateinit, primitive delegates and absent enum arguments", async t => {
+  const m = await compile(t, `
+    enum class Target(alias: String? = null) {
+        ALL, OTHER("explicit");
+        val label = alias ?: name.lowercase()
+    }
+    class Flag {
+        var present: Boolean by kotlin.properties.Delegates.notNull()
+    }
+    fun result(): String {
+        lateinit var name: String
+        val flag = Flag()
+        flag.present = true
+        listOf(Target.ALL).forEach { name = it.label }
+        return name + "/" + Target.OTHER.label + "/" + flag.present
+    }
+  `)
+  assert.equal(m.result(),"all/explicit/true")
+})

@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 import { strFromU8, unzipSync } from "fflate"
 
 const root = resolve(import.meta.dirname,"..")
@@ -32,6 +33,7 @@ for (const bytes of metadata) {
 }
 const decoded = metadata.map(bytes=>readArchive(new Int8Array(bytes)))
 const units = {
+  names: sources.filter(p=>p.startsWith("commonMain/org/jetbrains/kotlin/name/")),
   syntax: sources.filter(p=>p.includes("/dev/evilkt/kmr/syntax/") || p.includes("/org/jetbrains/kotlin/kmp/") || p.endsWith("FlexLexer.kt")),
 }
 // If the KMR measurement is present, use its module membership only. Every
@@ -82,6 +84,16 @@ for (const [unit, files] of Object.entries(units)) {
     else {
       result.output = unit + "-" + result.sha256 + ".mjs"
       writeFileSync(join(output,result.output),js)
+      if (unit === "names") {
+        const api = await import(pathToFileURL(join(output,result.output)))
+        const names = api.Name.Companion
+        assert.equal(names.identifier("foo").asString(),"foo")
+        assert.equal(names.isValidIdentifier("a/b"),false)
+        assert.equal(api.ClassId.Companion.fromString("dev/Outer.Inner",false).asString(),"dev/Outer.Inner")
+        assert.equal(api.StandardClassIds.Int.asString(),"kotlin/Int")
+        assert.equal(api.StandardClassIds.Map.asString(),"kotlin/collections/Map")
+        result.phase = "executed"
+      }
     }
   } catch (error) {
     result.error = String(error.message || error)

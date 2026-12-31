@@ -174,7 +174,16 @@ fun read(receiver: Any?, key: String): dynamic {
             is IrBranch -> receiver.condition
             else -> invalid(receiver, key)
         }
-        "correspondingPropertySymbol" -> (receiver as IrSimpleFunction).correspondingPropertySymbol
+        "correspondingPropertySymbol" -> when (receiver) {
+            is IrSimpleFunction -> receiver.correspondingPropertySymbol
+            is IrField -> receiver.correspondingPropertySymbol
+            else -> invalid(receiver, key)
+        }
+        "isLateinit" -> when (receiver) {
+            is IrProperty -> receiver.isLateinit
+            is IrVariable -> receiver.isLateinit
+            else -> invalid(receiver, key)
+        }
         "declarations" -> (receiver as IrDeclarationContainer).declarations
         "defaultValue" -> (receiver as IrValueParameter).defaultValue
         "delegate" -> (receiver as IrLocalDelegatedProperty).delegate

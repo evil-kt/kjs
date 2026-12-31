@@ -118,6 +118,7 @@ try {
     rmSync(join(dir,"Sample.kt"))
     rmSync(join(dir,"sample.mjs"))
   }
+  writeFileSync(join(changed,"backend.mjs"),code)
   // A reader rebuilt from a modified Kotlin source must actually be used
   // to load the compiler's KLIBs during the next compilation.
   const input = join(changed,"support/KlibArchive.kt")
@@ -140,7 +141,9 @@ try {
   const changedHeaders = rebuild(changed,"support")
   assert.notEqual(digest(changedHeaders),digest(support))
   writeFileSync(join(changed,"support.mjs"),changedHeaders)
-  assert.throws(() => rebuild(changed,"support"),e => /UNRESOLVED_REFERENCE.*'drop'/.test(e.stderr.toString()))
+  // Other overloads (e.g. String.drop) can remain visible in the default imports.
+  assert.throws(() => rebuild(changed,"support"),e =>
+    /Library\.kt:\d+: \[(UNRESOLVED_REFERENCE|NONE_APPLICABLE)\].*\bdrop\b/.test(e.stderr.toString()))
   writeFileSync(headers,originalHeaders)
   writeFileSync(join(changed,"support.mjs"),support)
   const entry = join(changed,"parser/dev/evilkt/kmr/syntax/KotlinSyntax.kt")

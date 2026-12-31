@@ -95,7 +95,7 @@ npm run test:kmr-frontend
 - `test:kmr-fragments` 从 KMR 的模块清单计算依赖，逐个编译、导入和调用 12 个无需 actual 的发布单元，再合编去重的 29 个文件，重复全部行为检查。可用 `KMR_LIBRARY_SOURCES` 指定 `kmr-sources-*.zip`。输出与摘要保存在 `compiler/kmr/build/verification/`。
 - `test:kmr-js` 核对 KLIB 读取结果、标准库生成、CLI 行为和 12 个发布单元的执行结果，同时逐份对照 Wasm 版与 JS 版生成的程序。
 - `test:kmr-parser` 逐个对照原始 KMR 源码和附加样例在 Wasm 种子与自编译 JS 解析器中的节点索引、类型、范围、子节点和诊断。
-- `test:kmr-frontend` 对 `kmr-ir-common.zip` 的原始源码分别检查解析器和整个前端。只提供外部依赖的声明元数据，排除前端自身的 KLIB。报告位于 `compiler/kmr/build/frontend-self/results.json`。`frontend` 代表尚未得到完整 IR，`backend` 代表已通过 IR 验证但发射 JS 失败，`emitted` 代表成功生成 JS，`self-compiled` 代表解析器重编译后内容一致，并通过有效、无效输入的基本检查。若本地有 KMR 的 `measureKmr` 报告，还会使用其中的文件列表独立检查 Raw FIR 和 Resolve 两个闭包。任一组失败都会返回非零状态。此检查仍在推进。
+- `test:kmr-frontend` 读取 `kmr-ir-common.zip`，单独验证名称与类标识符、解析器和整个前端。名称模块会执行 `Name`、`ClassId` 和标准库类标识符的行为检查。只提供外部依赖的声明元数据，排除前端自身的 KLIB。报告位于 `compiler/kmr/build/frontend-self/results.json`。`frontend` 代表尚未得到完整 IR，`backend` 代表已通过 IR 验证但发射 JS 失败，`emitted` 代表成功生成 JS，`executed` 代表通过运行检查，`self-compiled` 代表解析器重编译后内容一致，并通过有效、无效输入的基本检查。若本地有 KMR 的 `measureKmr` 报告，还会使用其中的文件列表独立检查 Raw FIR 和 Resolve 两个闭包。任一组失败都会返回非零状态。此检查仍在推进。
 - 默认 KJS 测试保持独立。构建原 CLI 后，资源紧张时可使用 `node --test --test-concurrency=1 test/*.test.mjs`。
 
 ## 边界

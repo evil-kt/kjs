@@ -86,7 +86,9 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
             }
             "all", "none", "any", "count", "first", "firstOrNull", "last", "lastOrNull",
             "find", "single", "singleOrNull", "firstNotNullOfOrNull" -> "__query(${quote(name)}, $a, $b)"
-            "associate", "associateBy", "associateWith", "groupBy", "mapValues", "filterKeys" ->
+            "zip" -> "__zip($all)"
+            "fold" -> "__fold($all)"
+            "associate", "associateBy", "associateWith", "groupBy", "mapValues", "mapKeys", "filterValues", "filterKeys" ->
                 "__associate(${quote(name)}, $all)"
             "joinToString" -> "__join($all)"
             "drop" -> "__drop($all)"
@@ -94,7 +96,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
             "sorted" -> "Array.from($a).sort(__compare)"
             "sortedBy", "sortedByDescending" -> "__sortBy($all, ${if (name == "sortedBy") 1 else -1})"
             "sortedWith" -> "Array.from($a).sort($b)"
-            "binarySearchBy" -> "__search($all)"
+            "binarySearch", "binarySearchBy" -> "__search($all)"
             "sum" -> "Array.from($a).reduce((a,x) => a + x, 0)"
             else -> null
         }
@@ -110,11 +112,19 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
         "trimIndent" -> "__trimIndent($a)"
         "trimEnd" -> if (args.size == 1) "($a).trimEnd()" else null
         "isLetterOrDigit" -> "__letterOrDigit($a)"
-        "all" -> "__query('all', ($a).split(''), $b)"
+        "all", "any", "none", "first", "firstOrNull", "last", "lastOrNull" ->
+            "__query(${quote(name)}, ($a).split(''), $b)"
         "isWhitespace" -> "__whitespace($a)"
         "isHighSurrogate" -> "__surrogate($a, 0xd800)"
         "isLowSurrogate" -> "__surrogate($a, 0xdc00)"
+        "<get-lastIndex>" -> "(($a).length - 1)"
+        "<get-indices>" -> "__range(0, ($a).length, false)"
         "indexOf" -> "__index($all)"
+        "lastIndexOf" -> "__lastIndex($all)"
+        "regionMatches" -> "__region($all)"
+        "isNullOrEmpty" -> "(!($a)?.length)"
+        "isDigit" -> "/\\p{Nd}/u.test($a)"
+        "isLetter" -> "/\\p{L}/u.test($a)"
         "removeSuffix" -> "((x,s)=>x.endsWith(s)?x.slice(0,x.length-s.length):x)($all)"
         "isBlank" -> "(($a).trim().length === 0)"
         "isNotBlank" -> "(($a).trim().length !== 0)"

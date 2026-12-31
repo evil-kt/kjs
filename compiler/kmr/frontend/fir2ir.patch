@@ -14,10 +14,56 @@ index a759f7e..5eb266b 100644
      val owner = module.classes[id] ?: b.find(id) ?: fail(arg, "UNRESOLVED_REFERENCE", id)
      return IrClassReferenceImpl(null, arg.start, arg.end, b.find("kotlin.reflect.KClass")!!.asType(listOf(owner.asType())),
 diff --git a/commonMain/dev/evilkt/kmr/ir/Body.kt b/commonMain/dev/evilkt/kmr/ir/Body.kt
-index 4532e96..fbc5a1f 100644
+index 4532e96..90a0984 100644
 --- a/commonMain/dev/evilkt/kmr/ir/Body.kt
 +++ b/commonMain/dev/evilkt/kmr/ir/Body.kt
-@@ -255,6 +255,13 @@ internal class Body(
+@@ -57,13 +57,15 @@ internal class Body(
+         }
+         if (fn.isExternal) return
+         if (fn is IrConstructor && raw is FirConstructor && !raw.isPrimary) {
+-            val delegated = raw.delegatedConstructor!!
+-            val target = owner!!.declarations.filterIsInstance<IrConstructor>().single { it.isPrimary }
++            val delegated: FirElement = raw.delegatedConstructor ?: raw
++            val primary = owner!!.declarations.filterIsInstance<IrConstructor>().singleOrNull { it.isPrimary }
++            val target = primary ?: b.anyCtor
+             fn.body = factory.createBlockBody(raw.start, raw.end).apply {
+                 statements += IrDelegatingConstructorCallImpl(null, delegated.start, delegated.end, b.unit, null, target.symbol).also { call ->
+-                    call.arguments.addAll(delegated.argumentList.arguments.map { expression(it) })
+-                    call.typeArguments.addAll(owner.typeParameters.map { it.asType() })
++                    call.arguments.addAll(module.fir.superArguments(raw).orEmpty().map { arg -> arg?.let { expression(it) } })
++                    if (primary != null) call.typeArguments.addAll(owner.typeParameters.map { it.asType() })
+                 }
++                if (primary == null) statements += IrInstanceInitializerCallImpl(null, raw.start, raw.end, b.unit, owner.symbol)
+                 raw.body?.statements?.forEach { statements += statement(it) }
+             }
+             return
+@@ -82,9 +84,15 @@ internal class Body(
+                     }
+                     val target = module.fir.superConstructor(raw as FirConstructor)?.let { module.target(it, file) as IrConstructor }
+                         ?: base?.classOrNull?.owner?.declarations?.filterIsInstance<IrConstructor>()?.singleOrNull { it.isPrimary } ?: b.anyCtor
+-                    val args = raw.delegatedConstructor?.argumentList?.arguments.orEmpty()
++                    val args = module.fir.superArguments(raw)
++                        ?: raw.delegatedConstructor?.argumentList?.arguments.orEmpty()
++                    val supplied = args.filterNotNull()
++                    val ordered = supplied.sortedBy { it.start }
++                    val saved = if (supplied == ordered) emptyMap() else ordered.associateWith { arg ->
++                        temporary(arg, "superArg", expression(arg)).also { statements += it }
++                    }
+                     statements += IrDelegatingConstructorCallImpl(null, raw.start, raw.end, b.unit, null, target.symbol).also { call ->
+-                        call.arguments.addAll(args.map { expression(it) })
++                        call.arguments.addAll(args.map { it?.let { arg -> saved[arg]?.read(arg) ?: expression(arg) } })
+                         base?.arguments?.forEach { call.typeArguments.add((it as IrTypeProjection).type) }
+                     }
+                 }
+@@ -156,6 +164,7 @@ internal class Body(
+                 else -> defined
+             }
+             variable(s, s.name, type, init, s.isVar, origin).also {
++                it.isLateinit = s.status.isLateInit
+                 module.values[s] = it
+                 if (s.annotations.isNotEmpty()) it.annotations = module.annotations(file, s.annotations)
+             }
+@@ -255,10 +264,21 @@ internal class Body(
          is FirSuperReceiverExpression -> receiver(e, true) ?: fail(e, "NO_THIS", "super")
          is FirGetClassCall -> classLiteral(e)
          is FirSpreadArgumentExpression -> expression(e.expression)
@@ -31,16 +77,31 @@ index 4532e96..fbc5a1f 100644
          is FirCollectionLiteral -> {
              val type = resolvedType(e) as IrSimpleType
              val element = (type.arguments.first() as IrTypeProjection).type
+-            IrVarargImpl(null, e.start, e.end, type, element).also { v ->
++            val owner = type.classOrNull?.owner
++            if (owner === b.find("kotlin.collections.MutableList") || owner === b.find("kotlin.collections.List")) {
++                val factory = if (owner === b.find("kotlin.collections.MutableList")) "mutableListOf" else "emptyList"
++                module.target(module.fir.collectionFactory(factory), file).call(e, type, emptyList(), listOf(element))
++            } else IrVarargImpl(null, e.start, e.end, type, element).also { v ->
+                 e.argumentList.arguments.forEach { v.elements += expression(it) }
+             }
+         }
 diff --git a/commonMain/dev/evilkt/kmr/ir/Builtins.kt b/commonMain/dev/evilkt/kmr/ir/Builtins.kt
-index 955daa6..7d61979 100644
+index 955daa6..57e71ef 100644
 --- a/commonMain/dev/evilkt/kmr/ir/Builtins.kt
 +++ b/commonMain/dev/evilkt/kmr/ir/Builtins.kt
-@@ -40,7 +40,11 @@ internal class Builtins(private val module: IrModuleFragment, val jvm: Boolean)
+@@ -40,7 +40,17 @@ internal class Builtins(private val module: IrModuleFragment, val jvm: Boolean)
 
      fun register(source: org.jetbrains.kotlin.fir.declarations.FirRegularClass) {
          val id = source.symbol.classId
 -        if (id.asFqNameString() in classes || id.isNestedClass) return
-+        if (id.asFqNameString() in classes) return
++        classes[id.asFqNameString()]?.let { existing ->
++            if (source.classKind == ClassKind.INTERFACE) {
++                existing.kind = ClassKind.INTERFACE
++                existing.modality = Modality.ABSTRACT
++            }
++            return
++        }
 +        if (id.isNestedClass) {
 +            if (source.status.isCompanion) registerDependency(source)
 +            return
@@ -49,7 +110,7 @@ index 955daa6..7d61979 100644
          val c = type.classOrNull!!.owner
          source.typeParameters.zip(c.typeParameters).forEach { (p, ir) -> ir.name = p.symbol.name }
 diff --git a/commonMain/dev/evilkt/kmr/ir/Calls.kt b/commonMain/dev/evilkt/kmr/ir/Calls.kt
-index 443c324..ba08e57 100644
+index 443c324..0bce052 100644
 --- a/commonMain/dev/evilkt/kmr/ir/Calls.kt
 +++ b/commonMain/dev/evilkt/kmr/ir/Calls.kt
 @@ -17,6 +17,12 @@ internal fun FirPropertyAccessExpression.target() = (calleeReference as FirResol
@@ -65,7 +126,20 @@ index 443c324..ba08e57 100644
      if (module.fir.isSlotRead(e)) {
          val key = IrConstImpl.string(e.start, e.end, b.string, e.calleeReference.name.asString())
          return module.adapter("readSlot").call(e, resolvedType(e), listOf(expression(e.dispatchReceiver!!), key))
-@@ -60,7 +66,7 @@ internal fun Body.access(e: FirPropertyAccessExpression): IrExpression {
+@@ -42,6 +48,12 @@ internal fun Body.access(e: FirPropertyAccessExpression): IrExpression {
+         return IrTypeOperatorCallImpl(null, e.start, e.end, cast, IrTypeOperator.IMPLICIT_CAST, read, cast)
+     }
+     check(target is FirProperty)
++    if (module.fir.isBackingField(e)) {
++        val field = module.property(target).ir.backingField ?: fail(e, "NO_BACKING_FIELD", target.name.asString())
++        return IrGetFieldImpl(null, e.start, e.end, field.type, field.symbol, null, null).also {
++            it.receiver = e.dispatchReceiver?.let { dispatch -> expression(dispatch) }
++        }
++    }
+     if (target.source?.kind is KtFakeSourceElementKind.EnumGeneratedDeclaration)
+         return module.enumProperty(target).getter!!.call(e, resolvedType(e), emptyList(), origin = IrStatementOrigin.GET_PROPERTY)
+     if (target.status.isConst && target.initializer is FirLiteralExpression) return expression(target.initializer!!)
+@@ -60,7 +72,7 @@ internal fun Body.access(e: FirPropertyAccessExpression): IrExpression {
      }
      val owner = dispatch?.type?.classOrNull?.owner
      val inherited = owner?.declarations?.filterIsInstance<IrProperty>()?.firstOrNull {
@@ -93,8 +167,21 @@ index 7025f9c..b6ed41e 100644
  }
 
  internal fun Body.localDelegate(d: FirProperty): IrLocalDelegatedProperty {
+diff --git a/commonMain/dev/evilkt/kmr/ir/Enums.kt b/commonMain/dev/evilkt/kmr/ir/Enums.kt
+index 17714d4..6ee7c6a 100644
+--- a/commonMain/dev/evilkt/kmr/ir/Enums.kt
++++ b/commonMain/dev/evilkt/kmr/ir/Enums.kt
+@@ -44,7 +44,7 @@ internal fun Module.enumMembers(file: UnitFile, source: FirRegularClass, c: IrCl
+         val entry = enumEntries.getValue(d)
+         val call = IrEnumConstructorCallImpl(null, entry.startOffset, entry.endOffset, c.asType(), null, ctor.symbol)
+         val body = Body(this, file, c, c)
+-        call.arguments.addAll(fir.enumArguments(d).map { body.expression(it) })
++        call.arguments.addAll(fir.enumArguments(d).map { arg -> arg?.let { body.expression(it) } })
+         entry.initializerExpression = factory.createExpressionBody(entry.startOffset, entry.endOffset, call)
+     }
+     val receiver = base.asType(listOf(c.asType()))
 diff --git a/commonMain/dev/evilkt/kmr/ir/Library.kt b/commonMain/dev/evilkt/kmr/ir/Library.kt
-index 40e341f..700ca92 100644
+index 40e341f..da63f2d 100644
 --- a/commonMain/dev/evilkt/kmr/ir/Library.kt
 +++ b/commonMain/dev/evilkt/kmr/ir/Library.kt
 @@ -120,8 +120,16 @@ internal fun Module.libraryGetter(p: FirProperty, file: UnitFile): IrSimpleFunct
@@ -116,6 +203,24 @@ index 40e341f..700ca92 100644
      val overridden = fir.inheritedFrom(p) as? FirProperty
      val getter = builtins.external("<get-${p.name}>", type(file, p.returnTypeRef), emptyList(), c.asType(),
          visibility = p.status.visibilityOrDefault(), modality = p.status.modality ?: Modality.FINAL, fake = overridden != null || !builtins.jvm && c.name.asString() == "LinkedHashMap" || c.asType() == builtins.intRange || c.name.asString() == "KProperty" ||
+@@ -140,11 +148,16 @@ internal fun Module.librarySetter(p: FirProperty, file: UnitFile): IrSimpleFunct
+ // Only expand the dependency classes which actually occur on a source supertype
+ // path. Stubs for unrelated KLIB classes remain lazy.
+ internal fun Module.linkDependencyBases(classes: Collection<IrClass>) {
+-    val library = fir.libraryClasses().filter { fir.isKlib(it) || it.symbol.classId.asFqNameString() == "kotlin.Throwable" }.associateBy { builtins.find(it.symbol.classId.asFqNameString()) }
++    val library = fir.libraryClasses().filter {
++        fir.isKlib(it) || it.symbol.classId.asFqNameString() == "kotlin.Throwable" ||
++            it.classKind == ClassKind.INTERFACE
++    }.associateBy { builtins.find(it.symbol.classId.asFqNameString()) }
+     val file = files.first()
+     fun link(c: IrClass) {
+         val source = library[c] ?: return
+         if (!dependencyBases.add(c)) return
++        if (c.superTypes.isEmpty() && c.kind == ClassKind.INTERFACE) c.superTypes = listOf(builtins.any)
++        source.typeParameters.zip(c.typeParameters).forEach { (from, to) -> typeSymbols[from.symbol] = to }
+         c.superTypes.mapNotNull { it.classOrNull?.owner }.forEach(::link)
+         for (member in source.declarations) when (member) {
+             is FirConstructor, is FirNamedFunction -> {
 diff --git a/commonMain/dev/evilkt/kmr/ir/Members.kt b/commonMain/dev/evilkt/kmr/ir/Members.kt
 index 5c9f4a1..83b0ede 100644
 --- a/commonMain/dev/evilkt/kmr/ir/Members.kt
@@ -193,7 +298,7 @@ index 5c9f4a1..83b0ede 100644
              if (!declared.source.status.isOverride) file.fail(declared.source, "VIRTUAL_MEMBER_HIDDEN", key.first.asString())
              declared.ir as IrSimpleFunction
 diff --git a/commonMain/dev/evilkt/kmr/ir/Module.kt b/commonMain/dev/evilkt/kmr/ir/Module.kt
-index b6bb7bb..2e5dc93 100644
+index b6bb7bb..60bdf96 100644
 --- a/commonMain/dev/evilkt/kmr/ir/Module.kt
 +++ b/commonMain/dev/evilkt/kmr/ir/Module.kt
 @@ -175,6 +175,7 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
@@ -204,7 +309,7 @@ index b6bb7bb..2e5dc93 100644
          if (fir.owner(d)?.let { !fir.isLibrary(it) } == true) {
              (fir.inheritedFrom(d) as? FirFunction)?.let { return target(it, file) }
          }
-@@ -191,16 +192,19 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+@@ -191,18 +192,22 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
 
      private val units = files.associateBy { it.raw }
      private val functionsBySource = mutableMapOf<FirFunction, Function>()
@@ -223,8 +328,11 @@ index b6bb7bb..2e5dc93 100644
 +            linkDependencyBases(listOf(c))
              linkOverrides(body.file, d, c)
              addAnyMembers(body.file, d, c)
++            members[c]?.values?.forEach { defineProperty(it) }
              d.declarations.forEach(::convertDeclaration)
-@@ -294,6 +298,11 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+         } finally {
+             if (old != null) classes[key] = old else classes.remove(key)
+@@ -294,6 +299,11 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
          }
          classNodes.values.sortedBy { it.kind != ClassKind.INTERFACE }.forEach(::link)
          for (p in properties.values + members.values.flatMap { it.values }) defineProperty(p)
@@ -236,7 +344,7 @@ index b6bb7bb..2e5dc93 100644
          for ((source, c) in classNodes) for (d in source.declarations.filterIsInstance<FirAnonymousInitializer>()) {
              val init = nodes.getValue(d) as IrAnonymousInitializer
              val body = Body(this, fileOf(c), c, c)
-@@ -360,15 +369,14 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+@@ -360,15 +370,14 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
      private fun newClass(file: UnitFile, d: FirRegularClass): IrClass {
          val status = d.status
          if (d.classKind !in listOf(ClassKind.CLASS, ClassKind.INTERFACE, ClassKind.OBJECT, ClassKind.ENUM_CLASS, ClassKind.ANNOTATION_CLASS) ||
@@ -254,7 +362,7 @@ index b6bb7bb..2e5dc93 100644
          c.parent = file.ir
          c.typeParameters = typeParameters(c, d.typeParameters.filterIsInstance<FirTypeParameter>())
          c.thisReceiver = c.parameter(thisName, c.asType(), d, IrParameterKind.DispatchReceiver, IrDeclarationOrigin.INSTANCE_RECEIVER)
-@@ -411,6 +419,13 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+@@ -411,6 +420,13 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
                      nodes[member] = init
                  }
                  is FirConstructor, is FirNamedFunction -> declareFunction(file, member as FirFunction, c)
@@ -268,7 +376,16 @@ index b6bb7bb..2e5dc93 100644
                  is FirProperty -> declareProperty(file, member, c)
                  else -> file.fail(member, "UNSUPPORTED_MEMBER", member::class.simpleName.orEmpty())
              }
-@@ -501,6 +516,6 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+@@ -439,8 +455,6 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
+                 s.modality ?: Modality.FINAL,
+                 IrSimpleFunctionSymbolImpl(), s.isTailRec, s.isSuspend, s.isOperator, s.isInfix, isExternal = s.isExternal || owner?.isExternal == true)
+             is FirConstructor -> {
+-                if (!d.isPrimary && d.delegatedConstructor?.isThis != true)
+-                    file.fail(d, "UNSUPPORTED_CONSTRUCTOR", "Secondary constructor must delegate to this")
+                 factory.createConstructor(d.start, d.end, defined, Name.special("<init>"),
+                     when {
+                         owner?.visibility == Visibilities.Local -> Visibilities.Public
+@@ -501,7 +515,7 @@ internal class Module(val fir: ResolvedFirModule, val irVersion: IrVersion) {
          if (f.complete) return
          if (f.building) f.file.fail(f.source, "TYPECHECKER_HAS_RUN_INTO_RECURSIVE_PROBLEM", f.ir.name.asString())
          f.building = true
@@ -276,3 +393,39 @@ index b6bb7bb..2e5dc93 100644
 +        Body(this, f.file, f.ir, f.owner ?: f.outer?.owner, f.outer ?: anonymousScopes[f.owner]).compile(f)
          f.complete = true
      }
+
+diff --git a/commonMain/dev/evilkt/kmr/ir/Properties.kt b/commonMain/dev/evilkt/kmr/ir/Properties.kt
+index ca6b0ab..c1d64bf 100644
+--- a/commonMain/dev/evilkt/kmr/ir/Properties.kt
++++ b/commonMain/dev/evilkt/kmr/ir/Properties.kt
+@@ -16,7 +16,7 @@ internal class Property(val file: UnitFile, val source: FirProperty, val owner:
+         source.status.modality ?: if (owner?.kind == ClassKind.INTERFACE) {
+             if (source.getter?.body == null) Modality.ABSTRACT else Modality.OPEN
+         } else if (source.status.isOverride) Modality.OPEN else Modality.FINAL, IrPropertySymbolImpl(), source.isVar,
+-        source.status.isConst, false, source.delegate != null, isExternal = source.status.isExternal || owner?.isExternal == true).also { it.parent = owner ?: file.ir }
++        source.status.isConst, source.status.isLateInit, source.delegate != null, isExternal = source.status.isExternal || owner?.isExternal == true).also { it.parent = owner ?: file.ir }
+     var building = false
+ }
+
+@@ -35,7 +35,6 @@ internal fun Module.defineProperty(p: Property): IrProperty {
+         p.building = false
+         return ir
+     }
+-    if (d.status.isLateInit) p.file.fail(d, "UNSUPPORTED_PROPERTY", d.name.asString())
+     val ctor = owner?.declarations?.filterIsInstance<IrConstructor>()?.singleOrNull { it.isPrimary }
+     val t = declaredType(p.file, d.returnTypeRef)
+     if (d.initializer != null || ir.isExternal && owner == null || ir.modality != Modality.ABSTRACT && d.getter?.body == null) {
+@@ -102,6 +101,13 @@ internal fun Body.setProperty(site: FirElement, target: FirPropertyAccessExpress
+     val explicit = target.explicitReceiver?.let { expression(it) }
+     val dispatch = explicit ?: target.dispatchReceiver?.let { expression(it) } ?: receiver(site)
+     val raw = target.target() as FirProperty
++    if (module.fir.isBackingField(target)) {
++        val field = module.property(raw).ir.backingField ?: fail(target, "NO_BACKING_FIELD", id)
++        return IrSetFieldImpl(null, site.start, site.end, b.unit, field.symbol, null, null).also {
++            it.receiver = dispatch.takeUnless { field.isStatic }
++            it.value = expression(rhs, field.type)
++        }
++    }
+     val local = module.delegated[raw]
+     val library = module.fir.isLibrary(raw)
+     val property = if (library || local != null) null else module.defineProperty(module.property(raw))

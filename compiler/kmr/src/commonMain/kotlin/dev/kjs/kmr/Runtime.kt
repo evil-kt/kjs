@@ -1,7 +1,5 @@
 package dev.kjs.kmr
 
-import kotlin.text.indexOf
-
 /** Link the transitive runtime helpers referenced by this module. Helper
  * definitions start at column zero and dependencies all use the __ prefix. */
 internal object Runtime {
@@ -56,6 +54,22 @@ internal object Runtime {
 
     private fun source(): String = """
 function __fail(message) { throw new Error(String(message)); }
+const __delegates = {
+  notNull() {
+    let value;
+    return {
+      getValue(receiver, property) {
+        if (value == null) __fail("Property " + property.name + " should be initialized before get.");
+        return value;
+      },
+      setValue(receiver, property, next) { value=next; }
+    };
+  }
+};
+function __lateinit(value,name) {
+  if (value == null) __fail("lateinit property " + name + " has not been initialized");
+  return value;
+}
 function __check(x, lazy, fallback) { if (!x) __fail(lazy ? lazy() : fallback); }
 function __dynamicBinary(x, name, y) {
   const method = x[name];
@@ -196,6 +210,15 @@ function __iterator(xs) {
     hasNext() { return !(row ??= iterator.next()).done; },
     next() { if (!this.hasNext()) __fail("Iterator exhausted"); const v=row.value; row=null; return v; }
   };
+}
+function __lastIndex(text, search, start=text.length-1, ignoreCase=false) {
+  if (start<0) return -1;
+  return ignoreCase ? text.toLowerCase().lastIndexOf(search.toLowerCase(),start) : text.lastIndexOf(search,start);
+}
+function __region(s,start,t,other,n,ignoreCase=false) {
+  if (start<0 || other<0 || start+n>s.length || other+n>t.length) return false;
+  const a=s.slice(start,start+n),b=t.slice(other,other+n);
+  return ignoreCase ? a.toLowerCase()===b.toLowerCase() : a===b;
 }
 function __index(text, search, start=0, ignoreCase=false) {
   return ignoreCase ? text.toLowerCase().indexOf(search.toLowerCase(),start) : text.indexOf(search,start);
@@ -422,12 +445,24 @@ function __query(op,xs,f) {
   if (count===0 && ["first","last","single"].includes(op)) __fail("No matching element");
   return result;
 }
+function __zip(xs,ys) {
+  const result=[], it=ys[Symbol.iterator]();
+  for (const x of xs) {
+    const y=it.next();
+    if (y.done) break;
+    result.push([x,y.value]);
+  }
+  return result;
+}
+function __fold(xs,value,f) { for (const x of xs) value=f(value,x); return value; }
 function __associate(op,xs,key,value) {
   const result=new __Map();
   for (const x of xs) {
     if (op==="associate") { const pair=key(x); result.set(pair[0],pair[1]); }
     else if (op==="associateWith") result.set(x,key(x));
     else if (op==="mapValues") result.set(x[0],key(x));
+    else if (op==="mapKeys") result.set(key(x),x[1]);
+    else if (op==="filterValues") { if (key(x[1])) result.set(x[0],x[1]); }
     else if (op==="filterKeys") { if (key(x[0])) result.set(x[0],x[1]); }
     else {
       const k=key(x), v=value ? value(x) : x;
@@ -463,7 +498,7 @@ function __compareBy(keys) {
     return 0;
   };
 }
-function __search(xs,key,low=0,end=xs.length,selector) {
+function __search(xs,key,low=0,end=xs.length,selector=x=>x) {
   if (low<0 || low>end || end>xs.length) __fail("Invalid search range");
   let high=end-1;
   while (low<=high) {

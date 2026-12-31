@@ -121,9 +121,9 @@ internal class Classes(private val out: Emitter) {
             val entries = c.declarations.filterIsInstance<IrEnumEntry>()
             for ((ordinal, entry) in entries.withIndex()) {
                 val init = entry.initializerExpression?.expression as? IrEnumConstructorCall ?: out.fail(entry, "Enum constructor")
-                val args = Body(out, null).arguments(init).joinToString()
                 val key = quote(entry.id)
-                out.initialize("$name[$key] = Object.assign(new $name($args), {name: $key, ordinal: $ordinal});")
+                val args = Body(out, null).arguments(init) + listOf(key, ordinal.toString())
+                out.initialize("$name[$key] = new $name(${args.joinToString()});")
             }
             out.initialize("$name.entries = Object.freeze([" + entries.joinToString { "$name[${quote(it.id)}]" } + "]);")
             out.declare("$name.prototype.toString = function() { return this.name; };")
@@ -147,9 +147,10 @@ internal class Classes(private val out: Emitter) {
 }
 
 internal val errorClasses = setOf("kotlin.Exception", "kotlin.Throwable", "kotlin.IllegalStateException",
-    "kotlin.RuntimeException", "kotlin.Error", "kotlin.IndexOutOfBoundsException", "kotlin.IllegalArgumentException", "kotlin.NoSuchElementException")
+    "kotlin.RuntimeException", "kotlin.NumberFormatException", "kotlin.Error", "kotlin.AssertionError", "kotlin.IndexOutOfBoundsException", "kotlin.IllegalArgumentException", "kotlin.NoSuchElementException")
 
-internal fun Body.initialize(c: IrClass): String {
+internal fun Body.initialize(c: IrClass, secondary: Boolean): String {
+    val receiver = if (secondary) out.name(c.thisReceiver!!) else "this"
     val init = mutableListOf<String>()
     // Lambdas in initializers can read earlier properties through the object's
     // global accessor. Publish the receiver after super, before those reads.
@@ -158,14 +159,14 @@ internal fun Body.initialize(c: IrClass): String {
         val outer = c.parent as IrClass
         init.add("const ${out.name(outer.thisReceiver!!)} = this.__outer;")
     }
-    c.thisReceiver?.let { init.add("const ${out.name(it)} = this;") }
+    if (!secondary) c.thisReceiver?.let { init.add("const ${out.name(it)} = this;") }
     for (member in c.declarations) when (member) {
         is IrProperty -> member.backingField?.let { field ->
-            field.initializer?.let { init.add("this.${out.name(field)} = ${expression(it.expression)};") }
+            field.initializer?.let { init.add("$receiver.${out.name(field)} = ${expression(it.expression)};") }
         }
         is IrField -> {
             val value = member.initializer ?: out.fail(member, "Missing delegate initializer")
-            init.add("this.${out.name(member)} = ${expression(value.expression)};")
+            init.add("$receiver.${out.name(member)} = ${expression(value.expression)};")
         }
         is IrAnonymousInitializer -> member.body.statements.forEach { init.add(statement(it)) }
         else -> Unit
@@ -180,13 +181,20 @@ internal fun Body.delegate(e: IrDelegatingConstructorCall): String {
 
 internal fun Body.field(e: IrFieldAccessExpression): String {
     val key = out.name(e.symbol.owner)
-    return e.receiver?.let { "(${expression(it)}).$key" } ?: key
+    val access = e.receiver?.let { "(${expression(it)}).$key" } ?: key
+    if (e is IrGetField) {
+        val property = e.symbol.owner.correspondingPropertySymbol?.owner
+        if (property != null && property.isLateinit)
+            return "__lateinit($access, ${quote(property.id)})"
+    }
+    return access
 }
 
 internal fun Body.singleton(e: IrGetObjectValue): String {
     val c = e.symbol.owner
     return when {
         qualified(c) == "kotlin.Unit" -> "undefined"
+        qualified(c) == "kotlin.properties.Delegates" -> "__delegates"
         c.isExternal && c.inSource() -> out.external(c)
         c.inSource() -> "${out.name(c)}_get()"
         syntaxOwner(qualified(c)) -> "${out.syntaxApi()}.singleton(${quote(c.id)})"

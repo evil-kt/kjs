@@ -10,6 +10,8 @@ internal fun Body.call(e: IrCall): String {
     val target = symbol.implementation()
     val property = target.correspondingPropertySymbol?.owner
     val owner = target.parent as? IrClass
+    // The contract block describes call-site effects and has no runtime body.
+    if (!target.inSource() && qualified(target.parent) == "kotlin.contracts" && target.id == "contract") return "undefined"
     if (qualified(target.parent) == "kotlin.sequences" && target.id == "sequence") {
         val lambda = e.arguments.singleOrNull() as? IrFunctionExpression ?: out.fail(e, "Sequence builder must be a lambda")
         return "__sequence(function* " + Body(out, lambda.function, this, generator = true).function() + ")"
@@ -79,6 +81,7 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         "check", "require" -> "__check($a, $b, ${quote(if (name == "check") "Check failed." else "Failed requirement.")})"
         "checkNotNull", "requireNotNull" -> "__notNull($all)"
         "error" -> "__fail($a)"
+        "TODO" -> "__fail('An operation is not implemented' + ${if (args.isEmpty()) "''" else "': ' + $a"})"
         "let", "with" -> "__let($all)"
         "apply", "also" -> "__also($all)"
         "takeIf" -> "__take($a, $b, true)"
@@ -97,6 +100,7 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         "emptyArray" -> "__markArray([])"
         "to" -> "[$all]"
         "toString" -> "__str($a)"
+        "hashCode" -> "__hash($a)"
         "isFinite" -> "Number.isFinite($a)"
         "<get-code>" -> "($a).charCodeAt(0)"
         "asDynamic", "unsafeCast" -> a
@@ -109,6 +113,9 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         val key = name.removePrefix("<get-").removeSuffix(">")
         return "($a)[${quote(key)}]"
     }
+    if (owner == "kotlin.properties.Delegates" && name == "notNull") return "($a).notNull()"
+    if (owner in setOf("kotlin.properties.ReadOnlyProperty", "kotlin.properties.ReadWriteProperty") &&
+        name in setOf("getValue", "setValue")) return "($a).$name($rest)"
     if (owner == "kotlin.reflect.KClass") return when (name) {
         "<get-simpleName>" -> "(($a).__kotlinName?.split('.').at(-1) ?? null)"
         "<get-qualifiedName>" -> "(($a).__kotlinName ?? null)"
@@ -140,6 +147,8 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         "<get-name>" -> if (owner == "kotlin.Enum") return "($a).name"
         "<get-ordinal>" -> if (owner == "kotlin.Enum") return "($a).ordinal"
     }
+    if ((owner == "kotlin.String" || owner == "kotlin.Comparable") && name == "compareTo")
+        return "__compare($all)"
     if (owner == "kotlin.String" && name == "plus") return "($a + __str($b))"
     if (owner in numeric) {
         val types = e.arguments.map { it?.type?.className() }
