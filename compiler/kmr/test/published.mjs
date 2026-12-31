@@ -7,10 +7,11 @@ import { readdirSync, readFileSync, existsSync, mkdirSync, writeFileSync } from 
 import { resolve, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { strFromU8, unzipSync } from "fflate"
-import { compileKotlin } from "../build/compiler/kjs-kmr.mjs"
+const selfHosted = typeof WebAssembly === "undefined"
+const {compileKotlin} = selfHosted ? await import("../build/bootstrap-js/kjs-kmr.mjs") : await import("../build/compiler/kjs-kmr.mjs")
 
 const home = resolve(process.env.KMR_HOME || resolve(import.meta.dirname, "../../../../kmr"))
-const output = resolve(import.meta.dirname, "../build/verification")
+const output = resolve(import.meta.dirname, selfHosted ? "../build/verification-js" : "../build/verification")
 function locate() {
   if (process.env.KMR_LIBRARY_SOURCES) return resolve(process.env.KMR_LIBRARY_SOURCES)
   const dir = join(home, "build/distributions")

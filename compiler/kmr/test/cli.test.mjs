@@ -7,8 +7,9 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 const root = resolve(import.meta.dirname, "../../..")
-const run = (...args) => spawnSync(process.execPath, args, {cwd: root, env: {PATH: "/nonexistent"}, encoding: "utf8"})
-const kmr = (...args) => run("bin/kjs.mjs", "compile", "--backend=kmr", ...args)
+const selfHosted = typeof WebAssembly === "undefined"
+const run = (...args) => spawnSync(process.execPath, selfHosted ? ["--no-expose-wasm", ...args] : args, {cwd: root, env: {PATH: "/nonexistent"}, encoding: "utf8"})
+const kmr = (...args) => run("bin/kjs.mjs", "compile", selfHosted ? "--backend=kmr-js" : "--backend=kmr", ...args)
 function workspace(t) {
   const path = mkdtempSync(join(tmpdir(), "kjs-kmr-"))
   t.after(() => rmSync(path, {recursive: true, force: true}))

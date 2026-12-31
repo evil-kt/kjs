@@ -31,7 +31,7 @@ if (major<22 || major===22 && minor<14) {
 }
 if (values.offline) process.env.KJS_OFFLINE = "1"
 try {
-  if (values.backend === "kmr") {
+  if (values.backend === "kmr" || values.backend === "kmr-js") {
     const { kmrCommand } = await import("../tool/kmr-backend.mjs")
     await kmrCommand(positionals, values)
   } else if (values.backend || values.out || values.klib || values.main) {
@@ -45,6 +45,7 @@ try {
     console.log("New project: kotlin + es. Omitted platform in kotlin.json: none.")
     console.log("Defaults: app, src/**/*.kt, library, auto runtime (JAVA_HOME, PATH, then managed JRE), ES2015 ESM, declarations on, source maps off")
     console.log("kjs check    Check Kotlin and TypeScript without publishing output.dir")
+    console.log("kjs compile --backend=kmr-js  Run the bootstrapped JS backend without WebAssembly")
     console.log("kjs compile --backend=kmr [root | file.kt ...] [-o file.mjs] [--main]  Experimental Common Kotlin backend")
     console.log("kjs compile  Emit selected modules to cache and configured output.dir")
     console.log("kjs build    Build with Vite when configured, otherwise run compile")

@@ -2,7 +2,8 @@ import { existsSync, globSync, mkdirSync, readFileSync, renameSync, rmSync, stat
 import { dirname, extname, join, resolve } from "node:path"
 
 const local = new URL("./kjs-kmr.mjs", import.meta.url)
-const compiler = existsSync(local) ? local : new URL("../compiler/kmr/build/compiler/kjs-kmr.mjs", import.meta.url)
+const wasm = new URL("../compiler/kmr/build/compiler/kjs-kmr.mjs", import.meta.url)
+const js = new URL("../compiler/kmr/build/bootstrap-js/kjs-kmr.mjs", import.meta.url)
 export const usage = "kjs <compile|check> --backend=kmr [root | file.kt ...] [-o output.mjs] [--klib path ...] [--main]"
 
 function inputs(args) {
@@ -33,7 +34,9 @@ export async function kmrCommand([cmd, ...args], values) {
   if (!paths.length || paths.some(f => !f.endsWith(".kt"))) throw Error("Expected Kotlin sources (.kt)")
   const dest = values.out ?? output
   if (dest && dest !== "-" && extname(dest) !== ".mjs") throw Error("Expected a .mjs output")
-  if (!existsSync(compiler)) throw Error("Build the experimental backend first with npm run build:kmr")
+  const compiler = existsSync(local) ? local : values.backend === "kmr-js" ? js : wasm
+  if (!existsSync(compiler)) throw Error("Build the experimental backend first with npm run " +
+    (compiler === js ? "bootstrap:kmr" : "build:kmr"))
   const {compileKotlin} = await import(compiler)
   const libraries = values.klib ?? [new URL("stdlib-headers.klib", compiler)]
   const code = compileKotlin(name, paths, paths.map(f => readFileSync(f, "utf8")),

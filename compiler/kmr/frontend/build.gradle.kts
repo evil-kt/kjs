@@ -50,7 +50,29 @@ kotlin {
     }
 }
 
-tasks.register<Sync>("jsDependencies") {
+val jsDependencies = tasks.register<Sync>("jsDependencies") {
     from(configurations.named("jsCompileClasspath"))
     into(layout.buildDirectory.dir("jsDependencies"))
+}
+
+val jsApi = tasks.register<Zip>("jsApi") {
+    dependsOn("compileKotlinJs")
+    from(layout.buildDirectory.dir("classes/kotlin/js/main")) {
+        include("default/manifest", "default/linkdata/**/*.knm")
+    }
+    archiveFileName.set("kmr-frontend.klib")
+    destinationDirectory.set(layout.buildDirectory.dir("api"))
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+tasks.register<Sync>("stageJsFrontend") {
+    dependsOn("jsProductionExecutableCompileSync")
+    from(layout.buildDirectory.dir("compileSync/js/main/productionExecutable/kotlin")) {
+        include("*.mjs")
+        into("kmr")
+    }
+    from(jsApi) { into("headers") }
+    from(jsDependencies) { into("libraries") }
+    into(layout.buildDirectory.dir("jsFrontend"))
 }
