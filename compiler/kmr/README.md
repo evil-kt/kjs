@@ -4,12 +4,12 @@
 
 ## 自举范围
 
-`npm run bootstrap:kmr` 构建种子和三代编译器。每一代重编译 `src/commonMain/kotlin` 下的全部后端、原始的 26 份 KMR 解析器源码、KMR 的 `KlibArchive.kt`、`Library.kt` 和 `CommonHeaders.kt`，以及负责导出的 `SupportApi.kt`。这些 Kotlin 源码随 JS 发行包提供。
+`npm run bootstrap:kmr` 构建种子和三代编译器。每一代重编译 `src/commonMain/kotlin` 下的全部后端、KMR 的 615 份解析器和 Raw FIR 源码（含 26 份解析器源码）、KMR 的 `KlibArchive.kt`、`Library.kt` 和 `CommonHeaders.kt`，以及负责导出的 `SupportApi.kt`。这些 Kotlin 源码随 JS 发行包提供。
 
 - 第 0 代由官方 Kotlin 2.5.0 构建，包括 Wasm 种子编译器、独立的 JetBrains Syntax API 适配库和一个供各代使用的 KMR/JS 库。
-- 第 1 代由 Wasm 种子从源码生成 `backend.mjs`、`support.mjs` 和 `parser.mjs`。三个模块分别负责发射 JS、读取 KLIB 和生成标准库声明、解析 Kotlin 源码。`parse.mjs` 通过语法元素 ID、标记索引和 UTF-16 偏移将生成的语法树交给 Raw FIR。
+- 第 1 代由 Wasm 种子从源码生成 `backend.mjs`、`support.mjs` 和 `parser.mjs`。三个模块分别负责发射 JS、读取 KLIB 和生成标准库声明、解析 Kotlin 源码并构建 Raw FIR。`parse.mjs` 通过语法元素 ID、标记索引和 UTF-16 偏移将生成的语法树交给 Raw FIR。
 - 第 2、3 代分别由上一代在 Node.js 下从相同源码重建。验证器关闭 Wasm 和子进程，只允许读取本代目录。三代的编译结果和包内每个文件都须逐字节一致。它还会变更乘法发射、KLIB 平台检查、标准库声明和解析入口，检查生成代码或诊断是否相应变化。
-- `kmr/` 下的 Raw FIR、Resolve、FIR2IR、语法树的数据结构和符号定义仍由官方 Kotlin/JS 构建。解析调用由每代生成的 `parser.mjs` 执行。完整自举还要求从这些 Kotlin 源文件重建前端，并用重建后的编译器再次编译自己。`npm run test:kmr-frontend` 单独检查当前源码编译进度。
+- `parser.mjs` 可独立生成 Raw FIR。源码到 IR 的路径在语法树处连接到 `kmr/` 下由官方 Kotlin/JS 构建的库。这个库仍会从树构建自己的 FIR 对象并运行 Resolve 和 FIR2IR。完整自举还要求从这些 Kotlin 源文件重建前端，并用重建后的编译器再次编译自己。`npm run test:kmr-frontend` 单独检查当前源码编译进度。
 
 ## 使用独立编译器
 
@@ -22,6 +22,13 @@ node --no-expose-wasm rebuild.mjs parser > next-parser.mjs
 cmp parser.mjs next-parser.mjs
 cmp backend.mjs next-backend.mjs
 cmp support.mjs next-support.mjs
+```
+
+含完整 Raw FIR 的发行包还可以直接输出 FIR。
+
+```sh
+echo 'fun answer() = 42' > Answer.kt
+node --no-expose-wasm dump-raw-fir.mjs Answer.kt
 ```
 
 编译普通工程时可使用下方命令。`kjs-kmr-wasm.zip` 也提供相同的命令行，需要支持 Wasm GC 的 Node.js。
@@ -88,6 +95,7 @@ npm run test:kmr-fragments
 npm run bootstrap:kmr
 npm run test:kmr-js
 npm run test:kmr-parser
+npm run test:kmr-raw-fir
 npm run test:kmr-frontend
 ```
 
@@ -95,7 +103,8 @@ npm run test:kmr-frontend
 - `test:kmr-fragments` 从 KMR 的模块清单计算依赖，逐个编译、导入和调用 12 个无需 actual 的发布单元，再合编去重的 29 个文件，重复全部行为检查。可用 `KMR_LIBRARY_SOURCES` 指定 `kmr-sources-*.zip`。输出与摘要保存在 `compiler/kmr/build/verification/`。
 - `test:kmr-js` 核对 KLIB 读取结果、标准库生成、CLI 行为和 12 个发布单元的执行结果，同时逐份对照 Wasm 版与 JS 版生成的程序。
 - `test:kmr-parser` 逐个对照原始 KMR 源码和附加样例在 Wasm 种子与自编译 JS 解析器中的节点索引、类型、范围、子节点和诊断。
-- `test:kmr-frontend` 读取 `kmr-ir-common.zip`，单独验证名称与类标识符、解析器和整个前端。名称模块会执行 `Name`、`ClassId` 和标准库类标识符的行为检查。只提供外部依赖的声明元数据，排除前端自身的 KLIB。报告位于 `compiler/kmr/build/frontend-self/results.json`。`frontend` 代表尚未得到完整 IR，`backend` 代表已通过 IR 验证但发射 JS 失败，`emitted` 代表成功生成 JS，`executed` 代表通过运行检查，`self-compiled` 代表解析器重编译后内容一致，并通过有效、无效输入的基本检查。若本地有 KMR 的 `measureKmr` 报告，还会使用其中的文件列表独立检查 Raw FIR 和 Resolve 两个闭包。任一组失败都会返回非零状态。此检查仍在推进。
+- `test:kmr-raw-fir` 逐文件比较 Raw FIR 的完整遍历输出。JS 子进程只能读取生成的 `parser.mjs` 和单独的 `syntax/` 运行库，父进程负责传入源码并和 Wasm 种子做对照。结果写入 `compiler/kmr/build/raw-fir-comparison.json`。
+- `test:kmr-frontend` 读取 `kmr-ir-common.zip`，单独验证名称与类标识符、解析器和整个前端。名称模块会执行 `Name`、`ClassId` 和标准库类标识符的行为检查。只提供外部依赖的声明元数据，排除前端自身的 KLIB。报告位于 `compiler/kmr/build/frontend-self/results.json`。`frontend` 代表尚未得到完整 IR，`backend` 代表已通过 IR 验证但发射 JS 失败，`emitted` 代表成功生成 JS，`executed` 代表通过运行检查，`self-compiled` 代表解析器重编译后内容一致，并通过有效、无效输入的基本检查。工作树构建自动打包 Raw FIR 和 Resolve 闭包。使用外部文件时，`KMR_IR_SOURCES`、`KMR_RAW_FIR_SOURCES` 和 `KMR_RESOLVE_SOURCES` 分别指定三个同版本源码包。只传 `KMR_IR_SOURCES` 时只自编译解析器子集，发行包没有 Raw FIR 命令行。任一组失败都会返回非零状态。此检查仍在推进。
 - 默认 KJS 测试保持独立。构建原 CLI 后，资源紧张时可使用 `node --test --test-concurrency=1 test/*.test.mjs`。
 
 ## 边界

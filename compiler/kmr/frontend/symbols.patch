@@ -1,3 +1,28 @@
+diff --git a/commonMain/org/jetbrains/kotlin/fir/backend/generators/CallAndReferenceGenerator.kt b/commonMain/org/jetbrains/kotlin/fir/backend/generators/CallAndReferenceGenerator.kt
+index 3694d19..418d54a 100644
+--- a/commonMain/org/jetbrains/kotlin/fir/backend/generators/CallAndReferenceGenerator.kt
++++ b/commonMain/org/jetbrains/kotlin/fir/backend/generators/CallAndReferenceGenerator.kt
+@@ -36,9 +36,11 @@ internal class CallAndReferenceGenerator(private val body: Body) {
+     fun generate(call: FirFunctionCall, function: IrFunction, receiver: IrExpression?,
+                  typeArguments: List<IrType>, result: IrType, origin: IrStatementOrigin?): IrExpression {
+         val info = ReceiverInfo(function.dispatchReceiverParameter != null, function.parameters.any { it.kind == IrParameterKind.ExtensionReceiver })
++        var contextIndex = 0
+         val receivers = function.parameters.map { p ->
+             when (p.kind) {
+                 IrParameterKind.DispatchReceiver -> receiver
++                IrParameterKind.Context -> body.expression(call.contextArguments[contextIndex++])
+                 IrParameterKind.ExtensionReceiver -> if (info.hasDispatchReceiver) body.expression(call.extensionReceiver!!) else receiver
+                 else -> null
+             }
+@@ -70,7 +72,7 @@ internal class CallAndReferenceGenerator(private val body: Body) {
+     ): IrExpression {
+         val function = (call.calleeReference as FirResolvedNamedReference).resolvedSymbol.fir as FirFunction
+         val argumentList = call.argumentList as FirResolvedArgumentList
+-        val contextArgumentCount = 0
++        val contextArgumentCount = call.contextArguments.size
+         val valueParameters = function.valueParameters
+             data class ArgumentInfo(val parameter: FirValueParameter, val expression: IrExpression, val parameterIndex: Int)
+             var needArgumentReordering = false
 diff --git a/commonMain/org/jetbrains/kotlin/fir/resolve/calls/stages/FirArgumentsToParametersMapper.kt b/commonMain/org/jetbrains/kotlin/fir/resolve/calls/stages/FirArgumentsToParametersMapper.kt
 index 1589843..996a549 100644
 --- a/commonMain/org/jetbrains/kotlin/fir/resolve/calls/stages/FirArgumentsToParametersMapper.kt

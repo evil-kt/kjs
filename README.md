@@ -4,7 +4,7 @@
 
 项目目前处于实验阶段，支持 TypeScript 6 和 Kotlin 2.5.0、2.4.21。
 
-`kmr-k2` 分支新增[独立的 Common Kotlin 后端](compiler/kmr/README.md)。用 `npm run bootstrap:kmr` 重编译后端和 KMR 的解析器、KLIB 读取器、标准库声明生成器，再用 `node --no-expose-wasm bin/kjs.mjs compile --backend=kmr-js examples/kmr-esm` 生成 ES 模块。其余 KMR 前端目前随包预编译。默认编译器保持原样。
+`kmr-k2` 分支新增[独立的 Common Kotlin 后端](compiler/kmr/README.md)。用 `npm run bootstrap:kmr` 重编译后端和 KMR 的解析器、Raw FIR、KLIB 读取器和标准库声明生成器，再用 `node --no-expose-wasm bin/kjs.mjs compile --backend=kmr-js examples/kmr-esm` 生成 ES 模块。其余 KMR 前端目前随包预编译。默认编译器保持原样。
 
 0.0.7 支持[插件提供的 FIR 作用域和泛型 JS 导出](docs/binding-plugins.md)。组件库可以保留链式事件、作用域插槽和实例引用的类型。**升级到 0.0.7 时，请同步更新 [IDEA 插件](idea/README.md)至 0.0.7 或更高的兼容版本。**
 

@@ -61,6 +61,14 @@ internal class Classes(private val out: Emitter) {
             members += "static [Symbol.hasInstance](value) { return value != null && value[__$name] === true; }"
             out.declare("const __$name = Symbol();")
         }
+        val iterable = c.superTypes.mapNotNull { it.classOrNull?.owner }.any {
+            qualified(it) in setOf("kotlin.collections.Iterable", "kotlin.collections.Collection",
+                "kotlin.collections.List", "kotlin.collections.MutableList", "kotlin.collections.Set")
+        }
+        if (c.superTypes.any { it.className() in setOf("kotlin.collections.List","kotlin.collections.MutableList") })
+            members += "get __kotlinList() { return true; }"
+        if (iterable && c.kind != ClassKind.INTERFACE)
+            members += "*[Symbol.iterator]() { const it = this.iterator(); while (it.hasNext()) yield it.next(); }"
         fun method(fn: IrSimpleFunction) {
             if (fn.origin == IrDeclarationOrigin.ENUM_CLASS_SPECIAL_MEMBER || fn.isExternal) return
             val key = out.slot(fn)
@@ -73,7 +81,21 @@ internal class Classes(private val out: Emitter) {
             }
             if (fn.body == null && fn.modality == Modality.ABSTRACT) return
             members += key + Body(out, fn).function()
-            for (baseFn in fn.overriddenSymbols.tail()) copies[out.slot(baseFn.owner)] = "$name.prototype.$key"
+            // An abstract override can join slots from several interfaces.
+            // Implement all inherited slots at the first concrete declaration.
+            val visited = mutableSetOf<IrSimpleFunction>()
+            fun inheritSlots(current: IrSimpleFunction) {
+                if (!visited.add(current)) return
+                for (symbol in current.overriddenSymbols) {
+                    val baseKey = out.slot(symbol.owner)
+                    if (baseKey != key) copies[baseKey] = "$name.prototype.$key"
+                    inheritSlots(symbol.owner)
+                }
+            }
+            inheritSlots(fn)
+        }
+        if (c.declarations.any { it is IrConstructor } && c.declarations.none { it is IrConstructor && it.isPrimary }) {
+            members += "constructor(...args) { if (args[0] === __secondary) return args[1].apply(new.target,args[2]); }"
         }
         val public = c.declarations.filterIsInstance<IrSimpleFunction>()
             .filter { it.visibility == Visibilities.Public && !it.name.isSpecial }.groupBy { it.id }
@@ -176,7 +198,13 @@ internal fun Body.initialize(c: IrClass, secondary: Boolean): String {
 
 internal fun Body.delegate(e: IrDelegatingConstructorCall): String {
     val base = qualified(e.symbol.owner.parent)
-    return if (base == "kotlin.Any") "" else arguments(e).joinToString(", ", "super(", ");")
+    if (base == "kotlin.Any") return ""
+    val ctor = e.symbol.owner
+    if (!ctor.isPrimary && ctor.inSource()) {
+        val owner = ctor.parent as IrClass
+        return "super(__secondary, ${out.name(owner)}.${out.name(ctor)}, [${arguments(e).joinToString()}]);"
+    }
+    return arguments(e).joinToString(", ", "super(", ");")
 }
 
 internal fun Body.field(e: IrFieldAccessExpression): String {
@@ -218,6 +246,7 @@ internal fun Body.construct(e: IrConstructorCall): String {
         "kotlin.FloatArray", "kotlin.DoubleArray", "kotlin.BooleanArray", "kotlin.CharArray" ->
             "__primitive(${quote(name)}, $args)"
         "kotlin.Array" -> "__array($args)"
+        "kotlin.text.Regex" -> "__regex($args)"
         "kotlin.text.StringBuilder" -> "__stringBuilder($args)"
         "kotlin.collections.ArrayList", "kotlin.collections.ArrayDeque" ->
             if (args.isEmpty()) "[]" else "((arg) => typeof arg === 'number' ? [] : Array.from(arg))($args)"

@@ -281,3 +281,35 @@ test("local lateinit, primitive delegates and absent enum arguments", async t =>
   `)
   assert.equal(m.result(),"all/explicit/true")
 })
+
+test("context arguments, unbound method references, backing fields and inherited defaults", async t => {
+  const m = await compile(t, `
+    class Scope(val number: Int)
+    context(c: Scope)
+    fun Int.incBy(x: Int) = this + x + c.number
+    context(c: Scope)
+    fun answer() = 1.incBy(1)
+    fun contextual() = with(Scope(40)) { answer() }
+    open class A(val n: Int) {
+        open fun score(text: String, bonus: Int = n + text.length) = bonus
+    }
+    class B : A(40) {
+        override fun score(text: String, bonus: Int) = bonus
+    }
+    fun fromOverride() = B().score("hi")
+    class Box {
+        var n: Int = 0
+            set(value) { field = value + 1 }
+        fun add(x: Int) = n + x
+    }
+    fun applyOp(f: (Box, Int) -> Int): Int {
+        val box = Box()
+        box.n = 39
+        return f(box,2)
+    }
+    fun unbound() = applyOp(Box::add)
+  `)
+  assert.equal(m.contextual(),42)
+  assert.equal(m.fromOverride(),42)
+  assert.equal(m.unbound(),42)
+})

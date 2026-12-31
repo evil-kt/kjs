@@ -53,6 +53,7 @@ internal object Runtime {
     }
 
     private fun source(): String = """
+const __secondary = Symbol("secondary constructor");
 function __fail(message) { throw new Error(String(message)); }
 const __delegates = {
   notNull() {
@@ -211,6 +212,83 @@ function __iterator(xs) {
     next() { if (!this.hasNext()) __fail("Iterator exhausted"); const v=row.value; row=null; return v; }
   };
 }
+function __integral(text,radix=10,bits=32,unsigned=false,nullable=false) {
+  if (radix<2 || radix>36) __fail("Invalid radix: " + radix);
+  const invalid=()=>nullable ? null : __fail("Invalid integer: " + text);
+  const negative = text[0]==="-";
+  if (negative && unsigned) return invalid();
+  let i=(negative || text[0]==="+") ? 1 : 0;
+  if (i===text.length) return invalid();
+  const limit = (1n << BigInt(unsigned ? bits : bits-1)) - (negative ? 0n : 1n);
+  const base=BigInt(radix);
+  let value=0n;
+  for (;i<text.length;i++) {
+    const c=text.charCodeAt(i);
+    const digit = c>=48 && c<=57 ? c-48 : (c|32)>=97 && (c|32)<=122 ? (c|32)-87 : 36;
+    if (digit>=radix) return invalid();
+    value=value*base+BigInt(digit);
+    if (value>limit) return invalid();
+  }
+  if (negative) value=-value;
+  return bits===64 ? value : Number(value);
+}
+function __floating(s) {
+  const clean=s.trim(), n=Number(clean);
+  if (!clean || Number.isNaN(n) && !/^[+-]?NaN$/.test(clean)) __fail("Invalid floating point number: " + s);
+  return n;
+}
+function __regex(pattern) {
+  const mode=/^\(\?([ims]+)\)/.exec(pattern);
+  const source=mode ? pattern.slice(mode[0].length) : pattern;
+  const flags=mode?.[1] ?? "";
+  const rx=new RegExp(source,flags);
+  return {
+    matches(s) { const match=rx.exec(s); return match!==null && match.index===0 && match[0].length===s.length; },
+    findAll(s,from=0) {
+      return __sequence(function*() {
+        const search=new RegExp(source,flags+"g");
+        search.lastIndex=from;
+        for (const match of s.matchAll(search)) yield {value:match[0],groupValues:match.map(x=>x??"")};
+      });
+    }
+  };
+}
+function __removeSurrounding(text,prefix,suffix=prefix) {
+  if (prefix.length+suffix.length>text.length || !text.startsWith(prefix) || !text.endsWith(suffix)) return text;
+  return text.slice(prefix.length,text.length-suffix.length);
+}
+function __replaceFirst(text,old,value,ignoreCase=false) {
+  const i=__index(text,old,0,ignoreCase);
+  return i<0 ? text : text.slice(0,i)+value+text.slice(i+old.length);
+}
+function __listIndex(xs,value,backwards) {
+  const len=__size(xs);
+  for (let i=0;i<len;i++) {
+    const j=backwards?len-i-1:i;
+    if (__eq(__at(xs,j),value)) return j;
+  }
+  return -1;
+}
+function __listIterator(xs,i=0) {
+  if (i<0 || i>__size(xs)) __fail("Index out of bounds: "+i);
+  let last=-1;
+  return {
+    hasNext() { return i<__size(xs); },
+    hasPrevious() { return i>0; },
+    nextIndex() { return i; },
+    previousIndex() { return i-1; },
+    next() { if (!this.hasNext()) __fail("Iterator exhausted"); return __at(xs,last=i++); },
+    previous() { if (!this.hasPrevious()) __fail("Iterator exhausted"); return __at(xs,last=--i); },
+    set(x) { if (last<0) __fail("Iterator has no current element"); __set(xs,last,x); },
+    add(x) { xs.splice(i++,0,x); last=-1; },
+    remove() {
+      if (last<0) __fail("Iterator has no current element");
+      __removeAt(xs,last);
+      if (last<i) i--;
+      last=-1;
+    }
+  };
+}
 function __lastIndex(text, search, start=text.length-1, ignoreCase=false) {
   if (start<0) return -1;
   return ignoreCase ? text.toLowerCase().lastIndexOf(search.toLowerCase(),start) : text.lastIndexOf(search,start);
@@ -287,6 +365,7 @@ function __stringBuilder(capacity=16) {
       this.text += start === undefined ? s : s.slice(start, end);
       return this;
     },
+    clear() { this.text=""; return this; },
     get length() { return this.text.length; },
     toString() { return this.text; }
   };
@@ -298,6 +377,9 @@ function __markArray(items) { __arrays.add(items); return items; }
 // use JS Map/Set fast paths for primitives and identical object references.
 function __key(container, key) {
   if (key === null || typeof key !== "object") return key;
+  // Opaque compiler symbols are identity keys, even when the map also
+  // contains Kotlin data-class keys with value equality.
+  if (!key.__equals && !Array.isArray(key) && !(key instanceof Set) && !(key instanceof Map)) return key;
   const base = container instanceof Map ? Map.prototype : Set.prototype;
   if (base.has.call(container, key)) return key;
   for (const existing of container.keys()) if (__eq(existing, key)) return existing;
@@ -336,17 +418,28 @@ function __remove(map,key) {
   return old;
 }
 function __size(xs) { return xs.size ?? xs.length; }
-function __contains(xs,x) { return xs.has ? xs.has(x) : xs.some(it => __eq(it,x)); }
+function __contains(xs,x) {
+  if (xs.has) return xs.has(x);
+  if (xs.contains) return xs.contains(x);
+  for (const item of xs) if (__eq(item,x)) return true;
+  return false;
+}
 class __AbstractList {
   get length() { return this.size; }
   *[Symbol.iterator]() { for(let i=0;i<this.size;i++) yield this.get(i); }
+}
+function __reverseView(xs) {
+  return new class extends __AbstractList {
+    get size() { return __size(xs); }
+    get(i) { return __at(xs,this.size-1-i); }
+  }();
 }
 function __removeAt(xs,i) {
   if (i<0 || i>=xs.length) __fail("Index out of bounds: "+i);
   return xs.splice(i,1)[0];
 }
 function __at(xs,i) {
-  if (xs instanceof __AbstractList) return xs.get(i);
+  if (xs instanceof __AbstractList || typeof xs.get === "function") return xs.get(i);
   if (i < 0 || i >= xs.length) __fail("Index out of bounds: " + i);
   return xs[i];
 }
@@ -372,7 +465,13 @@ function __pop(xs,last) {
   if (!xs.length) __fail("Empty collection");
   return last ? xs.pop() : xs.shift();
 }
-function __addAll(xs,ys) {
+function __addAll(xs,ys,items) {
+  if (items !== undefined) {
+    if (ys<0 || ys>xs.length) __fail("Index out of bounds: "+ys);
+    const inserted=Array.from(items);
+    xs.splice(ys,0,...inserted);
+    return inserted.length!==0;
+  }
   const n=__size(xs);
   for (const y of xs===ys ? Array.from(ys) : ys) __add(xs,y);
   return __size(xs)!==n;

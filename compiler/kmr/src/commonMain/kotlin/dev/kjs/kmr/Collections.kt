@@ -29,20 +29,28 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
     if (owner == "kotlin.collections" || owner == "kotlin.sequences") {
         return when (name) {
             "listOf", "mutableListOf", "arrayListOf", "emptyList" -> factory
+            "List", "MutableList" -> "((n,f) => Array.from(new Array(n), (_,i) => f(i)))($all)"
+            "sequenceOf" -> "((xs) => __sequence(function*() { yield* xs; }))($factory)"
             "listOfNotNull" -> "$factory.filter(x => x != null)"
             "emptySet", "setOf", "mutableSetOf", "hashSetOf", "linkedSetOf" -> "new __Set($factory)"
-            "emptyMap", "mapOf", "mutableMapOf", "linkedMapOf" -> "new __Map($factory)"
+            "emptyMap", "mapOf", "mutableMapOf", "hashMapOf", "linkedMapOf" -> "new __Map($factory)"
             "buildList", "buildSet", "buildMap" -> {
                 val empty = when (name) { "buildMap" -> "new __Map()"; "buildSet" -> "new __Set()"; else -> "[]" }
                 "__also($empty, ${args.last()})"
             }
-            "component1", "component2" -> "($a)[${if (name == "component1") 0 else 1}]"
+            "component1" -> "__at($a, 0)"
+            "component2" -> "__at($a, 1)"
+            "component3" -> "__at($a, 2)"
+            "component4" -> "__at($a, 3)"
+            "component5" -> "__at($a, 4)"
             "toPair" -> "[...$a]"
             "get" -> "((m,k) => m.has(k) ? m.get(k) : null)($all)"
             "getValue" -> "__value($all)"
             "asSequence" -> "((xs) => __sequence(function*() { yield* xs; }))($a)"
             "generateSequence" -> "__generate($all)"
             "reversed" -> "Array.from($a).reverse()"
+            "asReversed" -> "__reverseView($a)"
+            "isNullOrEmpty" -> "((xs) => xs == null || __size(xs) === 0)($a)"
             "toIntArray", "toByteArray", "toShortArray", "toLongArray",
             "toCharArray", "toBooleanArray", "toFloatArray", "toDoubleArray" ->
                 "__primitive(${quote(call.type.className()!!)}, Array.from($a))"
@@ -103,6 +111,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
     }
     if (owner == "kotlin.text") return when (name) {
         "forEachIndexed" -> "__charEach($all)"
+        "iterator" -> "__iterator(($a).split(''))"
         "buildString" -> "__builder($a)"
         "appendLine" -> "($a).append($b).append('\\n')"
         "replace" -> if (target.parameters.getOrNull(1)?.type?.className() == "kotlin.text.Regex") null
@@ -133,6 +142,18 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
         "isNotEmpty" -> "(($a).length !== 0)"
         "trim" -> if (args.size == 1) "($a).trim()" else null
         "startsWith", "endsWith", "contains" -> "__match(${quote(if (name == "contains") "includes" else name)}, $all)"
+        "removeSurrounding" -> "__removeSurrounding($all)"
+        "replaceFirst" -> "__replaceFirst($all)"
+        "toRegex" -> "__regex($a)"
+        "drop" -> "((s,n)=>n < 0 ? __fail('Negative count') : s.slice(n))($all)"
+        "dropLast" -> "((s,n)=>n < 0 ? __fail('Negative count') : s.slice(0,Math.max(0,s.length-n)))($all)"
+        "toIntOrNull" -> "__integral($a,$b,32,false,true)"
+        "toInt" -> "__integral($a,$b)"
+        "toByte" -> "__integral($a,$b,8)"
+        "toLong" -> "__integral($a,$b,64)"
+        "toULong" -> "__integral($a,$b,64,true)"
+        "toDouble" -> "__floating($a)"
+        "toFloat" -> "Math.fround(__floating($a))"
         "removePrefix" -> "((x,p)=>x.startsWith(p)?x.slice(p.length):x)($all)"
         "substring" -> "($a).substring($rest)"
         "decodeToString" -> "__decode($all)"
@@ -154,6 +175,8 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
     val map = owner.substringAfterLast('.').endsWith("Map")
     return when (name) {
         "coerceAtLeast" -> "Math.max($all)"
+        "indexOf", "lastIndexOf" -> "__listIndex($all, ${name == "lastIndexOf"})"
+        "listIterator" -> "__listIterator($all)"
         "subList", "subSequence" -> "($a).slice($rest)"
         "downTo" -> "__range($a, $b, true, -1)"
         "until" -> "__range($a, $b, false)"
@@ -165,7 +188,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
         "put" -> "__put($all)"
         "removeAt" -> "__removeAt($all)"
         "remove" -> if (map) "__remove($all)" else "__discard($all)"
-        "clear" -> "__clear($a)"
+        "clear" -> if (owner == "kotlin.text.StringBuilder") "($a).clear()" else "__clear($a)"
         "add" -> "__add($all)"
         "addLast" -> "void __add($all)"
         "addAll" -> "__addAll($all)"

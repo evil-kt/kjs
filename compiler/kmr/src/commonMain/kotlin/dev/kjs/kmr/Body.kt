@@ -13,6 +13,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
     private var wrappers = 0
     private var token: String? = null
     private val loops = mutableMapOf<IrLoop, Int>()
+    private val wrappedJumps = mutableSetOf<IrLoop>()
     private fun id(x: Any) = out.name(x)
 
     private fun target(which: IrFunction): Body =
@@ -20,11 +21,33 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
 
     private fun jumpToken(): String = token ?: out.fresh("return").also { token = it }
 
+    // Resolve a default at its declaration site, then bind its receiver and
+    // earlier arguments to the values of this particular override.
+    private fun inheritedDefault(fn: IrSimpleFunction, index: Int, current: IrSimpleFunction): String? {
+        for (symbol in fn.overriddenSymbols) {
+            val base = symbol.owner
+            if (!base.inSource()) continue
+            val value = base.parameters.getOrNull(index)?.defaultValue
+            if (value != null) {
+                val names = base.parameters.take(index).joinToString { id(it) }
+                val values = current.parameters.take(index).joinToString { id(it) }
+                return "(($names) => (${expression(value.expression)}))($values)"
+            }
+            val inherited = inheritedDefault(base, index, current)
+            if (inherited != null) return inherited
+        }
+        return null
+    }
+
     fun function(): String {
         val function = requireNotNull(fn)
         if (function is IrSimpleFunction && function.isSuspend && !generator) out.fail(function, "Suspend function ${function.id} requires coroutine lowering")
         val params = function.parameters.filter { function is IrConstructor || it.kind != IrParameterKind.DispatchReceiver }
         val statements = mutableListOf<String>()
+        if (function is IrConstructor && function.isPrimary &&
+            (function.parent as IrClass).declarations.any { it is IrConstructor && !it.isPrimary }) {
+            statements.add("if (arguments[0] === __secondary) return arguments[1].apply(new.target,arguments[2]);")
+        }
         if (function is IrConstructor && function.isPrimary && (function.parent as IrClass).kind == ClassKind.ENUM_CLASS) {
             // Enum initializers can read name and ordinal.
             statements.add("this.name = arguments[${params.size}];")
@@ -38,8 +61,11 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
                 statements.add("const ${id(outer.thisReceiver!!)} = this.__outer;")
             }
         }
-        for (p in params) {
-            val default = p.defaultValue?.let { expression(it.expression) } ?: if (p.varargElementType != null) "[]" else null
+        for ((index, p) in function.parameters.withIndex()) {
+            if (function !is IrConstructor && p.kind == IrParameterKind.DispatchReceiver) continue
+            val default = p.defaultValue?.let { expression(it.expression) }
+                ?: if (p.varargElementType != null) "[]"
+                else if (function is IrSimpleFunction) inheritedDefault(function, index, function) else null
             if (default != null) statements.add("if (${id(p)} === undefined) ${id(p)} = $default;")
         }
         when (val body = function.body) {
@@ -90,8 +116,14 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         is IrThrow -> "throw ${expression(node.value)};"
         is IrLoop -> loop(node)
         is IrBreakContinue -> {
-            if (loops[node.loop] != wrappers) out.fail(node, "Loop jump across expression boundary")
             when {
+                loops[node.loop] != wrappers -> {
+                    // JS cannot directly break across an IIFE or inline lambda.
+                    // Throw a private token caught only by this loop iteration.
+                    val target = loopBody(node.loop) ?: out.fail(node, "No enclosing loop")
+                    target.wrappedJumps.add(node.loop)
+                    "throw ${id(node.loop)}_${if (node is IrBreak) "stop" else "next"};"
+                }
                 node is IrBreak -> "break ${id(node.loop)};"
                 node.loop is IrDoWhileLoop -> "break ${id(node.loop)}_condition;"
                 else -> "continue ${id(node.loop)};"
@@ -119,7 +151,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             val ctor = fn as? IrConstructor ?: out.fail(node, "Constructor delegation outside constructor")
             val c = ctor.parent as IrClass
             when {
-                !ctor.isPrimary -> "const ${id(c.thisReceiver!!)} = new ${id(c)}(${arguments(node).joinToString()});"
+                !ctor.isPrimary -> "const ${id(c.thisReceiver!!)} = Reflect.construct(${id(c)}, [${arguments(node).joinToString()}], this);"
                 c.isInner -> delegate(node) + "this.__outer = ${id(ctor.dispatchReceiverParameter!!)};"
                 else -> delegate(node)
             }
@@ -129,6 +161,18 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         else -> out.fail(node, "Statement ${node.toString()}")
     }
 
+    private fun loopBody(loop: IrLoop): Body? =
+        if (loop in loops) this else parent?.loopBody(loop)
+
+    private fun guardLoop(label: String, body: String, next: String): String {
+        val error = out.fresh("jump")
+        return "try $body catch ($error) " + block(listOf(
+            "if ($error === ${label}_stop) break $label;",
+            "if ($error === ${label}_next) $next;",
+            "throw $error;"
+        ))
+    }
+
     private fun loop(node: IrLoop): String {
         loops[node] = wrappers
         val label = id(node)
@@ -136,7 +180,10 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             if (node !is IrDoWhileLoop) {
                 val condition = expression(node.condition)
                 val body = block(listOfNotNull(node.body?.let { statement(it) }))
-                return "$label: while ($condition) $body"
+                if (node !in wrappedJumps) return "$label: while ($condition) $body"
+                val guarded = guardLoop(label, block(listOf("if (!($condition)) break $label;", body)), "continue $label")
+                return block(listOf("const ${label}_stop = {}, ${label}_next = {};",
+                    "$label: while (true) ${block(listOf(guarded))}"))
             }
             // Kotlin permits a body local in the trailing condition. Allocate it
             // per iteration and route 'continue' through the condition.
@@ -146,7 +193,11 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
                 if (step is IrVariable) step.initializer?.let { "${id(step)} = ${expression(it)};" } ?: ""
                 else statement(step)
             }
-            scope += "${label}_condition: ${block(body)}"
+            if (node in wrappedJumps) {
+                scope.add("const ${label}_stop = {}, ${label}_next = {};")
+                val guarded = guardLoop(label, block(body), "break ${label}_condition")
+                scope.add("${label}_condition: ${block(listOf(guarded))}")
+            } else scope += "${label}_condition: ${block(body)}"
             scope += "if (!(${expression(node.condition)})) break $label;"
             return "$label: while (true) ${block(scope)}"
         } finally {
@@ -254,8 +305,10 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             "kotlin.Byte", "kotlin.Short", "kotlin.Int" -> "Number.isInteger($x)"
             "kotlin.Float", "kotlin.Double", "kotlin.Number" -> "typeof $x === 'number'"
             in errorClasses -> "$x instanceof Error"
-            "kotlin.collections.List", "kotlin.collections.MutableList", "kotlin.Array" -> "Array.isArray($x)"
-            "kotlin.collections.Map", "kotlin.collections.MutableMap" -> "$x instanceof Map"
+            "kotlin.collections.List", "kotlin.collections.MutableList" ->
+                "(Array.isArray($x) || $x instanceof __AbstractList || $x?.__kotlinList === true)"
+            "kotlin.Array" -> "Array.isArray($x)"
+            "kotlin.collections.Map", "kotlin.collections.MutableMap", "kotlin.collections.LinkedHashMap", "kotlin.collections.HashMap" -> "$x instanceof Map"
             "kotlin.collections.Set", "kotlin.collections.MutableSet" -> "$x instanceof Set"
             else -> when {
                 klass.inSource() -> "$x instanceof ${id(klass)}"

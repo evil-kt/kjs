@@ -6,6 +6,7 @@ val kmr = providers.environmentVariable("KMR_HOME").orNull?.let(::file)
     ?: rootDir.resolve("../../../kmr")
 val sourceArchive = providers.environmentVariable("KMR_IR_SOURCES").orNull?.let(::file)
     ?: kmr.resolve("compiler/ir/build/distributions/kmr-ir-common.zip")
+val rawArchive = providers.environmentVariable("KMR_RAW_FIR_SOURCES").orNull?.let(::file)
 val patches = listOf("stdlib", "symbols", "resolve", "fir2ir").map { file("$it.patch") }
 val operations = objects.newInstance<SourcePatch>()
 abstract class SourcePatch @Inject constructor(private val commands: ExecOperations) {
@@ -94,15 +95,17 @@ val jsApi = tasks.register<Zip>("jsApi") {
 }
 
 tasks.register<Sync>("stageJsFrontend") {
-    inputs.property("layoutVersion", 3)
+    inputs.property("layoutVersion", 4)
     dependsOn("jsProductionExecutableCompileSync")
     from(layout.buildDirectory.dir("compileSync/js/main/productionExecutable/kotlin")) {
         include("*.mjs")
         into("kmr")
     }
-    // The generated parser must use exactly the published grammar sources.
-    from(zipTree(sourceArchive)) {
-        include("commonMain/dev/evilkt/kmr/syntax/**/*.kt", "commonMain/org/jetbrains/kotlin/kmp/**/*.kt",
+    // The raw FIR source archive also contains its complete syntax dependency.
+    // A standalone IR archive can still be used for a parser-only bootstrap.
+    from(zipTree(rawArchive ?: sourceArchive)) {
+        if (rawArchive != null) include("commonMain/**/*.kt")
+        else include("commonMain/dev/evilkt/kmr/syntax/**/*.kt", "commonMain/org/jetbrains/kotlin/kmp/**/*.kt",
             "commonMain/*FlexLexer.kt")
         eachFile { path = "parser/" + path.removePrefix("commonMain/") }
         includeEmptyDirs = false

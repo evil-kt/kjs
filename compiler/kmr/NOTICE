@@ -6,7 +6,7 @@ kmr-ir-common.zip source distribution. KMR includes adapted portions of
 Kotlin 2.5.0, JetBrains syntax API 0.3.376, and kotlinx.collections.immutable
 0.5.2. The accompanying stdlib-headers.klib contains the manifest and
 package metadata of kotlin-stdlib-js 2.5.0. The JS distribution also includes
-the KJS backend sources, KMR parser, archive reader and adapted standard library
+the KJS backend sources, KMR parser and Raw FIR sources, archive reader and adapted standard library
 declaration generator, their compiled modules and dependency metadata.
 
 Copyright JetBrains s.r.o. and Kotlin Programming Language contributors.

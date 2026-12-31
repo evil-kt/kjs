@@ -60,6 +60,12 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
     if (syntaxOwner(owner)) return out.syntaxCall(e, owner, name, args)
     if (isKmrPackage(owner)) return out.libraryCall(e, owner, name, args)
     if (!owner.startsWith("kotlin.") && owner != "kotlin") unsupported()
+    if (owner == "kotlin.math" && name in setOf("min","max")) return "Math.$name($all)"
+    if (owner == "kotlin.Enum" && name == "compareTo") return "__compare(($a).ordinal, ($b).ordinal)"
+    if (owner == "kotlin.ULong" && name == "toLong") return "BigInt.asIntN(64,$a)"
+    if (owner in setOf("kotlin.UInt","kotlin.UShort","kotlin.UByte") && name == "toLong") return "BigInt($a)"
+    if (owner == "kotlin.text.Regex" && name in setOf("matches","findAll")) return "($a).$name($rest)"
+    if (owner == "kotlin.text.MatchResult" && name == "<get-groupValues>") return "($a).groupValues"
     if (owner == "kotlin.internal.ir") return when (name) {
         "EQEQ" -> "__eq($all)"
         "EQEQEQ" -> binary("===")

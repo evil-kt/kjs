@@ -59,6 +59,8 @@ const work = mkdtempSync(join(build,"self-"))
 try {
   const files = join(work,"inputs")
   assemble(files)
+  const hasRawFir = existsSync(join(files,"parser/dev/evilkt/kmr/fir/RawFir.kt"))
+  if (hasRawFir) cpSync(join(import.meta.dirname,"dump-raw-fir.mjs"),join(files,"dump-raw-fir.mjs"))
   const sourceRoot = join(files,"source")
   const sources = list(sourceRoot).filter(file => file.endsWith(".kt"))
   const {compileKotlin} = await import(pathToFileURL(join(seed, "kjs-kmr.mjs")))
@@ -111,6 +113,10 @@ try {
   assert.equal(digest(rebuild(changed)),digest(code),"Rebuilding the original input failed")
   for (const dir of [stage(3),changed]) {
     writeFileSync(join(dir,"Sample.kt"),"fun product(x:Int, y:Int) = x*y\nfun main() = println(product(6,7))")
+    if (hasRawFir) {
+      const fir = isolated(dir,"dump-raw-fir.mjs",["Sample.kt"]).toString()
+      assert.match(fir,/FirNamedFunctionImpl.*product.*phase=RAW_FIR/)
+    }
     const js = isolated(dir,"kjs-kmr-cli.mjs",["Sample.kt","--main"]).toString()
     assert.equal(js.includes("/* mutation */"),dir===changed)
     writeFileSync(join(dir,"sample.mjs"), js)
@@ -176,7 +182,8 @@ try {
   writeFileSync(distribution,packed)
   report.archiveSha256 = digest(packed)
   writeFileSync(join(build,"bootstrap-js.json"),JSON.stringify(report,null,2)+"\n")
-  console.log("Verified",sources.length,"KJS sources,",Object.keys(report.parserSource).length, "parser files, KLIB reader and builtins. FIR and IR remain prebuilt:",distribution)
+  console.log("Verified",sources.length,"KJS sources,",Object.keys(report.parserSource).length,
+    hasRawFir ? "parser and Raw FIR files," : "parser files,", "KLIB reader and builtins.",distribution)
 } finally {
   rmSync(work,{recursive:true,force:true})
 }

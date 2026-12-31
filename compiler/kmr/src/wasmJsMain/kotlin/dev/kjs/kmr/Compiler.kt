@@ -2,6 +2,8 @@
 
 package dev.kjs.kmr
 
+import dev.evilkt.kmr.fir.RawFirBuilder
+import dev.evilkt.kmr.fir.dumpRawFir
 import dev.evilkt.kmr.resolve.Klib
 import kotlin.io.encoding.Base64
 import kotlin.js.*
@@ -21,3 +23,5 @@ fun compileKotlin(module: String, paths: JsArray<JsString>, texts: JsArray<JsStr
 
 @JsExport
 fun observeSyntax(text: String): String = dev.kjs.syntax.syntaxTrace(text)
+@JsExport
+fun observeRawFir(path: String, text: String): String = RawFirBuilder().build(path, text).dumpRawFir()
