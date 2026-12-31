@@ -21,7 +21,7 @@ internal fun Emitter.slot(fn: IrSimpleFunction): String {
 }
 
 private fun IrClass.base() = superTypes.mapNotNull { it.classOrNull?.owner }.firstOrNull {
-    it.kind == ClassKind.CLASS && qualified(it) != "kotlin.Any"
+    it.kind == ClassKind.CLASS && qualified(it) !in setOf("kotlin.Any", "kotlin.Enum")
 }
 
 internal class Classes(private val out: Emitter) {
@@ -43,7 +43,6 @@ internal class Classes(private val out: Emitter) {
         val interfaces = c.superTypes.mapNotNull { it.classOrNull?.owner }.filter { it.kind == ClassKind.INTERFACE && it in owners }
         interfaces.forEach(::emitClass)
         out.file = owners.getValue(c)
-        if (c.isInner) out.fail(c, "Inner class ${c.id}")
         val name = out.name(c)
         val members = mutableListOf<String>()
         val copies = linkedMapOf<String, String>()
@@ -76,12 +75,12 @@ internal class Classes(private val out: Emitter) {
             .filter { it.visibility == Visibilities.Public && !it.name.isSpecial }.groupBy { it.id }
         for (d in c.declarations) when (d) {
             is IrConstructor -> {
-                if (!d.isPrimary) out.fail(d, "Secondary constructor of ${c.id}")
-                members += "constructor" + Body(out, d).function()
+                val label = if (d.isPrimary) "constructor" else "static " + out.name(d)
+                members += label + Body(out, d).function()
             }
             is IrSimpleFunction -> {
                 method(d)
-                if (public[d.id]?.size == 1 && d.body != null && d.id != "constructor" && d.id != out.slot(d)) {
+                if (public[d.id]?.size == 1 && d.body != null && d.origin != IrDeclarationOrigin.ENUM_CLASS_SPECIAL_MEMBER && d.id != "constructor" && d.id != out.slot(d)) {
                     members += "[${quote(d.id)}](...a) { return this.${out.slot(d)}(...a); }"
                 }
             }
@@ -89,6 +88,7 @@ internal class Classes(private val out: Emitter) {
                 d.getter?.let(::method)
                 d.setter?.let(::method)
                 if (d.visibility != Visibilities.Public || d.origin == IrDeclarationOrigin.ENUM_CLASS_SPECIAL_MEMBER) continue
+                if (c.kind == ClassKind.ENUM_CLASS && d.isFakeOverride && d.id in setOf("name", "ordinal")) continue
                 if (!aliases.add(d.id) || d.id == "constructor") continue
                 d.getter?.takeIf { it.parameters.size == 1 }?.let {
                     members += "get [${quote(d.id)}]() { return this.${out.slot(it)}(); }"
@@ -120,6 +120,8 @@ internal class Classes(private val out: Emitter) {
             }
             out.initialize("$name.entries = Object.freeze([" + entries.joinToString { "$name[${quote(it.id)}]" } + "]);")
             out.declare("$name.prototype.toString = function() { return this.name; };")
+            out.declare("$name.values = () => $name.entries.slice();")
+            out.declare("$name.valueOf = key => __notNull($name.entries.find(e => e.name === key));")
         }
         val value = if (c.kind == ClassKind.OBJECT) {
             out.declare("let ${name}_instance;\nfunction ${name}_get() { return ${name}_instance ??= new $name(); }")
@@ -172,6 +174,8 @@ internal fun Body.singleton(e: IrGetObjectValue): String {
 internal fun Body.construct(e: IrConstructorCall): String {
     val c = e.symbol.owner.parent as IrClass
     val args = arguments(e).joinToString()
+    if (c.inSource() && !e.symbol.owner.isPrimary)
+        return "${out.name(c)}.${out.name(e.symbol.owner)}($args)"
     if (c.isExternal && c.inSource()) return "new (${out.external(c)})($args)"
     if (c.inSource()) return "new ${out.name(c)}($args)"
     return when (val name = qualified(c)) {
@@ -179,8 +183,8 @@ internal fun Body.construct(e: IrConstructorCall): String {
         "kotlin.Pair", "kotlin.Triple" -> "[$args]"
         "kotlin.Array" -> "__array($args)"
         "kotlin.collections.ArrayList", "kotlin.collections.ArrayDeque" -> "Array.from($args)".takeIf { args.isNotEmpty() } ?: "[]"
-        "kotlin.collections.LinkedHashSet", "kotlin.collections.HashSet" -> "new Set($args)"
-        "kotlin.collections.LinkedHashMap", "kotlin.collections.HashMap" -> "new Map($args)"
+        "kotlin.collections.LinkedHashSet", "kotlin.collections.HashSet" -> "new __Set($args)"
+        "kotlin.collections.LinkedHashMap", "kotlin.collections.HashMap" -> "new __Map($args)"
         else -> out.fail(e, "Unlinked constructor $name")
     }
 }

@@ -10,6 +10,10 @@ internal fun Body.call(e: IrCall): String {
     val target = symbol.implementation()
     val property = target.correspondingPropertySymbol?.owner
     val owner = target.parent as? IrClass
+    if (qualified(target.parent) == "kotlin.sequences" && target.id == "sequence") {
+        val lambda = e.arguments.singleOrNull() as? IrFunctionExpression ?: out.fail(e, "Sequence builder must be a lambda")
+        return "__sequence(function* " + Body(out, lambda.function, this, generator = true).function() + ")"
+    }
     val args = arguments(e)
     val all = args.joinToString()
     val rest = args.drop(1).joinToString()
@@ -18,7 +22,7 @@ internal fun Body.call(e: IrCall): String {
         return when (target.id) {
             "<get-entries>" -> "$type.entries"
             "values" -> "$type.entries.slice()"
-            "valueOf" -> "__notNull($type[$all])"
+            "valueOf" -> "$type.valueOf($all)"
             else -> out.fail(e, "Enum member ${target.id}")
         }
     }
@@ -79,8 +83,8 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         "takeUnless" -> "__take($a, $b, false)"
         "run" -> if (args.size == 1) "($a)()" else "__let($all)"
         "repeat" -> "__repeat($all)"
-        "arrayOf" -> if (a == "undefined") "[]" else a
-        "emptyArray" -> "[]"
+        "arrayOf" -> "__markArray($a ?? [])"
+        "emptyArray" -> "__markArray([])"
         "to" -> "[$all]"
         "toString" -> "__str($a)"
         "isFinite" -> "Number.isFinite($a)"

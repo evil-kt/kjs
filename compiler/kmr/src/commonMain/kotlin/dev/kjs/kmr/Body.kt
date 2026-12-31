@@ -7,7 +7,7 @@ import org.jetbrains.kotlin.ir.types.*
 
 /** Keep Kotlin return targets distinct from JS expression wrappers. A return
  * crossing a lambda or an expression block carries the current invocation's token. */
-internal class Body(val out: Emitter, private val fn: IrFunction?, private val parent: Body? = null) {
+internal class Body(val out: Emitter, private val fn: IrFunction?, private val parent: Body? = null, val generator: Boolean = false) {
     private var wrappers = 0
     private var token: String? = null
     private val loops = mutableMapOf<IrLoop, Int>()
@@ -20,10 +20,17 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
 
     fun function(): String {
         val function = requireNotNull(fn)
-        if (function is IrSimpleFunction && function.isSuspend) out.fail(function, "Suspend function ${function.id} requires coroutine lowering")
-        val params = function.parameters.filter { it.kind != IrParameterKind.DispatchReceiver }
+        if (function is IrSimpleFunction && function.isSuspend && !generator) out.fail(function, "Suspend function ${function.id} requires coroutine lowering")
+        val params = function.parameters.filter { function is IrConstructor || it.kind != IrParameterKind.DispatchReceiver }
         val statements = mutableListOf<String>()
-        function.dispatchReceiverParameter?.let { statements.add("const ${id(it)} = this;") }
+        if (function !is IrConstructor) function.dispatchReceiverParameter?.let { dispatch ->
+            statements.add("const ${id(dispatch)} = this;")
+            val inner = function.parent as? IrClass
+            if (inner?.isInner == true) {
+                val outer = inner.parent as IrClass
+                statements.add("const ${id(outer.thisReceiver!!)} = this.__outer;")
+            }
+        }
         for (p in params) {
             val default = p.defaultValue?.let { expression(it.expression) } ?: if (p.varargElementType != null) "[]" else null
             if (default != null) statements.add("if (${id(p)} === undefined) ${id(p)} = $default;")
@@ -33,6 +40,8 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             is IrExpressionBody -> statements.add("return ${expression(body.expression)};")
             else -> out.fail(function, "Missing body for ${function.id}")
         }
+        if (function is IrConstructor && !function.isPrimary)
+            statements += "return ${id((function.parent as IrClass).thisReceiver!!)};"
         val code = token?.let { t ->
             block(listOf("const $t = {};", "try ${block(statements)} catch (e) { if (e === $t) return e.value; throw e; }"))
         } ?: block(statements)
@@ -99,7 +108,15 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
         is IrTypeOperatorCall -> if (node.operator == IrTypeOperator.IMPLICIT_COERCION_TO_UNIT)
             statement(node.argument) + (if (result) "\nreturn;" else "") else output(node, result)
         is IrInstanceInitializerCall -> initialize(node.classSymbol.owner)
-        is IrDelegatingConstructorCall -> delegate(node)
+        is IrDelegatingConstructorCall -> {
+            val ctor = fn as? IrConstructor ?: out.fail(node, "Constructor delegation outside constructor")
+            val c = ctor.parent as IrClass
+            when {
+                !ctor.isPrimary -> "const ${id(c.thisReceiver!!)} = new ${id(c)}(${arguments(node).joinToString()});"
+                c.isInner -> delegate(node) + "this.__outer = ${id(ctor.dispatchReceiverParameter!!)};"
+                else -> delegate(node)
+            }
+        }
         is IrEnumConstructorCall -> if (fn is IrConstructor) "" else output(node, result)
         is IrExpression -> output(node, result)
         else -> out.fail(node, "Statement ${node::class.simpleName}")
@@ -149,7 +166,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
     fun arguments(call: IrFunctionAccessExpression): List<String> =
         call.arguments.map { it?.let(::expression) ?: "undefined" }
 
-    private fun typeTest(type: IrType, x: String): String {
+    fun typeTest(type: IrType, x: String): String {
         val klass = type.classOrNull?.owner ?: return "$x != null"
         val test = when (qualified(klass)) {
             "kotlin.Any" -> "$x != null"
@@ -158,7 +175,7 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             "kotlin.Long" -> "typeof $x === 'bigint'"
             "kotlin.Byte", "kotlin.Short", "kotlin.Int" -> "Number.isInteger($x)"
             "kotlin.Float", "kotlin.Double", "kotlin.Number" -> "typeof $x === 'number'"
-            "kotlin.Throwable", "kotlin.Exception" -> "$x instanceof Error"
+            in errorClasses -> "$x instanceof Error"
             "kotlin.collections.List", "kotlin.collections.MutableList", "kotlin.Array" -> "Array.isArray($x)"
             "kotlin.collections.Map", "kotlin.collections.MutableMap" -> "$x instanceof Map"
             "kotlin.collections.Set", "kotlin.collections.MutableSet" -> "$x instanceof Set"
@@ -178,7 +195,14 @@ internal class Body(val out: Emitter, private val fn: IrFunction?, private val p
             IrTypeOperator.IMPLICIT_COERCION_TO_UNIT -> "void ($arg)"
             IrTypeOperator.IMPLICIT_NOTNULL -> "__notNull($arg)"
             IrTypeOperator.IMPLICIT_CAST, IrTypeOperator.IMPLICIT_INTEGER_COERCION, IrTypeOperator.REINTERPRET_CAST,
-            IrTypeOperator.IMPLICIT_DYNAMIC_CAST, IrTypeOperator.SAM_CONVERSION -> arg
+            IrTypeOperator.IMPLICIT_DYNAMIC_CAST -> arg
+            IrTypeOperator.SAM_CONVERSION -> {
+                val c = e.typeOperand.classOrNull?.owner ?: out.fail(e, "Unknown SAM type")
+                val method = c.declarations.filterIsInstance<IrSimpleFunction>().singleOrNull {
+                    !it.isFakeOverride && it.body == null
+                } ?: out.fail(e, "Unknown SAM method in ${c.id}")
+                "__sam(${id(c)}, ${quote(out.slot(method))}, $arg)"
+            }
         }
     }
 }

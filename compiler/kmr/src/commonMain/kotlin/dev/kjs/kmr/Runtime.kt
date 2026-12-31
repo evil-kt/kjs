@@ -1,8 +1,5 @@
 package dev.kjs.kmr
 
-import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
-import org.jetbrains.kotlin.ir.expressions.IrCall
-
 /** Runtime operations emitted with the module. They are independent of the
  * Wasm compiler and do not require a Kotlin installation on the JS host. */
 internal class Runtime {
@@ -20,6 +17,8 @@ function __int(x) { return x > 2147483647 ? 2147483647 : x < -2147483648 ? -2147
 function __compare(a, b) { return a === b ? 0 : a == null ? -1 : b == null ? 1 : a < b ? -1 : 1; }
 function __str(x) {
   if (x === undefined) return "kotlin.Unit";
+  if (x instanceof Map) return "{" + Array.from(x, ([k,v])=>__str(k)+"="+__str(v)).join(", ") + "}";
+  if (x instanceof Set) return __str(Array.from(x));
   if (Array.isArray(x)) return "[" + x.map(__str).join(", ") + "]";
   return String(x);
 }
@@ -27,6 +26,11 @@ function __eq(a, b) {
   if (a === b) return true;
   if (a == null || b == null) return false;
   if (a.__equals) return a.__equals(b);
+  if (__arrays.has(a) || __arrays.has(b)) return false;
+  if (a instanceof Map && b instanceof Map)
+    return a.size===b.size && Array.from(a).every(([k,v])=>b.has(k) && __eq(v,b.get(k)));
+  if (a instanceof Set && b instanceof Set)
+    return a.size===b.size && Array.from(a).every(v=>b.has(v));
   return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v,i) => __eq(v,b[i]));
 }
 function __hash(x) {
@@ -35,13 +39,15 @@ function __hash(x) {
   if (typeof x === "number") return x | 0;
   if (typeof x === "boolean") return x ? 1231 : 1237;
   if (typeof x === "bigint") return Number(BigInt.asIntN(32, x ^ (x >> 32n)));
+  if (x instanceof Map) return Array.from(x).reduce((h,[k,v])=>(h+(__hash(k)^__hash(v)))|0,0);
+  if (x instanceof Set) return Array.from(x).reduce((h,v)=>(h+__hash(v))|0,0);
   if (Array.isArray(x)) return x.reduce((h, v) => (Math.imul(h, 31) + __hash(v))|0, 1);
   const s=String(x);
   let h=0;
   for (let i=0; i<s.length; i++) h=(Math.imul(h,31) + s.charCodeAt(i))|0;
   return h;
 }
-function __array(size, init) { return Array.from(new Array(size), (_, i) => init(i)); }
+function __array(size, init) { return __markArray(Array.from(new Array(size), (_, i) => init(i))); }
 function __range(first, end, inclusive) {
   const last = inclusive ? end : end - 1;
   return { first, last, *[Symbol.iterator]() { for (let i=first; i<=last; i++) yield i; } };
@@ -54,28 +60,223 @@ function __iterator(xs) {
     next() { if (!this.hasNext()) __fail("Iterator exhausted"); const v=row.value; row=null; return v; }
   };
 }
-""".trimIndent()
+function __match(op, value, other, ignoreCase = false) {
+  return ignoreCase ? value.toLowerCase()[op](other.toLowerCase()) : value[op](other);
 }
+function __after(s, delimiter, fallback = s) {
+  const i=s.lastIndexOf(delimiter);
+  return i < 0 ? fallback : s.substring(i+delimiter.length);
+}
+function __builder(build) {
+  const target = {
+    text:"",
+    append(value, start, end) {
+      const s = __str(value);
+      this.text += start === undefined ? s : s.slice(start, end);
+      return this;
+    },
+    toString() { return this.text; }
+  };
+  build(target);
+  return target.text;
+}
+const __arrays = new WeakSet();
+function __markArray(items) { __arrays.add(items); return items; }
 
-internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: String, name: String,
-                             args: List<String>): String? {
-    val a = args.getOrNull(0) ?: "undefined"
-    val b = args.getOrNull(1) ?: "undefined"
-    val rest = args.drop(1).joinToString()
-    return when (name) {
-        "<get-size>" -> "($a).length"
-        "iterator" -> "__iterator($a)"
-        "hasNext", "next" -> "($a).$name()"
-        "until" -> "__range($a, $b, false)"
-        "contains" -> if (owner == "kotlin.ranges.IntRange") "((r,x)=>r.first<=x&&x<=r.last)($a, $b)" else "($a).includes($b)"
-        "get" -> "($a)[$b]"
-        "set" -> "(($a)[$b] = ${args[2]})"
-        "emptyList" -> "[]"
-        "listOf", "mutableListOf", "arrayListOf" -> if (target.parameters.firstOrNull()?.varargElementType == null)
-            "[${args.joinToString()}]" else "($a ?? [])"
-        "map", "filter", "forEach" -> "Array.from($a).$name($b)"
-        "isEmpty" -> "(($a).length === 0)"
-        "isNotEmpty" -> "(($a).length !== 0)"
-        else -> null
+// Kotlin data-class keys have structural equality. Keep insertion order and
+// use JS Map/Set fast paths for primitives and identical object references.
+function __key(container, key) {
+  if (key === null || typeof key !== "object") return key;
+  const base = container instanceof Map ? Map.prototype : Set.prototype;
+  if (base.has.call(container, key)) return key;
+  for (const existing of container.keys()) if (__eq(existing, key)) return existing;
+  return key;
+}
+class __Map extends Map {
+  has(k) { return super.has(__key(this, k)); }
+  get(k) { return super.get(__key(this, k)); }
+  set(k, v) { return super.set(__key(this, k), v); }
+  delete(k) { return super.delete(__key(this, k)); }
+}
+class __Set extends Set {
+  has(k) { return super.has(__key(this, k)); }
+  add(k) { return super.add(__key(this, k)); }
+  delete(k) { return super.delete(__key(this, k)); }
+}
+function __value(map, key) {
+  if (!map.has(key)) __fail("Missing key: " + __str(key));
+  return map.get(key);
+}
+function __getOrPut(map, key, produce) {
+  const present = map.get(key);
+  if (present != null) return present;
+  const value = produce();
+  map.set(key, value);
+  return value;
+}
+function __put(map,key,value) {
+  const old=map.has(key) ? map.get(key) : null;
+  map.set(key,value);
+  return old;
+}
+function __remove(map,key) {
+  const old=map.has(key) ? map.get(key) : null;
+  map.delete(key);
+  return old;
+}
+function __size(xs) { return xs.size ?? xs.length; }
+function __contains(xs,x) { return xs.has ? xs.has(x) : xs.some(it => __eq(it,x)); }
+function __at(xs,i) {
+  if (i < 0 || i >= xs.length) __fail("Index out of bounds: " + i);
+  return xs[i];
+}
+function __set(xs,i,x) {
+  const old=__at(xs,i);
+  xs[i]=x;
+  return old;
+}
+function __discard(xs,x) {
+  if (xs.delete) return xs.delete(x);
+  const i=xs.findIndex(it=>__eq(x,it));
+  if (i < 0) return false;
+  xs.splice(i,1);
+  return true;
+}
+function __add(xs,x) {
+  if (xs.add) { const size=xs.size; xs.add(x); return xs.size !== size; }
+  xs.push(x);
+  return true;
+}
+function __clear(xs) { if (xs.clear) xs.clear(); else xs.length=0; }
+function __pop(xs,last) {
+  if (!xs.length) __fail("Empty collection");
+  return last ? xs.pop() : xs.shift();
+}
+function __addAll(xs,ys) {
+  const n=__size(xs);
+  for (const y of xs===ys ? Array.from(ys) : ys) __add(xs,y);
+  return __size(xs)!==n;
+}
+function __collect(xs, target) { __addAll(target,xs); return target; }
+function __minus(xs,ys,many,set) {
+  const removed = many ? new __Set(ys) : null;
+  const result=[];
+  let found=false;
+  for (const x of xs) {
+    if (many ? removed.has(x) : (!found || set) && __eq(x,ys)) { found=true; continue; }
+    result.push(x);
+  }
+  return result;
+}
+function __each(xs, f, indexed=false) {
+  let i=0;
+  for (const x of xs) { if (indexed) f(i++,x); else f(x); }
+}
+function __sequence(block) {
+  return { [Symbol.iterator]() { return block({}); } };
+}
+function __lazy(op,xs,f) {
+  return __sequence(function*() {
+    const seen=op.startsWith("distinct") ? new __Set() : null;
+    let index=0;
+    for (const x of xs) {
+      switch (op) {
+        case "map": yield f(x); break;
+        case "mapIndexed": yield f(index,x); break;
+        case "mapNotNull": { const v=f(x); if (v!=null) yield v; break; }
+        case "flatMap": yield* f(x); break;
+        case "flatMapIndexed": yield* f(index,x); break;
+        case "flatten": yield* x; break;
+        case "filter": if (f(x)) yield x; break;
+        case "filterNot": if (!f(x)) yield x; break;
+        case "withIndex": yield [index,x]; break;
+        case "distinct": case "distinctBy": {
+          const key=op==="distinct" ? x : f(x);
+          if (!seen.has(key)) { seen.add(key); yield x; }
+          break;
+        }
+        default: __fail("Unknown sequence operation: " + op);
+      }
+      index++;
     }
+  });
+}
+function __transform(op,xs,f) {
+  if (op==="onEach") { __each(xs,f); return xs; }
+  return Array.from(__lazy(op,xs,f));
+}
+function __query(op,xs,f) {
+  let count=0, result=null;
+  for (const x of xs) {
+    if (op==="firstNotNullOfOrNull") { const value=f(x); if (value!=null) return value; continue; }
+    if (f && !f(x)) { if (op==="all") return false; continue; }
+    if (op==="any") return true;
+    if (op==="none") return false;
+    if (op==="first" || op==="firstOrNull" || op==="find") return x;
+    if (++count>1) {
+      if (op==="singleOrNull") return null;
+      if (op==="single") __fail("More than one element");
+    }
+    result=x;
+  }
+  if (op==="all" || op==="none") return true;
+  if (op==="any") return false;
+  if (op==="count") return count;
+  if (count===0 && ["first","last","single"].includes(op)) __fail("No matching element");
+  return result;
+}
+function __associate(op,xs,key,value) {
+  const result=new __Map();
+  for (const x of xs) {
+    if (op==="associate") { const pair=key(x); result.set(pair[0],pair[1]); }
+    else if (op==="associateWith") result.set(x,key(x));
+    else if (op==="mapValues") result.set(x[0],key(x));
+    else if (op==="filterKeys") { if (key(x[0])) result.set(x[0],x[1]); }
+    else {
+      const k=key(x), v=value ? value(x) : x;
+      if (op==="groupBy") __getOrPut(result,k,()=>[]).push(v);
+      else result.set(k,v);
+    }
+  }
+  return result;
+}
+function __join(xs,sep=", ",prefix="",postfix="",limit=-1,truncated="...",transform=null) {
+  const parts=[];
+  for (const x of xs) {
+    if (limit>=0 && parts.length>=limit) { parts.push(truncated); break; }
+    parts.push(__str(transform ? transform(x) : x));
+  }
+  return prefix+parts.join(sep)+postfix;
+}
+function __slice(xs,n,drop) {
+  if (n<0) __fail("Negative count");
+  const a=Array.from(xs);
+  return a.slice(0,drop ? Math.max(0,a.length-n) : n);
+}
+function __sortBy(xs,key,direction) {
+  return Array.from(xs).sort((a,b)=>direction*__compare(key(a),key(b)));
+}
+function __compareBy(keys) {
+  return (a,b) => {
+    for (const f of keys) { const cmp=__compare(f(a),f(b)); if (cmp) return cmp; }
+    return 0;
+  };
+}
+function __search(xs,key,low=0,end=xs.length,selector) {
+  if (low<0 || low>end || end>xs.length) __fail("Invalid search range");
+  let high=end-1;
+  while (low<=high) {
+    const mid=(low+high)>>>1, cmp=__compare(selector(xs[mid]),key);
+    if (cmp<0) low=mid+1;
+    else if (cmp>0) high=mid-1;
+    else return mid;
+  }
+  return -low-1;
+}
+function __sam(type,slot,fn) {
+  const result=Object.create(type.prototype);
+  result[slot]=fn;
+  return result;
+}
+""".trimIndent()
 }

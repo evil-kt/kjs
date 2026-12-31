@@ -1,0 +1,139 @@
+package dev.kjs.kmr
+
+import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
+import org.jetbrains.kotlin.ir.expressions.IrCall
+import org.jetbrains.kotlin.ir.types.*
+
+/**
+ * Selected JS operations for the Kotlin collection declarations supplied by
+ * KMR. Resolve the overload from the bound declaration, not JS argument shapes.
+ */
+internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: String, name: String,
+                             args: List<String>): String? {
+    val a = args.getOrNull(0) ?: "undefined"
+    val b = args.getOrNull(1) ?: "undefined"
+    val c = args.getOrNull(2) ?: "undefined"
+    val all = args.joinToString()
+    val rest = args.drop(1).joinToString()
+    val output = call.type.className()
+    val receiver = target.parameters.firstOrNull()?.type?.className()
+    val multi = target.parameters.lastOrNull()?.name?.asString() in setOf("elements", "map", "pairs")
+    val factory = if (target.parameters.isEmpty()) "[]" else if (target.parameters.first().varargElementType != null)
+        "($a ?? [])" else "[$all]"
+    fun array(expr: String) = when (output) {
+        "kotlin.collections.Set", "kotlin.collections.MutableSet" -> "new __Set($expr)"
+        "kotlin.collections.Map", "kotlin.collections.MutableMap" -> "new __Map($expr)"
+        else -> expr
+    }
+    if (owner == "kotlin.collections" || owner == "kotlin.sequences") {
+        return when (name) {
+            "listOf", "mutableListOf", "arrayListOf", "emptyList" -> factory
+            "listOfNotNull" -> "$factory.filter(x => x != null)"
+            "emptySet", "setOf", "mutableSetOf", "hashSetOf", "linkedSetOf" -> "new __Set($factory)"
+            "emptyMap", "mapOf", "mutableMapOf", "linkedMapOf" -> "new __Map($factory)"
+            "buildList", "buildSet", "buildMap" -> {
+                val empty = when (name) { "buildMap" -> "new __Map()"; "buildSet" -> "new __Set()"; else -> "[]" }
+                "__also($empty, ${args.last()})"
+            }
+            "component1", "component2" -> "($a)[${if (name == "component1") 0 else 1}]"
+            "toPair" -> "[...$a]"
+            "getValue" -> "__value($all)"
+            "getOrPut" -> "__getOrPut($all)"
+            "getOrNull" -> "((xs,i)=> i >= 0 && i < xs.length ? xs[i] : null)($all)"
+            "set" -> "void ($a).set($rest)"
+            "contains" -> "__contains($all)"
+            "iterator" -> "__iterator($a)"
+            "<get-indices>" -> "__range(0, ($a).length, false)"
+            "<get-lastIndex>" -> "(($a).length - 1)"
+            "toList", "toMutableList", "asList" -> "Array.from($a)"
+            "toTypedArray" -> "__markArray(Array.from($a))"
+            "toSet", "toMutableSet" -> "new __Set($a)"
+            "toMap", "toMutableMap" -> "new __Map($a)"
+            "toCollection" -> "__collect($a, $b)"
+            "plus" -> array("([...$a, ${if (multi) "..." else ""}$b])")
+            "minus" -> array("__minus($all, $multi, ${receiver?.endsWith("Set") == true})")
+            "plusAssign" -> if (multi) "void __addAll($all)" else "void __add($all)"
+            "isEmpty" -> "(__size($a) === 0)"
+            "isNotEmpty" -> "(__size($a) !== 0)"
+            "orEmpty" -> "($a ?? ${array("[]")})"
+            "ifEmpty" -> "((xs,f) => __size(xs) ? xs : f())($all)"
+            "forEach" -> "__each($all)"
+            "forEachIndexed" -> "__each($all, true)"
+            "map", "mapNotNull", "mapIndexed", "filter", "filterNot", "flatMap", "flatMapIndexed", "onEach",
+            "distinct", "distinctBy", "flatten", "withIndex" ->
+                if (owner == "kotlin.sequences") "__lazy(${quote(name)}, $a, $b)"
+                else "__transform(${quote(name)}, $a, $b)"
+            "mapTo", "filterTo" -> "__collect(__transform(${quote(name.removeSuffix("To"))}, $a, $c), $b)"
+            "filterIsInstance" -> {
+                val t = call.typeArguments.firstOrNull() ?: out.fail(call, "Missing reified collection type")
+                val f = if (owner == "kotlin.sequences") "__lazy" else "__transform"
+                "$f('filter', $a, x => ${typeTest(t, "x")})"
+            }
+            "all", "none", "any", "count", "first", "firstOrNull", "last", "lastOrNull",
+            "find", "single", "singleOrNull", "firstNotNullOfOrNull" -> "__query(${quote(name)}, $a, $b)"
+            "associate", "associateBy", "associateWith", "groupBy", "mapValues", "filterKeys" ->
+                "__associate(${quote(name)}, $all)"
+            "joinToString" -> "__join($all)"
+            "take", "dropLast" -> "__slice($all, ${name == "dropLast"})"
+            "sorted" -> "Array.from($a).sort(__compare)"
+            "sortedBy", "sortedByDescending" -> "__sortBy($all, ${if (name == "sortedBy") 1 else -1})"
+            "sortedWith" -> "Array.from($a).sort($b)"
+            "binarySearchBy" -> "__search($all)"
+            "sum" -> "Array.from($a).reduce((a,x) => a + x, 0)"
+            else -> null
+        }
+    }
+    if (owner == "kotlin.text") return when (name) {
+        "buildString" -> "__builder($a)"
+        "isBlank" -> "(($a).trim().length === 0)"
+        "isNotBlank" -> "(($a).trim().length !== 0)"
+        "isNullOrBlank" -> "(!($a)?.trim())"
+        "isEmpty" -> "(($a).length === 0)"
+        "isNotEmpty" -> "(($a).length !== 0)"
+        "trim" -> if (args.size == 1) "($a).trim()" else null
+        "startsWith", "endsWith", "contains" -> "__match(${quote(if (name == "contains") "includes" else name)}, $all)"
+        "removePrefix" -> "((x,p)=>x.startsWith(p)?x.slice(p.length):x)($all)"
+        "substring" -> "($a).substring($rest)"
+        "substringAfterLast" -> "__after($all)"
+        "uppercase" -> "($a).toUpperCase()"
+        "lowercase" -> "($a).toLowerCase()"
+        "toCharArray" -> "__markArray(($a).split(''))"
+        "concatToString" -> "($a).join('')"
+        "orEmpty" -> "($a ?? '')"
+        "ifBlank", "ifEmpty" -> "((x,f) => ${if (name == "ifBlank") "x.trim()" else "x"} ? x : f())($all)"
+        "take" -> "($a).slice(0, $b)"
+        else -> null
+    }
+    val map = owner.substringAfterLast('.').endsWith("Map")
+    return when (name) {
+        "until" -> "__range($a, $b, false)"
+        "append" -> if (owner == "kotlin.text.StringBuilder") "($a).append($rest)" else null
+        "compareBy" -> "__compareBy($a)"
+        "yield" -> if (owner == "kotlin.sequences.SequenceScope" && generator) "(yield $b)" else null
+        "get" -> if (map) "((m,k) => m.has(k) ? m.get(k) : null)($all)" else "__at($all)"
+        "set" -> if (map) "void ($a).set($rest)" else "__set($all)"
+        "put" -> "__put($all)"
+        "remove" -> if (map) "__remove($all)" else "__discard($all)"
+        "clear" -> "__clear($a)"
+        "add" -> "__add($all)"
+        "addLast" -> "void __add($all)"
+        "addAll" -> "__addAll($all)"
+        "removeFirst", "removeLast" -> "__pop($a, ${name == "removeLast"})"
+        "last", "first" -> "__query(${quote(name)}, $a)"
+        "contains", "containsKey" -> if (owner == "kotlin.ranges.IntRange")
+            "((r,x)=>r.first<=x&&x<=r.last)($a, $b)" else "__contains($all)"
+        "containsAll" -> "((xs,ys)=>Array.from(ys).every(y=>__contains(xs,y)))($all)"
+        "iterator" -> "__iterator($a)"
+        "hasNext", "next" -> "($a).$name()"
+        "<get-size>" -> "__size($a)"
+        "<get-keys>" -> "new __Set(($a).keys())"
+        "<get-entries>" -> "new __Set(($a).entries())"
+        "<get-values>" -> "Array.from(($a).values())"
+        "component1", "<get-index>", "<get-first>", "<get-key>" -> "($a)[0]"
+        "component2", "<get-second>", "<get-value>" -> "($a)[1]"
+        "component3", "<get-third>" -> "($a)[2]"
+        "isEmpty" -> "(__size($a) === 0)"
+        "isNotEmpty" -> "(__size($a) !== 0)"
+        else -> null
+    }
+}

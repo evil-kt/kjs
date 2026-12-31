@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
-const root = resolve(import.meta.dirname, "..")
+const root = resolve(import.meta.dirname, "../../..")
 const run = (...args) => spawnSync(process.execPath, args, {cwd: root, env: {PATH: "/nonexistent"}, encoding: "utf8"})
 const kmr = (...args) => run("bin/kjs.mjs", "compile", "--backend=kmr", ...args)
 function workspace(t) {
