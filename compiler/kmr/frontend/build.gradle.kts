@@ -7,7 +7,15 @@ val kmr = providers.environmentVariable("KMR_HOME").orNull?.let(::file)
 val sourceArchive = providers.environmentVariable("KMR_IR_SOURCES").orNull?.let(::file)
     ?: kmr.resolve("compiler/ir/build/distributions/kmr-ir-common.zip")
 val unpackFrontend = tasks.register<Sync>("unpackFrontend") {
-    from(zipTree(sourceArchive)) { include("commonMain/**/*.kt") }
+    inputs.property("portablePluginKey", 1)
+    from(zipTree(sourceArchive)) {
+        include("commonMain/**/*.kt")
+        // Kotlin/JS cannot reflect qualified class names. This convenience
+        // constructor only concerns JVM plugin keys, not serialized plugin ids.
+        filesMatching("**/IrDeclarationOrigin.kt") {
+            filter { line -> line.replace("pluginKey::class.qualifiedName!!", "requireNotNull(pluginKey::class.simpleName)") }
+        }
+    }
     into(layout.buildDirectory.dir("sources"))
 }
 
@@ -15,6 +23,11 @@ kotlin {
     compilerOptions.freeCompilerArgs.add("-Xcollection-literals")
     jvmToolchain(21)
     jvm()
+    js {
+        nodejs()
+        useEsModules()
+        binaries.executable()
+    }
     wasmJs { nodejs() }
     sourceSets {
         commonMain {
@@ -35,4 +48,9 @@ kotlin {
             languageSettings.optIn("kotlin.contracts.ExperimentalContracts")
         }
     }
+}
+
+tasks.register<Sync>("jsDependencies") {
+    from(configurations.named("jsCompileClasspath"))
+    into(layout.buildDirectory.dir("jsDependencies"))
 }
