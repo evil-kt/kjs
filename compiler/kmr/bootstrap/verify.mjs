@@ -4,7 +4,8 @@ import { createHash } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { strFromU8, unzipSync, zipSync } from "fflate"
+import { unzipSync, zipSync } from "fflate"
+import { buildModule } from "./inputs.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const build = join(root, "build")
@@ -22,8 +23,10 @@ function assemble(dir) {
   mkdirSync(dir, {recursive:true})
   for (const file of ["NOTICE", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "kmr-backend.mjs",
     "kjs-kmr-cli.mjs", "stdlib-headers.klib"]) cpSync(join(seed, file),join(dir,file))
-  for (const file of ["kjs-kmr.mjs","rebuild.mjs"]) cpSync(join(import.meta.dirname,file),join(dir,file))
+  for (const file of ["kjs-kmr.mjs","rebuild.mjs","inputs.mjs"]) cpSync(join(import.meta.dirname,file),join(dir,file))
   cpSync(join(root,"src/commonMain/kotlin"), join(dir,"source"), {recursive:true})
+  cpSync(join(frontend,"archive"),join(dir,"archive"),{recursive:true})
+  cpSync(join(import.meta.dirname,"ArchiveApi.kt"),join(dir,"archive/ArchiveApi.kt"))
   cpSync(join(frontend,"kmr"),join(dir,"kmr"),{recursive:true})
   cpSync(join(frontend,"headers"),join(dir,"headers"),{recursive:true})
   // None of the producers' serialized IR or compiled bodies enter the classpath.
@@ -46,9 +49,9 @@ function isolated(dir, entry, args=[]) {
   // the seed, the preceding compiler, or the output from any other stage.
   return execFileSync(process.execPath, ["--no-expose-wasm", "--experimental-permission",
     "--allow-fs-read=" + dir, join(dir,entry), ...args],
-    { cwd:dir, env:{PATH:"/nonexistent"}, maxBuffer:32*1024*1024, timeout:180000 })
+    { cwd:dir, env:{PATH:"/nonexistent"}, stdio:["ignore","pipe","pipe"], maxBuffer:32*1024*1024, timeout:180000 })
 }
-function rebuild(dir) { return isolated(dir, "rebuild.mjs") }
+function rebuild(dir, target="backend") { return isolated(dir, "rebuild.mjs", [target]) }
 
 const work = mkdtempSync(join(build,"self-"))
 try {
@@ -56,29 +59,34 @@ try {
   assemble(files)
   const sourceRoot = join(files,"source")
   const sources = list(sourceRoot).filter(file => file.endsWith(".kt"))
-  const libraries = list(join(files,"headers")).map(f => readFileSync(join(files,"headers",f)).toString("base64"))
   const {compileKotlin} = await import(pathToFileURL(join(seed, "kjs-kmr.mjs")))
   const report = {
     source:manifest(sourceRoot),
+    archiveSource:manifest(join(files,"archive")),
     frontend:manifest(join(files,"kmr")),
     metadata:manifest(join(files,"headers")),
     stages:[],
   }
-  let code = Buffer.from(compileKotlin("kjs-kmr", sources,
-    sources.map(f=>readFileSync(join(sourceRoot,f),"utf8")),libraries,false))
+  let code = Buffer.from(buildModule(files,compileKotlin,"backend"))
+  let archive = Buffer.from(buildModule(files,compileKotlin,"archive"))
   const stage = n => join(work,"stage"+n)
   for (let n=1; n<=3; n++) {
     const dir = stage(n)
     cpSync(files,dir,{recursive:true})
     writeFileSync(join(dir,"backend.mjs"),code)
-    const summary = {stage:n, bytes:code.length, sha256:digest(code)}
-    console.log("Stage",n,summary.bytes,summary.sha256)
+    writeFileSync(join(dir,"archive.mjs"),archive)
+    const summary = {stage:n, bytes:code.length, sha256:digest(code),
+      archiveBytes:archive.length, archiveSha256:digest(archive)}
+    console.log("Stage",n,"backend",summary.bytes,summary.sha256,"reader",summary.archiveBytes,summary.archiveSha256)
     report.stages.push(summary)
-    if (n < 3) code = rebuild(dir)
+    if (n < 3) {
+      archive = rebuild(dir,"archive")
+      code = rebuild(dir)
+    }
   }
   assert.equal(report.stages[1].sha256,report.stages[2].sha256,"Stage 2 and 3 differ")
   assert.deepEqual(manifest(stage(2)),manifest(stage(3)), "The complete JS packages differ")
-  assert.equal(report.stages[0].sha256,report.stages[1].sha256,"Seed and JS backends disagree")
+  assert.deepEqual(manifest(stage(1)),manifest(stage(2)), "Seed and JS compiler packages disagree")
 
   // A changed Kotlin emitter must change the next compiler's behavior.
   const changed = join(work,"changed")
@@ -101,7 +109,18 @@ try {
     rmSync(join(dir,"Sample.kt"))
     rmSync(join(dir,"sample.mjs"))
   }
-  report.mutation = {sha256:digest(mutated), checkedGeneratedCode:true}
+  // A reader rebuilt from a modified Kotlin source must actually be used
+  // to load the compiler's KLIBs during the next compilation.
+  const input = join(changed,"archive/KlibArchive.kt")
+  const originalReader = readFileSync(input,"utf8")
+  const guard = 'require(manifest["builtins_platform"] == "JS") { "Expected a JS KLIB" }'
+  assert.ok(originalReader.includes(guard))
+  writeFileSync(input,originalReader.replace(guard,'require(manifest["builtins_platform"] != "JS") { "changed reader was invoked" }'))
+  const changedReader = rebuild(changed,"archive")
+  assert.notEqual(digest(changedReader),digest(archive))
+  writeFileSync(join(changed,"archive.mjs"),changedReader)
+  assert.throws(() => rebuild(changed),e => e.stderr.toString().includes("changed reader was invoked"))
+  report.mutation = {sha256:digest(mutated), checkedGeneratedCode:true, checkedReader:true}
   report.stable = true
   const packed = zip(Object.fromEntries(list(stage(3)).map(f=>[f,readFileSync(join(stage(3),f))])))
   const distribution = join(build,"distributions/kjs-kmr-js.zip")
@@ -113,12 +132,13 @@ try {
     writeFileSync(file,bytes)
   }
   assert.equal(digest(rebuild(replay)),digest(code),"Replaying the ZIP did not reproduce Stage 3")
+  assert.equal(digest(rebuild(replay,"archive")),digest(archive),"Replaying the ZIP did not reproduce the reader")
   if (existsSync(target)) rmSync(target,{recursive:true})
   cpSync(stage(3),target,{recursive:true})
   writeFileSync(distribution,packed)
   report.archiveSha256 = digest(packed)
   writeFileSync(join(build,"bootstrap-js.json"),JSON.stringify(report,null,2)+"\n")
-  console.log("Verified",sources.length,"KJS sources with a separately built KMR frontend:",distribution)
+  console.log("Verified",sources.length,"KJS sources and the KMR KLIB reader with a separately built frontend:",distribution)
 } finally {
   rmSync(work,{recursive:true,force:true})
 }

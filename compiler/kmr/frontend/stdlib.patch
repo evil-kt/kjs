@@ -1,0 +1,99 @@
+diff --git a/commonMain/dev/evilkt/kmr/resolve/Calls.kt b/commonMain/dev/evilkt/kmr/resolve/Calls.kt
+index 62a3a11..416fe7e 100644
+--- a/commonMain/dev/evilkt/kmr/resolve/Calls.kt
++++ b/commonMain/dev/evilkt/kmr/resolve/Calls.kt
+@@ -115,7 +115,9 @@ private fun FirBody.groups(name: Name, receiver: ConeKotlinType?): List<List<Fir
+             if (receiver == null) for (symbol in scope.getClassifiers(name)) {
+                 val klass = symbol.fir as? FirRegularClass ?: continue
+                 if (klass.classKind == ClassKind.CLASS && (klass !in engine.facts.library ||
+-                        klass.symbol.classId.asFqNameString() in engine.libraryConstructors || klass.name.asString() in setOf("ArrayDeque", "Triple", "Regex", "Array", "Any", "IllegalStateException", "ArrayList")))
++                        klass.symbol.classId.asFqNameString() in engine.libraryConstructors ||
++                        klass.symbol.classId.asFqNameString() in SourceLibrary.arrayConstructors ||
++                        klass.name.asString() in setOf("ArrayDeque", "Triple", "Regex", "Array", "Any", "IllegalStateException", "ArrayList")))
+                     addAll(klass.declarations.filterIsInstance<FirConstructor>())
+                 klass.samMethod()?.let { abstract ->
+                     add(engine.samConstructors.getOrPut(klass) {
+diff --git a/commonMain/dev/evilkt/kmr/resolve/Library.kt b/commonMain/dev/evilkt/kmr/resolve/Library.kt
+index 492378c..d7ceb3a 100644
+--- a/commonMain/dev/evilkt/kmr/resolve/Library.kt
++++ b/commonMain/dev/evilkt/kmr/resolve/Library.kt
+@@ -13,9 +13,12 @@ internal object SourceLibrary {
+     val numbers = listOf("Byte", "Short", "Int", "Long", "Float", "Double")
+     val primitive = numbers + listOf("Boolean", "Char")
+
++    val arrayConstructors = primitive.map { "kotlin.${it}Array" }.toSet()
++
+     private val core = buildString {
+         appendLine("package kotlin")
+         appendLine("open class Any { open fun toString(): String; open fun hashCode(): Int; open operator fun equals(other: Any?): Boolean }")
++        appendLine("fun maxOf(a: Int, b: Int): Int")
+         appendLine("object Unit")
+         appendLine("class Nothing")
+         appendLine("abstract class Number { " + numbers.joinToString("; ") { "abstract fun to$it(): $it" } + " }")
+@@ -49,12 +52,16 @@ internal object SourceLibrary {
+             }
+             for (op in listOf("unaryMinus", "unaryPlus")) appendLine("operator fun $op(): ${numbers[maxOf(index, 2)]}")
+             for (op in listOf("inc", "dec")) appendLine("operator fun $op(): $name")
+-            if (name == "Int") appendLine("operator fun rangeTo(other: Int): IntRange; infix fun and(other: Int): Int")
++            if (name == "Int") {
++                appendLine("operator fun rangeTo(other: Int): IntRange; fun inv(): Int")
++                for (op in listOf("and", "or", "xor", "shl", "shr", "ushr")) appendLine("infix fun $op(other: Int): Int")
++            }
+             appendLine("}")
+         }
+         appendLine("class Array<T>(size: Int, init: (Int) -> T) { val size: Int; operator fun get(index: Int): T; operator fun set(index: Int, value: T): Unit; operator fun iterator(): Iterator<T> }")
+         for (name in primitive) {
+-            appendLine("class ${name}Array { val size: Int; operator fun get(index: Int): $name; operator fun set(index: Int, value: $name): Unit; operator fun iterator(): ${name}Iterator }")
++            appendLine("fun ${name.lowercase()}ArrayOf(vararg elements: $name): ${name}Array")
++            appendLine("class ${name}Array(size: Int) { constructor(size: Int, init: (Int) -> $name); val size: Int; operator fun get(index: Int): $name; operator fun set(index: Int, value: $name): Unit; operator fun iterator(): ${name}Iterator }")
+         }
+         appendLine("inline fun <reified T> emptyArray(): Array<T>")
+         appendLine("inline fun <reified T> arrayOf(vararg elements: T): Array<T>")
+@@ -62,6 +69,11 @@ internal object SourceLibrary {
+
+     private fun collections(platform: LibraryPlatform) = buildString {
+         appendLine("package kotlin.collections")
++        for (name in primitive) {
++            appendLine("fun ${name}Array.copyOf(newSize: Int): ${name}Array")
++            appendLine("fun ${name}Array.copyOfRange(fromIndex: Int, toIndex: Int): ${name}Array")
++            appendLine("inline fun ${name}Array.forEachIndexed(action: (Int, $name) -> Unit): Unit")
++        }
+         appendLine("inline operator fun <T> Array<out T>.plus(element: T): Array<T>")
+         appendLine("interface Grouping<out T, out K>")
+         appendLine("class IndexedValue<out T> { val index: Int; val value: T; operator fun component1(): Int; operator fun component2(): T }")
+@@ -130,6 +142,13 @@ internal object SourceLibrary {
+
+     private val ranges = """
+         package kotlin.ranges
++        infix fun Int.downTo(to: Int): IntProgression
++        open class IntProgression : Iterable<Int> {
++            val first: Int
++            val last: Int
++            val step: Int
++            open operator fun iterator(): IntIterator
++        }
+         class IntRange : Iterable<Int> {
+             val first: Int
+             val last: Int
+@@ -158,7 +177,7 @@ internal object SourceLibrary {
+             }
+         }
+         val enums = "package kotlin.enums\ninterface EnumEntries<out E> : List<E>"
+-        val sequences = "package kotlin.sequences\ninline fun <reified R> Sequence<*>.filterIsInstance(): Sequence<@kotlin.internal.NoInfer R>\ninterface Sequence<out T> { operator fun iterator(): Iterator<T> }\nabstract class SequenceScope<in T> { abstract suspend fun yield(value: T): Unit }\nfun <T> sequence(block: suspend SequenceScope<T>.() -> Unit): Sequence<T>"
++        val sequences = "package kotlin.sequences\ninline fun <reified R> Sequence<*>.filterIsInstance(): Sequence<@kotlin.internal.NoInfer R>\ninterface Sequence<out T> { operator fun iterator(): Iterator<T> }\ninline fun <T, K, V> Sequence<T>.associate(transform: (T) -> Pair<K, V>): Map<K, V>\nabstract class SequenceScope<in T> { abstract suspend fun yield(value: T): Unit }\nfun <T> sequence(block: suspend SequenceScope<T>.() -> Unit): Sequence<T>"
+         val platformHeaders = if (platform == LibraryPlatform.JVM) listOf(jvmCollections, """
+             package java.util
+             open class NoSuchElementException : Throwable
+@@ -185,6 +204,12 @@ internal object SourceLibrary {
+         """)
+         val text = """
+             package kotlin.text
++            fun ByteArray.decodeToString(): String
++            fun ByteArray.decodeToString(startIndex: Int = 0, endIndex: Int = size, throwOnInvalidSequence: Boolean = false): String
++            fun CharSequence.lineSequence(): Sequence<String>
++            fun String.substringBefore(delimiter: Char, missingDelimiterValue: String = this): String
++            fun String.substringBeforeLast(delimiter: Char, missingDelimiterValue: String = this): String
++            fun String.substringAfter(delimiter: Char, missingDelimiterValue: String = this): String
+             inline fun buildString(builderAction: StringBuilder.() -> Unit): String
+             class Regex(pattern: String)
+             interface MatchResult { val groupValues: List<String> }

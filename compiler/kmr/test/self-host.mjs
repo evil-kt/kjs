@@ -3,6 +3,7 @@ import test from "node:test"
 import { readFileSync } from "node:fs"
 
 assert.equal(typeof WebAssembly, "undefined", "Use node --no-expose-wasm to verify the JS distribution")
+await import("./archive.mjs")
 await import("./cli.test.mjs")
 await import("./published.mjs")
 

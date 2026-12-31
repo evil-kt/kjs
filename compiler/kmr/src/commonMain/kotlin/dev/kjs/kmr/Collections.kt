@@ -47,6 +47,8 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
             "<get-indices>" -> "__range(0, ($a).length, false)"
             "<get-lastIndex>" -> "(($a).length - 1)"
             "toList", "toMutableList", "asList" -> "Array.from($a)"
+            "copyOf" -> "__copyOf($all)"
+            "copyOfRange" -> "__copyRange($all)"
             "toTypedArray" -> "__markArray(Array.from($a))"
             "toSet", "toMutableSet" -> "new __Set($a)"
             "toMap", "toMutableMap" -> "new __Map($a)"
@@ -103,7 +105,10 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
         "startsWith", "endsWith", "contains" -> "__match(${quote(if (name == "contains") "includes" else name)}, $all)"
         "removePrefix" -> "((x,p)=>x.startsWith(p)?x.slice(p.length):x)($all)"
         "substring" -> "($a).substring($rest)"
-        "substringAfterLast" -> "__after($all)"
+        "decodeToString" -> "__decode($all)"
+        "lineSequence" -> "($a).split(/\\r\\n?|\\n/)"
+        "substringAfterLast", "substringBeforeLast", "substringAfter", "substringBefore" ->
+            "__substring(${name.endsWith("Last")}, ${name.startsWith("substringAfter")}, $all)"
         "uppercase" -> "($a).toUpperCase()"
         "lowercase" -> "($a).toLowerCase()"
         "toCharArray" -> "__markArray(($a).split(''))"
@@ -117,6 +122,7 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
     return when (name) {
         "coerceAtLeast" -> "Math.max($all)"
         "subList" -> "($a).slice($rest)"
+        "downTo" -> "__range($a, $b, true, -1)"
         "until" -> "__range($a, $b, false)"
         "append" -> if (owner == "kotlin.text.StringBuilder") "($a).append($rest)" else null
         "compareBy" -> "__compareBy($a)"
@@ -135,6 +141,8 @@ internal fun Body.collection(call: IrCall, target: IrSimpleFunction, owner: Stri
             "((r,x)=>r.first<=x&&x<=r.last)($a, $b)" else "__contains($all)"
         "containsAll" -> "((xs,ys)=>Array.from(ys).every(y=>__contains(xs,y)))($all)"
         "iterator" -> "__iterator($a)"
+        "nextByte", "nextInt", "nextShort", "nextLong", "nextFloat", "nextDouble",
+        "nextChar", "nextBoolean" -> "($a).next()"
         "hasNext", "next" -> "($a).$name()"
         "<get-size>" -> "__size($a)"
         "<get-keys>" -> "new __Set(($a).keys())"

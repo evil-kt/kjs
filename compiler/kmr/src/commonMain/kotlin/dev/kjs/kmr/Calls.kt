@@ -84,6 +84,9 @@ private fun Body.builtin(e: IrCall, target: IrSimpleFunction, args: List<String>
         "takeUnless" -> "__take($a, $b, false)"
         "run" -> if (args.size == 1) "($a)()" else "__let($all)"
         "repeat" -> "__repeat($all)"
+        "maxOf" -> "Math.max($all)"
+        "byteArrayOf", "intArrayOf", "shortArrayOf", "longArrayOf", "floatArrayOf", "doubleArrayOf",
+        "booleanArrayOf", "charArrayOf" -> "__primitive(${quote(e.type.className()!!)}, $a ?? [])"
         "arrayOf" -> "__markArray($a ?? [])"
         "emptyArray" -> "__markArray([])"
         "to" -> "[$all]"

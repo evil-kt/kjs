@@ -6,10 +6,28 @@ val kmr = providers.environmentVariable("KMR_HOME").orNull?.let(::file)
     ?: rootDir.resolve("../../../kmr")
 val sourceArchive = providers.environmentVariable("KMR_IR_SOURCES").orNull?.let(::file)
     ?: kmr.resolve("compiler/ir/build/distributions/kmr-ir-common.zip")
+val libraryPatch = file("stdlib.patch")
+val operations = objects.newInstance<SourcePatch>()
+abstract class SourcePatch @Inject constructor(private val commands: ExecOperations) {
+    fun applyTo(root: File, patch: File) {
+        commands.exec {
+            workingDir(root)
+            // The extracted source tree is independent of the enclosing KJS checkout.
+            environment("GIT_CEILING_DIRECTORIES", root.parentFile.absolutePath)
+            commandLine("git", "apply", "--no-index", patch.absolutePath)
+        }
+    }
+}
+
 val unpackFrontend = tasks.register<Sync>("unpackFrontend") {
     inputs.property("portablePluginKey", 1)
+    inputs.file(libraryPatch)
     from(zipTree(sourceArchive)) {
         include("commonMain/**/*.kt")
+        // Only the bridge needs to reconstruct an already decoded library.
+        filesMatching("**/KlibArchive.kt") {
+            filter { line -> line.replace("class Klib private constructor(", "class Klib internal constructor(") }
+        }
         // Kotlin/JS cannot reflect qualified class names. This convenience
         // constructor only concerns JVM plugin keys, not serialized plugin ids.
         filesMatching("**/IrDeclarationOrigin.kt") {
@@ -17,6 +35,7 @@ val unpackFrontend = tasks.register<Sync>("unpackFrontend") {
         }
     }
     into(layout.buildDirectory.dir("sources"))
+    doLast { operations.applyTo(destinationDir, libraryPatch) }
 }
 
 kotlin {
@@ -71,6 +90,12 @@ tasks.register<Sync>("stageJsFrontend") {
     from(layout.buildDirectory.dir("compileSync/js/main/productionExecutable/kotlin")) {
         include("*.mjs")
         into("kmr")
+    }
+    // Rebuild the upstream reader verbatim, including its private constructor.
+    from(zipTree(sourceArchive)) {
+        include("commonMain/dev/evilkt/kmr/resolve/KlibArchive.kt")
+        eachFile { path = "archive/" + name }
+        includeEmptyDirs = false
     }
     from(jsApi) { into("headers") }
     from(jsDependencies) { into("libraries") }

@@ -184,6 +184,9 @@ internal fun Body.construct(e: IrConstructorCall): String {
     return when (val name = qualified(c)) {
         in errorClasses -> "new Error($args)"
         "kotlin.Pair", "kotlin.Triple" -> "[$args]"
+        "kotlin.ByteArray", "kotlin.IntArray", "kotlin.ShortArray", "kotlin.LongArray",
+        "kotlin.FloatArray", "kotlin.DoubleArray", "kotlin.BooleanArray", "kotlin.CharArray" ->
+            "__primitive(${quote(name)}, $args)"
         "kotlin.Array" -> "__array($args)"
         "kotlin.collections.ArrayList", "kotlin.collections.ArrayDeque" -> "Array.from($args)".takeIf { args.isNotEmpty() } ?: "[]"
         "kotlin.collections.LinkedHashSet", "kotlin.collections.HashSet" -> "new __Set($args)"

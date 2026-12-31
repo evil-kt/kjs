@@ -21,7 +21,9 @@ internal fun Emitter.libraryConstant(c: IrClass, name: String): String {
 internal fun Emitter.libraryCall(site: IrCall, owner: String, member: String, args: List<String>): String {
     val api = irApi()
     if (owner == "dev.evilkt.kmr.ir" && member == "compileToIr" && args.size == 7) {
-        return "$api.resolveModule(${args[0]}, ${args[1]}, ${args[3]})"
+        for (i in 4..6) if (args[i] != "undefined")
+            fail(site, "Only the default KMR frontend options are supported")
+        return "$api.resolveModule(${args[0]}, ${args[1]}, ${args[2]}, ${args[3]})"
     }
     val receiver = args.first()
     if (member.startsWith("<get-") && member.endsWith(">")) {

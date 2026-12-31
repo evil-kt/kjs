@@ -25,6 +25,12 @@ internal fun numericExpression(
         "div" -> if (type == "kotlin.Int") "__div($all)" else op("/")
         "rem" -> if (type == "kotlin.Int") "__rem($all)" else op("%")
         "and" -> op("&")
+        "or" -> op("|")
+        "xor" -> op("^")
+        "inv" -> "(~$left)"
+        "shl" -> op("<<")
+        "shr" -> op(">>")
+        "ushr" -> op(">>>")
         "unaryMinus" -> "(-$left)"
         "unaryPlus" -> left
         "inc" -> "($left + ${if (long) "1n" else "1"})"

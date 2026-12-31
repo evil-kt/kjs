@@ -101,6 +101,25 @@ test("loop conditions see body locals, dynamic calls retain this, and property r
   assert.equal(m.loop(), 4)
 })
 
+test("signed primitive arrays, UTF-8 ranges and Int bit operations", async t => {
+  const m = await compile(t, `
+    fun shift(x: Int, n: Int) = ((x ushr n) xor (x shl 3)) or (x shr n).inv()
+    fun bytes(n: Int): ByteArray {
+        val a = ByteArray(n) { it.toByte() }
+        val copy = a.copyOf(n + 2)
+        for (i in n - 1 downTo 0) copy[i] = (a[i].toInt() xor 255).toByte()
+        return copy.copyOfRange(0, n + 1)
+    }
+    fun text(data: ByteArray) = data.decodeToString(1, data.size - 1)
+  `)
+  for (const n of [0, 1, 31, 32, 33]) {
+    const x = -16777221
+    assert.equal(m.shift(x,n), ((x >>> n) ^ (x << 3)) | ~(x >> n))
+  }
+  assert.deepEqual(m.bytes(3), Int8Array.of(-1,-2,-3,0))
+  assert.equal(m.text(new Int8Array(Buffer.from(".文本."))), "文本")
+})
+
 test("delegated locals, evaluation order, escapes and generated JS helper names", async t => {
   const m = await compile(t, `
     import kotlin.reflect.KProperty

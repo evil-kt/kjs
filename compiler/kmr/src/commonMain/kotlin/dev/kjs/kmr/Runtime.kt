@@ -111,9 +111,39 @@ function __hash(x) {
   return h;
 }
 function __array(size, init) { return __markArray(Array.from(new Array(size), (_, i) => init(i))); }
-function __range(first, end, inclusive) {
+function __primitive(kind, source, init) {
+  const type = {
+    "kotlin.IntArray": Int32Array, "kotlin.ShortArray": Int16Array, "kotlin.ByteArray": Int8Array,
+    "kotlin.LongArray": BigInt64Array, "kotlin.FloatArray": Float32Array, "kotlin.DoubleArray": Float64Array
+  }[kind];
+  let xs;
+  if (type) xs = new type(source);
+  else {
+    xs = typeof source === "number" ? new Array(source).fill(kind === "kotlin.CharArray" ? "\0" : false) : Array.from(source);
+    Object.defineProperty(xs, "__kind", { value: kind });
+  }
+  if (init) for (let i=0; i<xs.length; i++) xs[i] = init(i);
+  return __markArray(xs);
+}
+function __copyOf(xs, n) {
+  const result=xs.__kind ? __primitive(xs.__kind,n) : new xs.constructor(n);
+  for (let i=0; i<Math.min(xs.length,n); i++) result[i]=xs[i];
+  return __markArray(result);
+}
+function __copyRange(xs, start, end) {
+  if (start<0 || start>end || end>xs.length) __fail("Invalid array range");
+  const result=xs.slice(start,end);
+  return xs.__kind ? __primitive(xs.__kind,result) : __markArray(result);
+}
+function __decode(bytes, start=0, end=bytes.length, strict=false) {
+  if (start<0 || end>bytes.length || start>end) __fail("Invalid byte range");
+  return new TextDecoder("utf-8", {fatal:strict, ignoreBOM:true}).decode(bytes.subarray(start,end));
+}
+function __range(first, end, inclusive, step=1) {
   const last = inclusive ? end : end - 1;
-  return { first, last, *[Symbol.iterator]() { for (let i=first; i<=last; i++) yield i; } };
+  return { first, last, step, *[Symbol.iterator]() {
+    for (let i=first; step>0 ? i<=last : i>=last; i+=step) yield i;
+  } };
 }
 function __iterator(xs) {
   const iterator = xs[Symbol.iterator]();
@@ -141,9 +171,9 @@ function __trimIndent(text) {
 function __match(op, value, other, ignoreCase = false) {
   return ignoreCase ? value.toLowerCase()[op](other.toLowerCase()) : value[op](other);
 }
-function __after(s, delimiter, fallback = s) {
-  const i=s.lastIndexOf(delimiter);
-  return i < 0 ? fallback : s.substring(i+delimiter.length);
+function __substring(last, after, s, delimiter, fallback=s) {
+  const i=last ? s.lastIndexOf(delimiter) : s.indexOf(delimiter);
+  return i<0 ? fallback : after ? s.substring(i+delimiter.length) : s.substring(0,i);
 }
 function __charEach(s, action) {
   for (let i=0; i<s.length; i++) action(i, s[i]);

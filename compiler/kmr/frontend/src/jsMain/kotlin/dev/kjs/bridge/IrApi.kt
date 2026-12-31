@@ -3,9 +3,7 @@
 package dev.kjs.bridge
 
 import dev.evilkt.kmr.ir.compileToIr
-import dev.evilkt.kmr.resolve.Klib
 import dev.evilkt.kmr.resolve.LibraryPlatform
-import kotlin.io.encoding.Base64
 import org.jetbrains.kotlin.descriptors.*
 import org.jetbrains.kotlin.ir.*
 import org.jetbrains.kotlin.ir.declarations.*
@@ -22,12 +20,13 @@ import org.jetbrains.kotlin.name.Name
  * Lists cross the boundary as native arrays. No emitted code is cached here.
  */
 @JsExport
-fun resolveModule(input: dynamic, moduleName: String, libraries: Array<String>): dynamic {
+fun resolveModule(input: dynamic, moduleName: String, platform: dynamic, libraries: Array<dynamic>): dynamic {
     val sources = linkedMapOf<String, String>()
     val keys: Array<String> = js("Array.from(input.keys())")
     for (path in keys) sources[path] = input.get(path) as String
     require(sources.isNotEmpty())
-    return compileToIr(sources, moduleName, LibraryPlatform.JS, libraries.map { Klib.read(Base64.decode(it)) })
+    require(platform == LibraryPlatform.JS) { "The KJS frontend only supports LibraryPlatform.JS" }
+    return compileToIr(sources, moduleName, LibraryPlatform.JS, libraries.map { decodedLibrary(it) })
 }
 
 private fun invalid(value: Any?, key: String): Nothing =
