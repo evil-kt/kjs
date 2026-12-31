@@ -18,7 +18,7 @@ const run = (project, ...tasks) => execFileSync(gradle, [
 
 if (!process.env.KMR_IR_SOURCES && existsSync(join(home, "compiler/ir/build.gradle.kts"))) {
   run(join(home, "compiler/ir"), ":commonSourcesZip",
-    ...(bootstrap ? [":raw-fir:commonSourcesZip", ":resolve:commonSourcesZip"] : []))
+    ...(bootstrap || process.argv.includes("--full") ? [":raw-fir:commonSourcesZip", ":resolve:commonSourcesZip"] : []))
 }
 if (!existsSync(archive)) throw Error("Set KMR_IR_SOURCES to kmr-ir-common.zip or KMR_HOME to a KMR checkout")
 run(join(root, "compiler/kmr"), ":compilerZip",

@@ -105,6 +105,7 @@ try {
     code=isolated(i===1?stage:dir(3),"rebuild.mjs")
   }
   assert.deepEqual(manifest(dir(2)),manifest(dir(3)),"Stage 2 and 3 differ")
+  assert.ok(readFileSync(join(dir(2),"compiler.mjs")).equals(code),"Rebuilt executable differs from ZIP")
   assert.equal(report.stages[0].sha256,report.stages[1].sha256,"Seed and generated compiler disagree")
   const replay=dir(3)
   writeFileSync(join(replay,"Main.kt"),"fun main() = println(6*7)\n")
@@ -113,6 +114,17 @@ try {
   assert.equal(isolated(replay,"program.mjs").toString(),"42\n")
   assert.match(isolated(replay,"dump-ir.mjs","Main.kt").toString(),/FUN name:main/)
   assert.match(isolated(replay,"dump-raw-fir.mjs","Main.kt").toString(),/FirNamedFunctionImpl.*main.*phase=RAW_FIR/)
+  // An additional source file must become an executable export. Only this
+  // temporary extraction is changed, after comparison with the shipped ZIP.
+  const probe = join(replay,"source/dev/kjs/kmr/bootstrap/ChangeProbe.kt")
+  writeFileSync(probe,"package dev.kjs.kmr.bootstrap\nfun addedDuringRebuild(x: Int) = x * 7\n")
+  const modified = isolated(replay,"rebuild.mjs")
+  assert.notEqual(digest(modified),digest(code))
+  writeFileSync(join(replay,"modified.mjs"),modified)
+  writeFileSync(join(replay,"check.mjs"),
+    'import { addedDuringRebuild } from "./modified.mjs"\nconsole.log(addedDuringRebuild(6))\n')
+  assert.equal(isolated(replay,"check.mjs").toString(),"42\n")
+  report.mutation={sha256:digest(modified),observed:42}
   const target=join(build,"full")
   if (existsSync(target)) rmSync(target,{recursive:true})
   cpSync(dir(2),target,{recursive:true})

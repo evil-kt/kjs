@@ -743,3 +743,27 @@ index 818edad..8a3e709 100644
                  element.typeArguments.forEach { verifyType(checkNotNull(it)) }
              }
              if (element is IrReturn) check(parents.any { it === element.returnTargetSymbol.owner })
+diff --git a/commonMain/org/jetbrains/kotlin/ir/util/RenderIrElement.kt b/commonMain/org/jetbrains/kotlin/ir/util/RenderIrElement.kt
+index 001d9c3..a20f83c 100644
+--- a/commonMain/org/jetbrains/kotlin/ir/util/RenderIrElement.kt
++++ b/commonMain/org/jetbrains/kotlin/ir/util/RenderIrElement.kt
+@@ -423,11 +423,13 @@ class RenderIrElementVisitor(
+     override fun visitConst(expression: IrConst, data: Nothing?): String =
+         "CONST" +
+                 "${expression.renderOffsets(options)} " +
+-                "${expression.kind} type=${expression.type.render()} value=${expression.value?.escapeIfRequired()}"
+-
+-    private fun Any.escapeIfRequired() =
+-        when (this) {
+-            is String -> "\"${StringUtil.escapeStringCharacters(this)}\""
+-            is Char -> "'${StringUtil.escapeStringCharacters(this.toString())}'"
++                "${expression.kind} type=${expression.type.render()} value=${expression.value?.escapeIfRequired(expression.kind)}"
++
++    // Kotlin/JS represents a Char and a one-character String with the same
++    // primitive. The IR kind remains authoritative for literal rendering.
++    private fun Any.escapeIfRequired(kind: IrConstKind) =
++        when (kind) {
++            IrConstKind.String -> "\"${StringUtil.escapeStringCharacters(toString())}\""
++            IrConstKind.Char -> "'${StringUtil.escapeStringCharacters(toString())}'"
+             else -> this
+         }

@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs"
 import { resolve, join } from "node:path"
 import { strFromU8, unzipSync } from "fflate"
 import { observeSyntax } from "../build/compiler/kjs-kmr.mjs"
-import { parseKotlin } from "../build/bootstrap-js/parser.mjs"
+const { parseKotlin } = process.argv.includes("--full")
+  ? await import("../build/full/compiler.mjs") : await import("../build/bootstrap-js/parser.mjs")
 
 // Neither compiler reads the other's tree. Compare public tree observations
 // for the entire source distribution, and include invalid input explicitly.

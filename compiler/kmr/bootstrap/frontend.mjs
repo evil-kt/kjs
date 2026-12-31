@@ -10,16 +10,20 @@ import { strFromU8, unzipSync } from "fflate"
 const root = resolve(import.meta.dirname,"..")
 const home = resolve(process.env.KMR_HOME || join(root,"../../../kmr"))
 const archive = resolve(process.env.KMR_IR_SOURCES || join(home,"compiler/ir/build/distributions/kmr-ir-common.zip"))
-const headers = join(root,"build/bootstrap-js/headers")
-const output = join(root,"build/frontend-self")
+const full = process.argv.includes("--full")
+const distribution = join(root,"build",full ? "full" : "bootstrap-js")
+const headers = join(distribution,"headers")
+const output = join(root,"build",full ? "frontend-full" : "frontend-self")
 const sha = data => createHash("sha256").update(data).digest("hex")
 assert.equal(typeof WebAssembly,"undefined","Use --no-expose-wasm")
-assert.ok(existsSync(headers),"Run npm run bootstrap:kmr first")
-const {resolveModule, constant, read} = await import("../build/bootstrap-js/kmr/kjs-kmr-frontend.mjs")
-const {readArchive} = await import("../build/bootstrap-js/support.mjs")
-const {emitEsm} = await import("../build/bootstrap-js/backend.mjs")
-const distribution = join(root,"build/bootstrap-js")
-const parserFiles = Object.keys(JSON.parse(readFileSync(join(root,"build/bootstrap-js.json"),"utf8")).parserSource)
+assert.ok(existsSync(headers),"Run npm run "+(full ? "bootstrap:kmr-full" : "bootstrap:kmr")+" first")
+const whole = full ? await import("../build/full/compiler.mjs") : null
+const frontend = whole ?? await import("../build/bootstrap-js/kmr/kjs-kmr-frontend.mjs")
+const readArchive = full ? bytes=>whole.Klib.Companion.read(bytes) :
+  (await import("../build/bootstrap-js/support.mjs")).readArchive
+const {emitEsm} = whole ?? await import("../build/bootstrap-js/backend.mjs")
+const parserFiles = full ? [] :
+  Object.keys(JSON.parse(readFileSync(join(root,"build/bootstrap-js.json"),"utf8")).parserSource)
 const input = readFileSync(archive)
 const zip = unzipSync(input)
 const sources = Object.keys(zip).filter(p=>p.startsWith("commonMain/") && p.endsWith(".kt")).sort()
@@ -54,7 +58,8 @@ for (const [name, file] of [
   for (const f of units[name]) assert.equal(sha(entries[f]),sha(zip[f]),"Mismatched source archive at "+f)
 }
 units.frontend = sources
-const report = {input:sha(input), libraries:libs, results:[]}
+const report = {input:sha(input), compiler:full ? sha(readFileSync(join(distribution,"compiler.mjs"))) :
+  sha(readFileSync(join(distribution,"backend.mjs"))), libraries:libs, results:[]}
 mkdirSync(output, {recursive:true})
 cpSync(join(distribution,"syntax"),join(output,"syntax"),{recursive:true})
 for (const [unit, files] of Object.entries(units)) {
@@ -64,8 +69,10 @@ for (const [unit, files] of Object.entries(units)) {
   const result = {unit, files:paths.length, phase:"frontend"}
   try {
     const sources = new Map(paths.map((path,i)=>[path,texts[i]]))
-    const ir = resolveModule(sources,unit==="raw-fir"?"kmr-syntax":"kmr-"+unit,constant("LibraryPlatform","JS"),decoded)
-    result.irFiles = read(ir,"files").length
+    const module = unit==="raw-fir" ? "kmr-syntax" : "kmr-"+unit
+    const ir = full ? whole["dev.evilkt.kmr.ir.compileToIr#1"](sources,module,whole.LibraryPlatform.JS,decoded) :
+      frontend.resolveModule(sources,module,frontend.constant("LibraryPlatform","JS"),decoded)
+    result.irFiles = full ? ir.files.length : frontend.read(ir,"files").length
     assert.equal(result.irFiles,files.length)
     result.phase = "backend"
     const js = emitEsm(ir,false)
@@ -73,7 +80,7 @@ for (const [unit, files] of Object.entries(units)) {
     result.phase = "emitted"
     result.sha256 = sha(js)
     result.bytes = Buffer.byteLength(js)
-    const bundled = unit === (parserFiles.includes("dev/evilkt/kmr/fir/RawFir.kt") ? "raw-fir" : "syntax")
+    const bundled = !full && unit === (parserFiles.includes("dev/evilkt/kmr/fir/RawFir.kt") ? "raw-fir" : "syntax")
     if (bundled) {
       assert.equal(result.sha256,sha(readFileSync(join(distribution,"parser.mjs"))),"Parser did not reproduce itself")
       result.output = "../bootstrap-js/parser.mjs"
@@ -81,7 +88,7 @@ for (const [unit, files] of Object.entries(units)) {
       result.output = unit + "-" + result.sha256 + ".mjs"
       writeFileSync(join(output,result.output),js)
     }
-    if (unit === "syntax" || unit === "raw-fir" || unit === "names") {
+    {
       const api = await import(pathToFileURL(join(output,result.output)))
       if (unit === "names") {
         const names = api.Name.Companion
@@ -100,6 +107,13 @@ for (const [unit, files] of Object.entries(units)) {
           const raw = new api.RawFirBuilder().build("Sample.kt",sample)
           assert.match(api.dumpRawFir(raw),/FirNamedFunctionImpl.*answer.*phase=RAW_FIR/)
         }
+      }
+      if (unit === "resolve" || unit === "frontend") {
+        const map = new Map([["Sample.kt","fun answer() = 42"]])
+        const name = unit === "resolve" ? "dev.evilkt.kmr.resolve.resolveFir#1" : "dev.evilkt.kmr.ir.compileToIr#1"
+        const graph = api[name](map,"sample",api.LibraryPlatform.JS,[])
+        assert.equal(graph.files.length,1)
+        if (unit === "frontend") assert.match(api.dumpOrFail(graph),/FUN name:answer .*returnType:kotlin.Int/)
       }
       result.phase = bundled ? "self-compiled" : "executed"
     }
