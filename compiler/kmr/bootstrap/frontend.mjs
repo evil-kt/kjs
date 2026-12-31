@@ -1,0 +1,60 @@
+// A successful backend bootstrap is necessary, but not sufficient for this gate.
+// No kmr-frontend KLIB may be supplied to the compiler for these inputs.
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { strFromU8, unzipSync } from "fflate"
+
+const root = resolve(import.meta.dirname,"..")
+const home = resolve(process.env.KMR_HOME || join(root,"../../../kmr"))
+const archive = resolve(process.env.KMR_IR_SOURCES || join(home,"compiler/ir/build/distributions/kmr-ir-common.zip"))
+const headers = join(root,"build/bootstrap-js/headers")
+const output = join(root,"build/frontend-self")
+const sha = data => createHash("sha256").update(data).digest("hex")
+assert.equal(typeof WebAssembly,"undefined","Use --no-expose-wasm")
+assert.ok(existsSync(headers),"Run npm run bootstrap:kmr first")
+const {compileKotlin} = await import("../build/bootstrap-js/kjs-kmr.mjs")
+const input = readFileSync(archive)
+const zip = unzipSync(input)
+const sources = Object.keys(zip).filter(p=>p.startsWith("commonMain/") && p.endsWith(".kt")).sort()
+assert.ok(sources.length > 0)
+const libs = readdirSync(headers).filter(f=>f.endsWith(".klib") && f !== "kmr-frontend.klib").sort()
+const metadata = libs.map(f=>readFileSync(join(headers, f)))
+for (const bytes of metadata) {
+  const entries = unzipSync(bytes)
+  assert.ok(entries["default/manifest"])
+  assert.ok(Object.keys(entries).every(f=>f.endsWith("/") || f.endsWith(".knm") || f === "default/manifest"))
+  assert.ok(!Object.keys(entries).some(f=>f.includes("package_dev.evilkt.kmr")), "KMR metadata on the classpath")
+}
+const units = {
+  syntax: sources.filter(p=>p.includes("/dev/evilkt/kmr/syntax/") || p.includes("/org/jetbrains/kotlin/kmp/") || p.endsWith("FlexLexer.kt")),
+  frontend: sources,
+}
+const report = {input:sha(input), libraries:libs, results:[]}
+mkdirSync(output, {recursive:true})
+for (const [unit, files] of Object.entries(units)) {
+  assert.ok(files.length)
+  const paths = files.map(p=>p.slice("commonMain/".length))
+  const texts = files.map(p=>strFromU8(zip[p]))
+  const result = {unit, files:paths.length}
+  try {
+    const js = compileKotlin("kmr-"+unit, paths, texts, metadata.map(bytes=>bytes.toString("base64")), false)
+    assert.ok(!js.includes("./kmr/kjs-kmr-frontend.mjs"),"Generated module references the seed frontend")
+    result.sha256 = sha(js)
+    result.bytes = Buffer.byteLength(js)
+    result.output = unit + "-" + result.sha256 + ".mjs"
+    writeFileSync(join(output,result.output),js)
+  } catch (error) {
+    result.error = error.message
+    const m = /^(.*\.kt):(\d+): (.*)/.exec(error.message)
+    if (m && paths.includes(m[1])) {
+      const lines = texts[paths.indexOf(m[1])].slice(0, Number(m[2])).split("\n")
+      result.position = [m[1], lines.length, lines.at(-1).length+1].join(":")
+    }
+    process.exitCode = 1
+  }
+  console.log(unit, result.files, result.position ?? "", result.error ?? result.sha256)
+  report.results.push(result)
+  writeFileSync(join(output,"results.json"), JSON.stringify(report,null,2)+"\n")
+}

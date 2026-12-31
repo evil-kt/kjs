@@ -49,6 +49,7 @@
     "build:cli": "tsc -p tsconfig.json && node scripts/prepare-kmr.mjs",
     "build:kmr": "node scripts/build-kmr-backend.mjs",
     "bootstrap:kmr": "node scripts/build-kmr-backend.mjs --bootstrap && node compiler/kmr/bootstrap/verify.mjs",
+    "test:kmr-frontend": "node --no-expose-wasm compiler/kmr/bootstrap/frontend.mjs",
     "test:kmr-js": "node --test compiler/kmr/test/published.mjs && node --no-expose-wasm --test compiler/kmr/test/self-host.mjs",
     "test:kmr-backend": "npm run build:kmr && node --test compiler/kmr/test/*.test.mjs",
     "test:kmr-fragments": "node --test compiler/kmr/test/published.mjs",
