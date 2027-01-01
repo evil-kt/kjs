@@ -4,8 +4,8 @@
 
 | 用途 | 标识 |
 | --- | --- |
-| KMP 的 `jsMain` 依赖 | `com.evil-kt.kjs:kjs-annotations:0.0.7` |
-| Kotlin/JS 变体 | `com.evil-kt.kjs:kjs-annotations-js:0.0.7` |
+| KMP 的 `jsMain` 依赖 | `com.evil-kt.kjs:kjs-annotations:0.0.8` |
+| Kotlin/JS 变体 | `com.evil-kt.kjs:kjs-annotations-js:0.0.8` |
 | KLIB 模块名 | `dev.kjs:kjs-annotations`，供已有 kjs 识别和去重 |
 | Kotlin 包名 | `dev.kjs` |
 

@@ -218,7 +218,7 @@ check(received == 7)
 
 [工作清单](TODO.md#ksymbol-与跨语言语义) · [公共核心的边界](docs/evil-kt-core.md) · [现有 IDEA 来源记录](idea/src/SourceLinks.kt)
 
-`TsType` 回答表达式具有什么类型。`KSymbol` 回答一处引用最终来自哪个逻辑声明、这个名字由谁决定。前者可以复用同形结构，后者必须保留来源。单运行时接入已[按组对照 kjs 0.0.7](docs/kmr.md#本地验收记录)。当前以 [Book.title 的 65 处用法](docs/kmr.md#集合vue-和作用域插槽) 检查声明、类型键、Kotlin 容器、泛型插槽和 Vue 虚拟文档的来源。
+`TsType` 回答表达式具有什么类型。`KSymbol` 回答一处引用最终来自哪个逻辑声明、这个名字由谁决定。前者可以复用同形结构，后者必须保留来源。单运行时接入已[完成五组回归验收](docs/kmr.md#本地验收记录)。当前以 [Book.title 的 65 处用法](docs/kmr.md#集合vue-和作用域插槽) 检查声明、类型键、Kotlin 容器、泛型插槽和 Vue 虚拟文档的来源。
 
 | 层次 | 职责 |
 | --- | --- |

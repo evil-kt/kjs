@@ -1,12 +1,12 @@
 # kjs 开发 TODO
 
-[技术路线](ROADMAP.md)说明取舍。当前版本为 **kjs 0.0.7 与 kjs-annotations 0.0.7**。组件投影和四向往返见 [kjs #153](https://github.com/evil-kt/kjs/issues/153) 与 [KVUE #44](https://github.com/IceCream-QAQ/KVUE/issues/44)。KVUE 0.0.3 独立发版。[0.0.4 验收基线](#004-验收基线)和[历史专题](#已验收能力与专题索引)保留原编号、用例和测量条件。
+[技术路线](ROADMAP.md)说明取舍。当前目标版本为 **kjs 0.0.8 与 kjs-annotations 0.0.8**，见[发版准备 #175](https://github.com/evil-kt/kjs/issues/175)。组件投影和四向往返见 [kjs #153](https://github.com/evil-kt/kjs/issues/153) 与 [KVUE #44](https://github.com/IceCream-QAQ/KVUE/issues/44)。KVUE 0.0.3 独立发版。[0.0.4 验收基线](#004-验收基线)和[历史专题](#已验收能力与专题索引)保留原编号、用例和测量条件。
 
 ## 从哪里开始
 
 新增 Kotlin 逻辑遵循 [Common Kotlin 优先的双栈方向](ROADMAP.md#jvm-与-javascript-双栈)。这条约定适用于当前开发，双端同时交付不作为近期验收条件。
 
-0.0.8 实验分支的近期进展见[单工程属性来源](docs/kmr.md#集合vue-和作用域插槽)、[KLIB 消费矩阵](docs/kmp-compatibility.md)、[星号导入和主构造器](docs/abi-invalidation.md#星号导入和主构造器)、[KSP 输入归属](docs/source-tree.md#ksp-生成文件归属)和[共享 TS 模块热更新](docs/member-hmr.md#经过重导出的-ts-函数)。本轮不涉及 KMR 发布。
+[0.0.8 的 KMR 集成](https://github.com/evil-kt/kjs/pull/174)已合入 master。近期进展见[单工程属性来源](docs/kmr.md#集合vue-和作用域插槽)、[KLIB 消费矩阵](docs/kmp-compatibility.md)、[星号导入和主构造器](docs/abi-invalidation.md#星号导入和主构造器)、[KSP 输入归属](docs/source-tree.md#ksp-生成文件归属)和[共享 TS 模块热更新](docs/member-hmr.md#经过重导出的-ts-函数)。本轮不涉及 KMR 发布。
 
 **kjs 0.0.6 与 KVUE 0.0.3 的双栈开发和候选验收已完成。** [kjs 验证](https://github.com/evil-kt/kjs/actions/runs/52104216069)通过 npm、IDEA 和 Maven 检查。[KVUE PR 验证](https://github.com/IceCream-QAQ/KVUE/actions/runs/52108075296)覆盖双端消费、Kotlin 版本矩阵和插件构建。两套独立应用已用候选构件复验。[KVUE #11](https://github.com/IceCream-QAQ/KVUE/issues/11) 继续跟踪 npm 发布权限和去掉本地覆盖后的公开依赖验证。
 

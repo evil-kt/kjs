@@ -4,7 +4,7 @@
 
 项目目前处于实验阶段，支持 TypeScript 6 和 Kotlin 2.5.0、2.4.21。
 
-0.0.7 支持[插件提供的 FIR 作用域和泛型 JS 导出](docs/binding-plugins.md)。组件库可以保留链式事件、作用域插槽和实例引用的类型。**升级到 0.0.7 时，请同步更新 [IDEA 插件](idea/README.md)至 0.0.7 或更高的兼容版本。**
+**0.0.8** 将[跨语言属性重命名](docs/kmr.md#集合vue-和作用域插槽)扩展到集合、闭包和 Vue 泛型插槽。IDEA 首次打开 TS 文件时可以读取未保存的 Kotlin 声明。使用 IDEA 的项目请同步升级到 [0.0.8 或更高的兼容插件](idea/README.md#版本与兼容性)。
 
 Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引用 `@evil-kt/stdlib`，最终由 Vite、Bun 或其他打包器进行 Tree Shaking。旧工程请移除 `output.stdlib`。详见[输出规则和书架实测](benchmarks/kvue-esm/README.md)。
 
