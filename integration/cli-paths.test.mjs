@@ -5,6 +5,19 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import test from "node:test"
 import { pathToFileURL } from "node:url"
+import { javaArgs } from "../lib/kotlin.js"
+
+test("长命令行通过 JDK 参数文件原样传递路径和带引号的参数", t=>{
+  const root=mkdtempSync(join(tmpdir(),"kjs long args "))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const file=join(root,"Echo.java")
+  writeFileSync(file,'class Echo { public static void main(String[] args) { System.out.print(String.join("|",args)); } }')
+  const args=["", "a b", "C:\\dir with spaces\\", 'quote"here', "#hash", ...Array.from({length:450},(_,i)=>i+"x".repeat(80))]
+  const command=javaArgs(root,[file,...args])
+  if (process.platform==="win32") assert.deepEqual(command,["@"+join(root,"java.args")])
+  const java=process.env.JAVA_HOME ? join(process.env.JAVA_HOME,"bin/java") : "java"
+  assert.equal(execFileSync(java,command,{encoding:"utf8"}),args.join("|"))
+})
 
 test("带空格的工程通过检查器跨进程查询 TS 类型，并生成可调用的分文件导出", async t=>{
   const root=mkdtempSync(join(tmpdir(),"kjs paths "))

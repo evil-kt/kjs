@@ -202,7 +202,7 @@ fun main(args: Array<String>) {
                 }
                 val edited = changed.singleOrNull()
                 val component = edited != null && index?.takeIf { it.isFile }?.useLines { rows ->
-                    rows.any { it.substringAfterLast('\t') == edited }
+                    rows.any { File(it.substringAfterLast('\t')) == File(edited) }
                 } == true
                 var backendMode = "standard"
                 var stages = emptyList<Long>()
@@ -211,7 +211,11 @@ fun main(args: Array<String>) {
                 var emitted = emptyList<String>()
                 if (active != null && incremental && (changed.isNotEmpty() || tree) && (perFile || component) && rounds < 128) {
                     try {
-                        stages = active.refresh(klib, changed, firRound?.fragments,plan?.exports.orEmpty(),removed.map { it.path }.toSet())
+                        // IR 文件名统一使用正斜杠，文件系统和前端仍保留本机路径。
+                        val dirtyPaths = changed.mapTo(mutableSetOf()) { File(it).invariantSeparatorsPath }
+                        val exportPaths = plan?.exports.orEmpty().mapTo(mutableSetOf()) { File(it).invariantSeparatorsPath }
+                        stages = active.refresh(klib, dirtyPaths, firRound?.fragments, exportPaths,
+                            removed.mapTo(mutableSetOf()) { it.invariantSeparatorsPath })
                         emitted = active.emitted
                         backendMode = "resident"
                         rounds++
@@ -289,12 +293,12 @@ fun main(args: Array<String>) {
                     val outputs = if (!tree && emitted.isNotEmpty() && dirty.any { it.absolutePath !in changed }) emitted
                     else if (perFile) File(root,"out").walkTopDown()
                         .filter { it.isFile && (it.name.endsWith(".mjs") || it.name.endsWith(".d.mts")) }
-                        .map { it.relativeTo(File(root,"out")).path }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toList()
+                        .map { it.relativeTo(File(root,"out")).invariantSeparatorsPath }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toList()
                     else listOf("$name.mjs", "$name.d.mts")
                     if (tree) {
                         val expected = File(root,"verify-out").walkTopDown()
                             .filter { it.isFile && (it.name.endsWith(".mjs") || it.name.endsWith(".d.mts")) }
-                            .map { it.relativeTo(File(root,"verify-out")).path }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toSet()
+                            .map { it.relativeTo(File(root,"verify-out")).invariantSeparatorsPath }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toSet()
                         check(outputs.toSet() == expected) { "K2JS module mismatch: extra ${outputs-expected}, missing ${expected-outputs.toSet()}" }
                     }
                     for (path in outputs) {

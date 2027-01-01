@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import ts from "typescript"
-import { compilerClasspath, compilerFlags, hmrProperties, jsBackend, jsBackendProperties } from "../lib/kotlin.js"
+import { compilerClasspath, compilerFlags, hmrProperties, javaArgs, jsBackend, jsBackendProperties } from "../lib/kotlin.js"
 import { provision, provisionLibraries } from "../lib/toolchain.js"
 import { projectApi } from "./api.mjs"
 import { checkTS, compileEnvironment, dependencyProject, fingerprint, exportSources, prepareInputs, publish } from "./compile.mjs"
@@ -50,7 +50,7 @@ function daemon(s, files, runner, plugin) {
   const flags = compilerFlags(tools)
   const cp = compilerClasspath(tools,plugin)
   const classpath = [...cp,s.backend,runner]
-  const child = spawn(tools.java, ["--enable-native-access=ALL-UNNAMED", "-Xmx2g", "-XX:+DisableExplicitGC",
+  const child = spawn(tools.java, javaArgs(work, ["--enable-native-access=ALL-UNNAMED", "-Xmx2g", "-XX:+DisableExplicitGC",
     "-XX:ActiveProcessorCount=4", "-Dkjs.componentIndex=" + join(work, "classes.tsv"),
     ...(s.unknownProcessor && !s.processing?.stats.isolating ? ["-Dkjs.unknownProcessor=true"] : []),
     ...(p.perFile && process.env.KJS_RESIDENT_IR === "0" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
@@ -60,7 +60,7 @@ function daemon(s, files, runner, plugin) {
     "-Dkjs.textSlots=" + join(work, "slots.tsv"), "-cp", classpath.join(delimiter),
     "dev.kjs.dev.IncrementalKt", work, p.module, tools.classpath.join(delimiter),
     [plugin, ...tools.plugins].join(delimiter),
-    ...[flags.common, flags.frontend, flags.link].flatMap(a => [String(a.length), ...a]), ...files],
+    ...[flags.common, flags.frontend, flags.link].flatMap(a => [String(a.length), ...a]), ...files]),
   { env: { ...process.env, KJS_SOCKET: service.endpoint, KJS_FIR_BINDINGS:join(work,"fir-bindings"), KJS_EXPORT_SOURCES: join(work,"export-sources"), KJS_PUBLIC_INDEX: join(work,"exports.json") }, stdio: "pipe" })
   let stderr = ""
   child.stderr.on("data", buf => { stderr = (stderr + buf).slice(-16384) })

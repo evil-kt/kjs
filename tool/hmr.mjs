@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
-import { join, relative, resolve } from "node:path"
+import { join, relative, resolve, sep } from "node:path"
 
 function digest(input) {
   return createHash("sha256").update(input).digest("hex").slice(0, 24)
@@ -70,7 +70,7 @@ export function componentRevision(project, entries, kotlin, indexText, sharedKey
   const shared = [sharedKey]
   for (const [file, ranges] of files) {
     const src = readFileSync(file, "utf8").replace(/\r\n?/g, "\n")
-    const relativeFile = relative(project.root, file)
+    const relativeFile = relative(project.root, file).split(sep).join("/")
     let last = 0
     shared.push(relativeFile)
     for (const { name, start, end } of ranges.sort((a, b) => a.start - b.start)) {

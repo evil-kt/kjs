@@ -10,6 +10,17 @@ import { inspectLibrary, requireRuntime } from "./packages.js"
 export const kotlinVersion = versions.kotlin
 const execute = promisify(execFile)
 
+// Windows 上共享源码路径可能同时出现在源文件列表与 -Xcommon-sources 中。
+// 使用 JDK 参数文件传递完整参数，保持编译器自身的参数与校验不变。
+export function javaArgs(work: string, args: string[]): string[] {
+  if (process.platform !== "win32" || args.reduce((sum,arg)=>sum+arg.length+3,0)<28000) return args
+  const file=join(work,"java.args")
+  const escaped=args.map(arg=>'"'+arg.replaceAll("\\","\\\\").replaceAll('"','\\"')
+    .replaceAll("\r","\\r").replaceAll("\n","\\n").replaceAll("\t","\\t")+'"')
+  writeFileSync(file,escaped.join("\n")+"\n")
+  return ["@"+file]
+}
+
 export function suspendLambdaExports(tools: Toolchain) {
   const c=tools.compilerOptions
   const flag=c.freeCompilerArgs?.find(v=>v.split("=")[0]==="-Xsuspend-lambda-exporting")
@@ -109,7 +120,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
       KJS_KLIB_INDEX: phase === "frontend" ? inference.index : undefined } : process.env
     // A snapshot-only session can activate its checker on the first JVM
     // request. Keep the parent event loop available to serve that request.
-    const result = await execute(java, [
+    const result = await execute(java, javaArgs(work, [
       "--enable-native-access=ALL-UNNAMED",
       ...(phase==="frontend" && inference?.kmrOutput ? ["-Dkjs.kmrOutput="+inference.kmrOutput] : []),
       ...(phase === "link" ? ["-Dkjs.linkModule="+name,...jsBackendProperties(tools)] : []),
@@ -120,7 +131,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
         phase==="frontend" && inference && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
       ...(inputs ? ["-libraries", inputs] : []), ...flags.common,
       "-ir-output-name", name, ...args,
-    ], { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).catch(error => {
+    ]), { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).catch(error => {
       if (typeof error.code === "string" && !error.stdout && !error.stderr)
         throw new Error(`Cannot start Java (Java ${versions.runtime}+): ${error.code}`)
       const details = ((error.stdout ?? "") + (error.stderr ?? "")).trim()

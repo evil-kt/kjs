@@ -1,12 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { execFileSync } from "node:child_process"
 import { cpSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,statSync,writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { developmentSession } from "../tool/index.mjs"
-import { stageShelf } from "../scripts/shelf-project.mjs"
+import { stageShelf, installShelf } from "../scripts/shelf-project.mjs"
 import { shelfAbiEdits } from "../scripts/shelf-abi.mjs"
 
 function project(t) {
@@ -123,7 +122,7 @@ test("primary constructor defaults and property types recheck the class and its 
 test("shelf ABI edits, new JS exports and invalid callers are published as complete groups",async t=>{
   const {root,out,read,write,snapshot}=project(t)
   stageShelf(root,{direct:true})
-  execFileSync("npm",["install","--include=dev","--no-fund","--no-audit","--ignore-scripts"],{cwd:root})
+  installShelf(root)
   const session=developmentSession(root)
   try {
     const first=await session.build()
@@ -134,7 +133,7 @@ test("shelf ABI edits, new JS exports and invalid callers are published as compl
       write(edit.member,edit.code)
       const result=await session.build()
       compiled(result,edit.files)
-      const expected=edit.outputs.map(name=>"kotlin_shelf/shelf/"+name+".mjs").sort()
+      const expected=edit.outputs.map(name=>join("kotlin_shelf","shelf",name+".mjs")).sort()
       assert.deepEqual(result.changedModules.map(p=>p.slice(out.length+1)).sort(),expected)
       const next=snapshot()
       assert.equal(next.size,previous.size)

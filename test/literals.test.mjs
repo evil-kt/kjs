@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { normalize } from "node:path"
 import { ranges, updateText } from "../tool/literals.mjs"
 import { connect } from "../tool/hmr-client.mjs"
 
-const path = "/tmp/Two.kt"
+const path = normalize("/tmp/Two.kt")
 const body = (title, subtitle, tag) => `class First { fun content() { span("${title}"); span("${subtitle}") } }
 class Second { fun content() { span("${tag}") } }`
 const src = body("A", "B", "C")
-const row = (name, start, end) => [name, start, end, path].join("\t")
+const row = (name, start, end) => [name, start, end, path.replaceAll("\\","/")].join("\t")
 const boundary = src.indexOf("\n")
 const index = [row("First", 0, boundary), row("Second", boundary + 1, src.length)].join("\n")
 const slots = ["A", "B", "C"].reverse().map(v => {

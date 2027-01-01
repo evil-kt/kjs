@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { execFileSync } from "node:child_process"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync,
   rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -8,7 +7,7 @@ import { basename, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { developmentSession } from "../tool/index.mjs"
 import { compileProject } from "../tool/compile.mjs"
-import { stageShelf } from "../scripts/shelf-project.mjs"
+import { stageShelf, installShelf } from "../scripts/shelf-project.mjs"
 import { treeShelf } from "../scripts/shelf-tree.mjs"
 
 const read=path=>readFileSync(path,"utf8")
@@ -20,7 +19,7 @@ function fixture(t,shelf=false) {
   const options={name:"plain",platform:"browser"}
   if (shelf) {
     stageShelf(root,{direct:true})
-    execFileSync("npm",["install","--ignore-scripts","--include=dev","--no-fund","--no-audit"],{cwd:root})
+    installShelf(root)
   } else {
     mkdirSync(src)
     writeFileSync(join(root,"package.json"),'{"name":"plain","type":"module"}')
