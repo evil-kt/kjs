@@ -351,7 +351,11 @@ fun invalid() = choose(false)
   const env = {...process.env, KJS_NODE: process.execPath}
   delete env.KJS_SOCKET
   if (installed) {
-    for (const key of Object.keys(env)) if (key.startsWith("KJS_") && !["KJS_CACHE","KJS_TEST_EDITOR"].includes(key)) delete env[key]
+    // The installed app must discover Node and kjs independently. Preserve
+    // only test controls needed by the starter for the staged fixture.
+    const keep = ["KJS_CACHE","KJS_TEST_EDITOR"]
+    if (live) keep.push("KJS_LIVE_MODULE","KJS_LIVE_DIAGNOSTICS_FIRST","KJS_LIVE_SAVE")
+    for (const key of Object.keys(env)) if (key.startsWith("KJS_") && !keep.includes(key)) delete env[key]
   }
   if (test) {
     if (typeSystem || klib) env.KJS_INFERENCE_TRACE = join(dirname(project),"types.tsv")

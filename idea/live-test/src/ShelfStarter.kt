@@ -8,6 +8,7 @@ import com.intellij.ide.impl.OpenProjectTask
 import com.intellij.ide.impl.ProjectUtil
 import com.intellij.ide.trustedProjects.TrustedProjects
 import com.intellij.lang.typescript.compiler.TypeScriptServiceHolder
+import com.intellij.lang.typescript.compiler.languageService.TypeScriptServerServiceImpl
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModernApplicationStarter
 import com.intellij.openapi.application.readAction
@@ -74,6 +75,8 @@ class ShelfStarter : ModernApplicationStarter() {
             val function=original+"\nfun latestEdition(book: Book) = book.title\n"
             val coldEdit=System.getenv("KJS_LIVE_MODULE")=="1"
             if (coldEdit) {
+                val before=live.published
+                check(!TypeScriptServiceHolder.hasAnyCreatedServices(project)) { "TS already started during import" }
                 withContext(Dispatchers.EDT) { WriteCommandAction.runWriteCommandAction(project) { doc.setText(added) } }
                 withTimeout(12000) {
                     while (live.completed!=live.requested) {
@@ -81,6 +84,10 @@ class ShelfStarter : ModernApplicationStarter() {
                         delay(10)
                     }
                 }
+                check(live.published==before && !TypeScriptServiceHolder.hasAnyCreatedServices(project)) {
+                    "A Kotlin draft started TS without an open consumer"
+                }
+                println("[live] declaration prepared without starting TS")
             }
             val file = readAction { checkNotNull(PsiManager.getInstance(project).findFile(input)) }
             val editor = withContext(Dispatchers.EDT) {
@@ -135,6 +142,10 @@ class ShelfStarter : ModernApplicationStarter() {
                 if (label!="initial") { edit(text,commit=false); awaitUpdate() }
                 val ready=ms(time)
                 val focus=if (label.startsWith("function")) "fromModule" else "fromFile"
+                val firstErrors = if (label=="initial" && coldEdit && System.getenv("KJS_LIVE_DIAGNOSTICS_FIRST")=="1") {
+                    println("[live] requesting diagnostics before completion")
+                    errors()
+                } else null
                 val first=complete(focus)
                 val listed=ms(time)
                 val mismatches = 1+listOf(field,func).count { it=="number" }+if (inferred) 2 else 0
@@ -143,7 +154,9 @@ class ShelfStarter : ModernApplicationStarter() {
                     d.any { it.startsWith("TS2339") && "'latestEdition'" in it } == (func=="absent") &&
                     d.count { it.startsWith("TS2322") }==mismatches &&
                     d.count { it.startsWith("TS2345") }==if (func=="argument") 1 else 0
-                val diagnostic=diagnostics(label,::matches)
+                val diagnostic=if (coldEdit && label=="initial") (firstErrors ?: errors()).also {
+                    check(matches(it)) { "Stale first diagnostics: $it" }
+                } else diagnostics(label,::matches)
                 val checked=ms(time)
                 val fields=if (focus=="fromFile") first else complete("fromFile")
                 val virtual=complete("fromVirtual")
@@ -151,8 +164,10 @@ class ShelfStarter : ModernApplicationStarter() {
                 println("[live] $label ready=$ready completion=$listed diagnostics=$checked files="+
                     live.lastAnalyzed.map { File(it).name }+" exports="+live.lastExports+" $fields $functions "+
                     diagnostic.map { it.substringBefore(':') })
-                check(fields==virtual && fields.containsAll(listOf("title","pages","code","caption")))
-                check("edition" in fields == (field!="absent"))
+                check(fields==virtual && fields.containsAll(listOf("title","pages","code","caption"))) {
+                    "$label: fromFile=$fields, fromVirtual=$virtual"
+                }
+                check("edition" in fields == (field!="absent")) { "$label: expected edition=$field, received $fields" }
                 check("latestEdition" in functions == (func!="absent"))
                 if (label=="field-add" || label=="field-change" || label=="function-add" || label=="function-change") {
                     check(live.lastAnalyzed==setOf(path.path)) { live.lastAnalyzed }
@@ -178,6 +193,33 @@ class ShelfStarter : ModernApplicationStarter() {
                 verify("initial",added,"string")
                 verify("clear-first-edit",original)
             } else verify("initial",original)
+
+            // An IDE restart of the TypeScript process loses protocol-only
+            // documents. No further Kotlin edit should be needed to recover.
+            suspend fun verifyServiceRestart() {
+                if (!coldEdit) return
+                val service=ts as TypeScriptServerServiceImpl
+                edit(added)
+                awaitUpdate()
+                val previous=checkNotNull(service.currentSessionId)
+                val published=live.published
+                val revision=live.requested
+                service.restart()
+                withTimeout(15000) {
+                    while (service.currentSessionId==null || service.currentSessionId==previous || live.published==published) {
+                        check(live.failure==null) { live.failure.orEmpty() }
+                        delay(10)
+                    }
+                }
+                val fields=complete("fromFile")
+                check("edition" in fields && live.requested==revision) { "Restart lost the draft: $fields" }
+                val issues=errors()
+                check(issues.none { "'edition'" in it } && issues.any { it.startsWith("TS2322") }) { issues }
+                check(path.readText()==original && emitted()==disk)
+                println("[live] fresh TS session received the unchanged Kotlin draft")
+                edit(original)
+                awaitUpdate()
+            }
 
             suspend fun verifyAutomaticMarkup() {
                 if (System.getenv("KJS_LIVE_MARKUP")=="1") {
@@ -481,7 +523,9 @@ class ShelfStarter : ModernApplicationStarter() {
                 val draft = "fun firstDraft(book: Book) = book.title\n"
                 changeReader(savedReader+"\n"+draft)
                 check("firstDraft" in complete("fromReader") && "firstDraft" in complete("allBooks"))
-                diagnostics("first-export-added") { d->d.none { "'firstDraft'" in it } && d.any { "TS2322" in it } }
+                fun exported(d:List<String>) = d.none { "'firstDraft'" in it } && d.any { "TS2322" in it }
+                if (coldEdit) errors().let { check(exported(it)) { "Stale first export diagnostics: $it" } }
+                else diagnostics("first-export-added",::exported)
                 changeReader(savedReader+"\n@dev.kjs.JsIgnore "+draft)
                 check("firstDraft" !in complete("fromReader") && "firstDraft" !in complete("allBooks"))
                 changeReader("@file:dev.kjs.JsIgnore\n"+savedReader+"\n"+draft)
@@ -499,8 +543,11 @@ class ShelfStarter : ModernApplicationStarter() {
                 val withoutFunction = original.substringBeforeLast("fun current(")
                 edit(withoutFunction)
                 awaitUpdate()
-                check("current" !in complete("fromModule"))
-                diagnostics("removed-function") { d->d.any { "TS2339" in it && "'current'" in it } }
+                val names=complete("fromModule")
+                check("current" !in names) { "Deleted export still present: $names" }
+                fun removed(d:List<String>) = d.any { "TS2339" in it && "'current'" in it }
+                if (coldEdit) errors().let { check(removed(it)) { "Stale removal diagnostics: $it" } }
+                else diagnostics("removed-function",::removed)
                 val withoutProperty = original.lines().filterNot { "inventoryId" in it }.joinToString("\n")
                 edit(withoutProperty)
                 awaitUpdate()
@@ -616,6 +663,7 @@ class ShelfStarter : ModernApplicationStarter() {
             verifyConcurrentEditors()
             verifyFirstExport()
             verifyRemoval()
+            verifyServiceRestart()
             verifyMemberTypes()
             measureWarmEdits()
             verifyRapidEdits()
