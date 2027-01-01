@@ -27,7 +27,7 @@ npx kjs --version
 
 ## 运行示例
 
-需要 Node.js 22.14+ 和 npm，支持 macOS 与 Linux。kjs 默认依次检查 `JAVA_HOME` 和 `PATH` 中的 Java，优先使用本机的 Java 21 或更高版本。两者都不满足要求时，复用缓存或下载锁定的 JRE 21。无需预装 Java、Gradle 或 Webpack。
+需要 Node.js 22.14+ 和 npm，支持 macOS 与 Linux，Windows 可使用系统 JDK。kjs 默认依次检查 `JAVA_HOME` 和 `PATH` 中的 Java，优先使用本机的 Java 21 或更高版本。两者都不满足要求时，复用缓存或下载锁定的 JRE 21。Windows 下请在 `JAVA_HOME` 或 `PATH` 中提供 JDK 21，也可以通过 `java` 字段指定安装位置。
 
 要固定编译用的 Java，可在 `kotlin.json` 中设置 `"java": "./tools/jdk-21"` 或 `"java": "/opt/jdk-21/bin/java"`。指定后不会自动切换 JVM。
 

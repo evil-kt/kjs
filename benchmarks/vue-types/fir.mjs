@@ -24,7 +24,7 @@ const archived = JSON.parse(read(join(repo,"package.json"))).version === "0.14.0
 const out = (name,value)=>writeFileSync(join(outDir,name),value)
 const fixtures = new Map()
 const functions = new Map()
-const contract = read(join(project.src,"Types.kt")).split('"""')[1]
+const contract = read(join(project.src,"Types.kt")).replace(/\r\n?/g,"\n").split('"""')[1]
 const ns = "dev.kjs.npm.vue."
 function kType([kind,...rest]){
   if(kind==="function") return "(" + rest.slice(1,-1).map(kType).join(", ") + ") -> " + kType(rest.at(-1))
@@ -133,7 +133,7 @@ async function compile(cases, stage, fallback="typescript", discoverOnly=false) 
   if(!existsSync(trace)) throw Error(error.slice(0,1300)||"missing trace")
   out(stage+".tsv",read(trace))
   const errors = new Map()
-  for (const match of error.matchAll(/([^/\s]+\.kt):(\d+):(\d+): error: (.+)/g)) {
+  for (const match of error.matchAll(/([^/\\\s]+\.kt):(\d+):(\d+): error: (.+)/g)) {
     const name=match[1]==="Usage.kt"?names[Number(match[2])-1]:null
     if(!name) throw Error("Diagnostic outside the sample: "+match[0])
     const msg=match[4]

@@ -1,7 +1,8 @@
 import { once } from "node:events"
-import { createHash } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Worker, isMainThread, workerData, parentPort } from "node:worker_threads"
 import { ScriptSnapshots } from "./snapshots.mjs"
@@ -72,7 +73,8 @@ export function inferenceHost({queryTimeoutMs=2500}={}) {
     async open(header,base,context) {
       if (closed) throw Error("TypeScript inference host is closed")
       let thread
-      const dir=mkdtempSync("/tmp/kjs-")
+      // Unix 套接字路径有长度限制，Windows 使用用户临时目录内的连接信息。
+      const dir=mkdtempSync(process.platform==="win32" ? join(tmpdir(),"kjs-") : "/tmp/kjs-")
       directories.add(dir)
       const endpoint=join(dir,"ts.sock")
       const send=(op,data)=>request(thread,{op,endpoint,...data})
@@ -232,6 +234,9 @@ async function listen(data,snapshots,query,queryTimeoutMs) {
     const payload = encodeTree(snapshot)
     const checksum = createHash("sha256").update(payload).digest("hex")
     writeFileSync(endpoint + ".ir", checksum + "\n" + payload, { mode: 0o600 })
+    // Windows 上 Node 的本地管道与 JVM 的 Unix 域套接字不互通。
+    // 每个编译会话独立监听回环地址，先校验随机凭证，再处理原有协议。
+    const prefix=process.platform==="win32" ? randomBytes(32).toString("hex")+" " : ""
     server = createServer(socket => {
       clients.add(socket)
       const client=new AbortController()
@@ -246,14 +251,15 @@ async function listen(data,snapshots,query,queryTimeoutMs) {
       let request = ""
       socket.on("data", async function receive(chunk) {
         request += chunk
-        if (request.length > 65536) return socket.destroy()
+        if (request.length > 65536 + prefix.length) return socket.destroy()
         if (!request.endsWith("\n")) return
+        if (!request.startsWith(prefix)) return socket.destroy()
         // One request per connection. Keep reading EOF so that an editor
         // disconnect is observed while the worker is still computing.
         socket.off("data",receive)
         let timer
         try {
-          const input = JSON.parse(request)
+          const input = JSON.parse(request.slice(prefix.length))
           if (input.version !== version || input.environment !== environment) throw new Error("Mismatched TS snapshot")
           if (input.op === "imports") {
             const names = completeImport(context,input.name)
@@ -275,8 +281,9 @@ async function listen(data,snapshots,query,queryTimeoutMs) {
         } finally { clearTimeout(timer) }
       })
     })
-    server.listen(endpoint)
+    server.listen(prefix ? {host:"127.0.0.1",port:0} : endpoint)
     await once(server,"listening")
+    if (prefix) writeFileSync(endpoint,server.address().port+" "+prefix.trim(),{flag:"wx",mode:0o600})
     return {close,stats:checker.stats,versions:checker.versions}
   } catch(error) { await close(); throw error }
 }

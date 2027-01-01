@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { isAbsolute, join } from "node:path"
+import { isAbsolute, join, normalize } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics } from "../lib/bindings.js"
 import { workspaceRoots } from "../lib/runtime-packages.js"
@@ -34,7 +34,7 @@ export function kotlinResolution(context, base, options, sys) {
   if (!context?.require) return {}
   return {resolveModuleNameLiterals(literals,containingFile,redirected,compilerOptions,source) {
     return literals.map(literal=>{
-      const mode=containingFile===base ? ts.ModuleKind.CommonJS :
+      const mode=normalize(containingFile)===normalize(base) ? ts.ModuleKind.CommonJS :
         source && ts.getModeForUsageLocation(source,literal,compilerOptions)
       return ts.resolveModuleName(literal.text,containingFile,options,sys,undefined,redirected,mode)
     })
@@ -52,13 +52,13 @@ export function typeContext(p) {
   if (p.tsconfig) {
     const parsed = ts.getParsedCommandLineOfConfigFile(p.tsconfig, {}, {
       ...ts.sys, readFile(file) {
-        if (file.endsWith(".json")) inputs.add(file)
+        if (file.endsWith(".json")) inputs.add(normalize(file))
         return ts.sys.readFile(file)
       },
       onUnRecoverableConfigFileDiagnostic: d => checkDiagnostics(p.tsconfig, [d]),
     })
     checkDiagnostics(p.tsconfig, parsed.errors.filter(e => e.code !== 18003))
-    scripts = parsed.fileNames
+    scripts = parsed.fileNames.map(normalize)
     options = { ...defaults, ...parsed.options }
     // An explicit Node module target owns its resolution default. Injecting
     // Bundler here makes a valid NodeNext consumer fail before FIR runs.

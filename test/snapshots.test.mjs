@@ -13,9 +13,16 @@ import {projectAt} from "../tool/project.mjs"
 import {inferenceHost} from "../tool/service.mjs"
 import {version,encodeTree,node} from "../tool/type-ir.mjs"
 
+function openRequest(endpoint,input) {
+  const win=process.platform==="win32"
+  const [port,key]=win ? readFileSync(endpoint,"utf8").split(" ") : []
+  const socket=createConnection(win ? {host:"127.0.0.1",port:Number(port)} : endpoint)
+  socket.write((win ? key+" " : "")+JSON.stringify({version,environment:"web",...input})+"\n")
+  return socket
+}
+
 async function probe(endpoint,input) {
-  const socket=createConnection(endpoint)
-  socket.write(JSON.stringify({version,environment:"web",...input})+"\n")
+  const socket=openRequest(endpoint,input)
   let response=""
   for await (const chunk of socket.setEncoding("utf8")) response+=chunk
   return response
@@ -55,9 +62,7 @@ test("cancelling one reader preserves its peer, cancelling the last retires the 
   const keep={op:"plan",signature:"(x:string): string"}
   const discard={op:"plan",signature:"(n:number): number"}
   function pending(input) {
-    const socket=createConnection(endpoint)
-    socket.write(JSON.stringify({version,environment:"web",...input})+"\n")
-    return socket
+    return openRequest(endpoint,input)
   }
   const first=pending(keep), last=pending(discard)
   const answer=probe(endpoint,keep)
@@ -99,6 +104,31 @@ test("a stopped checker rejects its in-flight request and the next query starts 
   assert.deepEqual(host.stats(),{workers:2,queries:2,joined:0,cancelled:0})
   await host.close()
   await assert.rejects(host.open("",process.cwd(),{projectionModule:"next"}),/closed/)
+})
+
+test("推断服务只响应当前会话的请求，关闭会话时清理连接信息",async t=>{
+  const host=inferenceHost()
+  t.after(()=>host.close())
+  const {endpoint,close}=await host.open("",import.meta.dirname,{projectionModule:"test"})
+  const win=process.platform==="win32"
+  const [port,key]=win ? readFileSync(endpoint,"utf8").split(" ") : []
+  const query=prefix=>new Promise((resolve,reject)=>{
+    const socket=createConnection(win ? {host:"127.0.0.1",port:Number(port)} : endpoint)
+    let reply=""
+    socket.setEncoding("utf8")
+    socket.on("error",reject)
+    socket.on("data",chunk=>reply+=chunk)
+    socket.on("end",()=>resolve(reply))
+    socket.write(prefix+JSON.stringify({op:"imports",name:"npm",environment:"main",version})+"\n")
+  })
+  if (win) {
+    assert.match(key,/^[0-9a-f]{64}$/)
+    assert.equal(await query("wrong "),"")
+  }
+  assert.equal(await query(win ? key+" " : ""),"imports:0:0:")
+  await close()
+  assert.throws(()=>statSync(endpoint+".ir"),{code:"ENOENT"})
+  assert.throws(()=>statSync(endpoint),{code:"ENOENT"})
 })
 
 function project(t) {

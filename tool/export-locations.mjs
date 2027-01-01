@@ -1,6 +1,6 @@
 import {existsSync,readFileSync,realpathSync,statSync} from "node:fs"
 import {SourceMap} from "node:module"
-import {dirname,isAbsolute,join,relative,resolve,sep} from "node:path"
+import {dirname,isAbsolute,join,relative,resolve,sep,normalize as normalizePath} from "node:path"
 import ts from "typescript"
 
 // Keep offsets in the same LF-normalized UTF-16 coordinates as IDEA documents.
@@ -109,11 +109,12 @@ export function exportLocations(inputs=new Set(),isolated) {
       const start=token.getStart(file)
       const {line,character}=file.getLineAndCharacterOfPosition(start)
       const name=declaration.name?.getText(file)
-      const mapping=isolated?.get(file.fileName)
+      const path=normalizePath(file.fileName)
+      const mapping=isolated?.get(path)
       if (mapping) return mapping.locate(start,name)
       if (!lines.has(file)) lines.set(file,file.text.includes("\r") ? lineStarts(normalize(file.text)) : null)
       const offset=lines.get(file)?.[line]
-      const point={file:file.fileName,offset:offset===undefined ? start : offset+character,
+      const point={file:path,offset:offset===undefined ? start : offset+character,
         line:line+1,column:character+1,identifier:name}
       if (name && file.isDeclarationFile) {
         try {

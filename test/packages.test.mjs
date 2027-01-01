@@ -92,7 +92,7 @@ test("workspace packages can be symlinked, individual artifacts cannot escape th
   })
   setup(["./lib.klib"])
   put(join(lib, "lib.klib"), klib("example"))
-  symlinkSync(lib, link)
+  symlinkSync(lib, link, process.platform==="win32" ? "junction" : "dir")
   const read = () => resolveKotlinPackages(app, config)
   assert.equal(read()[0].libraries[0].module, "example")
   setup(["./lib.klib"], { integrity: { "lib.klib": read()[0].libraries[0].sha256, "missing.klib": "missing" } })
@@ -105,9 +105,15 @@ test("workspace packages can be symlinked, individual artifacts cannot escape th
   assert.throws(read, /Unsupported kjs package format/)
   setup(["./../escape.klib"])
   assert.throws(read, /package-relative/)
-  put(join(root, "escape.klib"), klib("outside"))
-  symlinkSync(join(root, "escape.klib"), join(lib, "escape.klib"))
-  setup(["./escape.klib"])
+  if (process.platform==="win32") {
+    put(join(root,"outside/escape.klib"),klib("outside"))
+    symlinkSync(join(root,"outside"),join(lib,"link"),"junction")
+    setup(["./link/escape.klib"])
+  } else {
+    put(join(root, "escape.klib"), klib("outside"))
+    symlinkSync(join(root, "escape.klib"), join(lib, "escape.klib"))
+    setup(["./escape.klib"])
+  }
   assert.throws(read, /Invalid package path/)
   setup(["./lib.klib"])
   put(join(lib, "lib.klib"), klib("wrongTarget", "", "NATIVE"))
@@ -154,7 +160,7 @@ test("linked workspace packages resolve physical peers once, preserving separate
   const bridge=install("bridge",{format:1},{dependencies:{linked:"*"}})
   for (const dir of [bridge,app]) {
     mkdirSync(join(dir,"node_modules"),{recursive:true})
-    symlinkSync(shared,join(dir,"node_modules/linked"))
+    symlinkSync(shared,join(dir,"node_modules/linked"),process.platform==="win32" ? "junction" : "dir")
   }
   const widget=(base,version,module)=>{
     const where=install("widgets",{format:1,libraries:["./api.klib"]},{version},base)

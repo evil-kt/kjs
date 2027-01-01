@@ -1,7 +1,9 @@
 package dev.kjs.query
 
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
@@ -19,14 +21,27 @@ internal class TypeTransport(private val endpoint: String?, private val checkCan
         if (Thread.currentThread().isInterrupted) throw CancellationException("TS inference cancelled")
     }
 
+    private val connection by lazy {
+        val path = endpoint ?: throw InferenceProblem("Missing TS service endpoint")
+        if (File.separatorChar == '\\') {
+            val match = Regex("([0-9]{1,5}) ([a-f0-9]{64})").matchEntire(File(path).readText())
+                ?: throw InferenceProblem("Invalid TS service endpoint")
+            val port = match.groupValues[1].toInt()
+            if (port !in 1..65535) throw InferenceProblem("Invalid TS service port")
+            Triple(StandardProtocolFamily.INET, InetSocketAddress("127.0.0.1", port), match.groupValues[2] + " ")
+        } else {
+            Triple(StandardProtocolFamily.UNIX, UnixDomainSocketAddress.of(path), "")
+        }
+    }
+
     fun exchange(request: String): TsType {
-        val address = UnixDomainSocketAddress.of(endpoint ?: throw InferenceProblem("Missing TS service endpoint"))
-        val output = ByteBuffer.wrap(request.toByteArray())
-        if (output.remaining() > 65536) throw InferenceProblem("TS request exceeds 64 KiB")
+        val (family, address, prefix) = connection
+        val output = ByteBuffer.wrap((prefix + request).toByteArray())
+        if (output.remaining() > 65536 + prefix.length) throw InferenceProblem("TS request exceeds 64 KiB")
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         val response = ByteArrayOutputStream()
         val input = ByteBuffer.allocate(4096)
-        SocketChannel.open(StandardProtocolFamily.UNIX).use { channel ->
+        SocketChannel.open(family).use { channel ->
             channel.configureBlocking(false)
             Selector.open().use { selector ->
                 val connected = channel.connect(address)

@@ -1,7 +1,7 @@
 // npm runs dependency hooks before it saves a newly added dependency to
 // package.json. Only initialize the package directly owning this installation.
 import { existsSync, readFileSync, realpathSync, readdirSync } from "node:fs"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve, sep } from "node:path"
 
 const env = process.env
 const read = path => JSON.parse(readFileSync(path, "utf8"))
@@ -13,7 +13,7 @@ function isTransitive(modules, name) {
     if (entry.startsWith(".")) continue
     const children = entry.startsWith("@") ? readdirSync(join(modules, entry)).map(child => join(entry, child)) : [entry]
     for (const child of children) {
-      if (child === name) continue
+      if (child.split(sep).join("/") === name) continue
       const path = join(modules, child, "package.json")
       if (!existsSync(path)) continue
       const pkg = read(path)
@@ -40,7 +40,7 @@ async function install() {
   const existing = existsSync(join(root, "kotlin.json"))
   if (!dependsOn(pkg,name,["dependencies","devDependencies","optionalDependencies"]) &&
       !(root === dirname(modules) && env.npm_command === "install" && !pkg.workspaces && !isTransitive(modules,name))) return
-  if (root !== dirname(modules) && !root.startsWith(dirname(modules) + "/")) return
+  if (root !== dirname(modules) && !root.startsWith(dirname(modules) + sep)) return
   if (!existing && !(pkg.kjs && !pkg.kjs.platforms)) {
     const { initialize } = await import("../tool/init.mjs")
     initialize(root, { version: env.KJS_KOTLIN_VERSION || env.npm_config_kotlin_version,

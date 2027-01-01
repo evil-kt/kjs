@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
-import { dirname, extname, join, sep } from "node:path"
+import { dirname, extname, join, sep, normalize } from "node:path"
 import ts from "typescript"
 import { vueDocuments } from "./idea-vue.mjs"
 import { propertyKeys } from "./idea-keys.mjs"
@@ -107,7 +107,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     return ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n) || ts.isPropertyDeclaration(n) ||
       ts.isPropertySignature(n)
   }
-  const get = file=>files.get(file) ?? declarations.get(file)
+  const get = file=>files.get(normalize(file)) ?? declarations.get(normalize(file))
   const disk = new ScriptSnapshots().open()
   const host = {
     ...ts.sys,
@@ -145,13 +145,13 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       visited.add(file.fileName)
       if (!isolatedModule(file)) return null
       const data = get(file.fileName)
-      if (data) versions.set(file.fileName,data.version)
+      if (data) versions.set(normalize(file.fileName),data.version)
       for (const ref of file.imports) {
         const symbol = checker.getSymbolAtLocation(ref)
         const target = symbol?.declarations?.length===1 && symbol.declarations[0]
         if (!target || !ts.isSourceFile(target)) return null
-        if (!files.has(target.fileName) && !declarations.has(target.fileName) &&
-            !target.fileName.startsWith(base+sep)) return null
+        const path = normalize(target.fileName)
+        if (!files.has(path) && !declarations.has(path) && !path.startsWith(base+sep)) return null
         queue.push(target)
       }
     }
@@ -271,7 +271,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
         const signatures=checker.getTypeOfSymbolAtLocation(fn,fn.valueDeclaration).getCallSignatures()
         if (!signatures.length) continue
         if (signatures.length===1 && forwardsArgument(checker,signatures[0])) {
-          forwarders.push({source:source.fileName,export:entry.name})
+          forwarders.push({source:normalize(source.fileName),export:entry.name})
           continue
         }
         const found=new Map()
@@ -286,16 +286,16 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
                 // edit graph. Use the current TS document, including drafts.
                 for (const decl of root.declarations ?? []) {
                   if (!decl.name || !ts.isIdentifier(decl.name) || decl.name.text!==member.name) continue
-                  const dest=files.get(decl.getSourceFile().fileName)
+                  const dest=files.get(normalize(decl.getSourceFile().fileName))
                   if (!dest) continue
                   const span=dest.range(decl.name.getStart(),decl.name.end)
                   if (span && dest.text.slice(span.start,span.end)===member.name)
-                    allNavigation.push({module:source.fileName,export:entry.name,member:member.name,
+                    allNavigation.push({module:normalize(source.fileName),export:entry.name,member:member.name,
                       file:dest.file,offset:span.start})
                 }
               }
               if (member===root || target?.kind!=="property" || member.name!==target.name) continue
-              found.set(root,{...target,source:source.fileName,export:entry.name,projection:projectionOf(member),
+              found.set(root,{...target,source:normalize(source.fileName),export:entry.name,projection:projectionOf(member),
                 edit:signatures.length===1 && roots.length===1?"direct":"uncertain"})
             }
           }
@@ -321,7 +321,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       if (source.symbol) for (const entry of checker.getExportsOfModule(source.symbol)) {
         const original=rootsOf(entry)
         const decl = original.length===1 && original[0].declarations?.[0]
-        const dest = decl && files.get(decl.getSourceFile().fileName)
+        const dest = decl && files.get(normalize(decl.getSourceFile().fileName))
         if (!dest || !decl.name || !ts.isIdentifier(decl.name)) continue
         const range=dest.range(decl.name.getStart(),decl.name.end)
         if (range) navigation.push({module:doc.file,export:entry.name,file:dest.file,offset:range.start})

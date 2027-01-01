@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url"
 import ts from "typescript"
 import { compilePlugin } from "../../lib/kotlin.js"
 import { cacheRoot, provision } from "../../lib/toolchain.js"
+import { npmCli } from "../../lib/runtime-packages.js"
 import { nativeAbi, nativeKey } from "../../lib/native-stdlib.js"
 import { treeShakeableStdlib } from "./tree-shaking.mjs"
 
@@ -20,7 +21,7 @@ const linker = ["StdlibLink.kt",
   "../../compiler/backend/JsPipeline.kt","../../compiler/backend/CoroutineInterop.kt","../../compiler/backend/RuntimeCalls.kt"]
 
 async function build(work) {
-  const tools = await provision({ kotlin:spec.kotlin, runtime:"managed", projection:false })
+  const tools = await provision({ kotlin:spec.kotlin, runtime:process.platform==="win32" ? "system" : "managed", projection:false })
   const classes = join(work,"classes")
   await compilePlugin(linker.map(file=>join(here,file)),classes,tools)
   const run = (cp, main, args) => execFileSync(tools.java, [
@@ -111,7 +112,9 @@ if (process.argv[1] && resolve(process.argv[1])===import.meta.filename) {
   const dir = await stdlibBuild(process.argv.includes("--force"))
   const output = resolve(process.argv.slice(2).find(s=>!s.startsWith("--")) ?? join(root,"release"))
   mkdirSync(output,{recursive:true})
-  execFileSync("npm",["pack","--ignore-scripts","--pack-destination",output],{cwd:dir,stdio:["ignore","ignore","inherit"]})
+  const cli=npmCli()
+  const args=["pack","--ignore-scripts","--pack-destination",output]
+  execFileSync(cli ? process.execPath : "npm",cli ? [cli,...args] : args,{cwd:dir,stdio:["ignore","ignore","inherit"]})
   if (process.argv.includes("--reference")) cpSync(join(dest,"reference.mjs"),join(output,"reference.mjs"))
   console.log("[stdlib]",filename)
 }

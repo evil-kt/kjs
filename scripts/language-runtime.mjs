@@ -46,7 +46,7 @@ export async function buildLanguage(checkout=root) {
     try { if (verifyLanguage(readFileSync(target),pkg).source===info.source) return }
     catch { /* regenerate an incomplete or outdated local build */ }
   }
-  const {java, compiler}=await provision({runtime:"managed",projection:false,upstreamStdlib:true,platforms:[]})
+  const {java, compiler}=await provision({runtime:process.platform==="win32" ? "system" : "managed",projection:false,upstreamStdlib:true,platforms:[]})
   const stdlib=compiler.find(f=>/^kotlin-stdlib-\d/.test(basename(f)))
   if (!stdlib) throw Error("Missing Kotlin JVM standard library")
   const tmp = mkdtempSync(join(tmpdir(),"kjs-language-"))

@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { basename, dirname, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, join, relative, resolve, sep, normalize } from "node:path"
 import { globSync } from "tinyglobby"
 import picomatch from "picomatch"
 import { typeContext, lockInputs } from "./typescript.mjs"
@@ -299,7 +299,7 @@ export function isGenerated(p,file) {
 }
 
 export function sources(p, { allowEmpty = false } = {}) {
-  const glob = patterns => globSync(patterns, { cwd: p.root, absolute: true, ignore: p.exclude, dot: true, followSymbolicLinks: false }).sort()
+  const glob = patterns => globSync(patterns, { cwd: p.root, absolute: true, ignore: p.exclude, dot: true, followSymbolicLinks: false }).map(normalize).sort()
   const kotlin = glob(p.include).filter(f => f.endsWith(".kt"))
   const scripts = p.config.typescript?.files ?? (p.tsconfig ? typeContext(p).scripts : glob(p.roots.map(dir =>
     (relative(p.root,dir) || ".") + (dir === p.root ? "/*.{mts,ts,js,mjs,tsx,jsx}" : "/**/*.{mts,ts,js,mjs,tsx,jsx}"))))

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { basename, dirname, join, relative, sep } from "node:path"
+import { basename, dirname, join, relative, sep, isAbsolute } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics } from "../lib/bindings.js"
 import { inspectLibrary } from "../lib/packages.js"
@@ -238,7 +238,7 @@ async function emitLocalApi(p, out) {
       }
     }] : [],
     platform: p.platform.names.some(n => n === "node" || n === "bun") ? "node" : "browser",
-    external: id => !id.startsWith(".") && !id.startsWith("/") && !id.startsWith("\0")
+    external: id => !id.startsWith(".") && !isAbsolute(id) && !id.startsWith("\0")
   })
   try {
     await bundle.write({ dir:out, entryFileNames:"[name]", format:es ? "es" : "cjs",

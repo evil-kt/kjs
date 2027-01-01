@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {appendFileSync,cpSync,existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
-import {dirname,join} from "node:path"
+import {posix,join} from "node:path"
 import {bundled,readKmrSources,syncKmr} from "../scripts/kmr-sources.mjs"
 
 function fixture(t) {
@@ -28,7 +28,7 @@ test("source updates preserve bytes and track edits, additions and removals with
   rmSync(join(checkout,"kmr.lock.json"))
   const original=syncKmr(checkout,dest)
   assert.equal(original.sha256,readKmrSources(bundled).sha256)
-  const src=join(dirname(original.common[0]),"Extra.kt")
+  const src=posix.join(posix.dirname(original.common[0]),"Extra.kt")
   writeFileSync(join(checkout,src),"package dev.evilkt.kmr.compiler\n")
   const extra=syncKmr(checkout,dest)
   assert.notEqual(original.sha256,extra.sha256)

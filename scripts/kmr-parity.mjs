@@ -51,7 +51,10 @@ for(const group of selected) for(const task of groups[group]) {
     delete env.KMR_HOME
     Object.assign(env,task.env)
   }
-  const run=spawnSync(task.command,task.args,{env,cwd:root,stdio:"inherit"})
+  // Windows 不能直接通过 spawnSync 执行 npm.cmd。由 npm 启动时复用当前 CLI。
+  const npmPath=task.command==="npm.cmd" && env.npm_execpath
+  const run=npmPath ? spawnSync(process.execPath,[npmPath,...task.args],{env,cwd:root,stdio:"inherit"}) :
+    spawnSync(task.command,task.args,{env,cwd:root,stdio:"inherit"})
   report.results.push({name,ms:Date.now()-start,status:run.status,signal:run.signal})
   save()
   if (run.error) throw run.error

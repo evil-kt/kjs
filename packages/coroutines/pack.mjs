@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { provision } from "../../lib/toolchain.js"
+import { npmCli } from "../../lib/runtime-packages.js"
 
 const root = import.meta.dirname
 const json = file => JSON.parse(readFileSync(join(root,file)))
@@ -15,7 +16,7 @@ export async function packCoroutines(dest = resolve(root,"../../release")) {
     await buildCoroutines(stage,pkg)
     mkdirSync(dest,{recursive:true})
     const args = ["pack","--json","--ignore-scripts","--pack-destination",dest]
-    const npm = process.env.npm_execpath
+    const npm = npmCli()
     const stdout = execFileSync(npm ? process.execPath : "npm",npm ? [npm,...args] : args,{cwd:stage,encoding:"utf8"})
     return join(dest,JSON.parse(stdout)[0].filename)
   } finally {
@@ -24,7 +25,7 @@ export async function packCoroutines(dest = resolve(root,"../../release")) {
 }
 export async function buildCoroutines(stage,pkg=json("package.json")) {
     const out = join(stage,"klib")
-    const {coroutineLibs} = await provision({ kotlin:pkg.kjs.kotlin, runtime:"managed", coroutines:true })
+    const {coroutineLibs} = await provision({ kotlin:pkg.kjs.kotlin, runtime:process.platform==="win32" ? "system" : "managed", coroutines:true })
     const integrity = pkg.kjs.integrity = {}
     mkdirSync(out,{recursive:true})
     for (const {path,sha256} of coroutineLibs) {

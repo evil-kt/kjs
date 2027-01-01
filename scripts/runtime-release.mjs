@@ -7,7 +7,7 @@ import { unzipSync } from "fflate"
 import { buildCoroutines } from "../packages/coroutines/pack.mjs"
 import { stdlibBuild } from "../packages/stdlib/pack.mjs"
 import { cacheRoot,runtimeVersions } from "../lib/toolchain.js"
-import { runtimePackage } from "../lib/runtime-packages.js"
+import { npmCli, runtimePackage } from "../lib/runtime-packages.js"
 import { buildLanguage } from "./language-runtime.mjs"
 import { prepareKmr } from "./prepare-kmr.mjs"
 
@@ -41,7 +41,9 @@ export async function packRuntimes({only,dest}={}) {
       if (pkg.name!==name || pkg.scripts || pkg.dependencies) throw Error("Unexpected runtime package "+name)
       Object.assign(pkg,{version,repository:{...cli.repository,directory:"packages/"+kind},publishConfig:cli.publishConfig})
       writeFileSync(path,JSON.stringify(pkg,null,2)+"\n")
-      const [result]=JSON.parse(execFileSync("npm",["pack","--json","--ignore-scripts","--pack-destination",work],
+      const npm=npmCli()
+      const args=["pack","--json","--ignore-scripts","--pack-destination",work]
+      const [result]=JSON.parse(execFileSync(npm ? process.execPath : "npm",npm ? [npm,...args] : args,
         {cwd:stage,encoding:"utf8"}))
       const files={}
       for (const {path:file} of result.files) {

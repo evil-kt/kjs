@@ -1,4 +1,4 @@
-import { basename, join } from "node:path"
+import { basename, join, normalize } from "node:path"
 import ts from "typescript"
 import { runtimeVersions } from "../lib/toolchain.js"
 import { nativeVersion } from "../lib/native-stdlib.js"
@@ -18,7 +18,7 @@ function exportOrigin(p, specifier, name) {
   const source = ts.createSourceFile(path,"import * as api from "+JSON.stringify(specifier),ts.ScriptTarget.Latest,true)
   const host = ts.createCompilerHost(options)
   const load = host.getSourceFile
-  host.getSourceFile = (file,...args)=>file===path ? source : load(file,...args)
+  host.getSourceFile = (file,...args)=>normalize(file)===path ? source : load(file,...args)
   const program = ts.createProgram([path,...roots],options,host)
   const checker = program.getTypeChecker()
   const mod = checker.getSymbolAtLocation(source.statements[0].moduleSpecifier)

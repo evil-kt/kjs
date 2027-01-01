@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
-import { basename, dirname, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, join, relative, resolve, sep, isAbsolute } from "node:path"
 import { inspectLibrary, locate, uniqueLibraries } from "../lib/packages.js"
 import Ajv from "ajv"
 
@@ -158,7 +158,7 @@ export function resolvePlatforms(root, pkg, names, trace) {
     if (ref === "web") ref = "browser"
     if (builtInNames.has(ref)) {
       file = join(builtins, ref + ".json")
-    } else if (ref.startsWith(".") || ref.startsWith("/")) {
+    } else if (ref.startsWith(".") || isAbsolute(ref)) {
       file = packageFile(owner, dir, ref)
     } else {
       const [id, key = "default", extra] = ref.split("#")

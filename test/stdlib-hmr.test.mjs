@@ -75,7 +75,7 @@ test("KLIB consumers report nested duplicate or incompatible runtime identities"
   for (const version of ["2.5.0","2.4.21"]) {
     install(join(dir,"books/node_modules",name),{name,version})
     assert.throws(()=>verifyRuntimeGraph(runtime,[lib]),e=>e.message.includes(version) &&
-      /Shared runtime conflict.*books@1.0.0.*books\/node_modules/.test(e.message))
+      /Shared runtime conflict.*books@1.0.0.*books[/\\]node_modules/.test(e.message))
   }
 })
 

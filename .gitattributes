@@ -1,4 +1,9 @@
 * text=auto
+# 标准库的内容标识包含这些文件的原始字节，Windows 检出也必须保留 LF。
+compiler/stdlib/*.kt text eol=lf
+compiler/stdlib/sources.json text eol=lf
+toolchain.lock.json text eol=lf
+bin/*.mjs text eol=lf
 *.bat text eol=crlf
 benchmarks/vue-types/**/*.csv text eol=crlf
 *.tgz binary

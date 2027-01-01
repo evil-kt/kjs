@@ -15,11 +15,11 @@ import { node, version, encodeTree } from "../../tool/type-ir.mjs"
 const dir = import.meta.dirname
 const repo = resolve(dir, "../..")
 const matrix = process.argv.includes("--matrix")
-const tools = await provision({ kotlin:process.env.KOTLIN ?? "2.5.0", projection:true, runtime:"managed" })
+const tools = await provision({ kotlin:process.env.KOTLIN ?? "2.5.0", projection:true, runtime:process.platform==="win32" ? "system" : "managed" })
 const cache = join(repo,".kjs/fir-types",tools.kotlinVersion)
 mkdirSync(cache,{recursive:true})
 const root = mkdtempSync(join(cache,"run-"))
-const read = path => readFileSync(path,"utf8")
+const read = path => readFileSync(path,"utf8").replace(/\r\n?/g,"\n")
 const put = (file, value) => writeFileSync(file,value)
 console.log("[probe]",root)
 

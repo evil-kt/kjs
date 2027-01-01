@@ -17,7 +17,10 @@ import { provision } from "../../../lib/toolchain.js"
 export const repo=resolve(import.meta.dirname,"../../..")
 export const production=process.argv.includes("--production")
 export const study=join(repo,".kjs/vue-study"), work=join(repo,production?".kjs/vue-official":".kjs/vue-75")
-export const read=path=>readFileSync(path,"utf8")
+export const read=path=>{
+  const text=readFileSync(path,"utf8")
+  return path.endsWith(".kt") ? text.replace(/\r\n?/g,"\n") : text
+}
 export const json=name=>JSON.parse(read(join(study,name+".json")))
 export const save=(name,data)=>writeFileSync(join(work,name),typeof data==="string"?data:JSON.stringify(data,null,2)+"\n")
 export const source=name=>join(import.meta.dirname,name)
@@ -183,7 +186,7 @@ export async function compileBatch(rows,label,snapshot,{mode="stock",emit=false,
   assert.doesNotMatch(error,/path too long/)
   if(live)assert.doesNotMatch(error,/service unavailable|timeout|Malformed TS|Unknown deferred/)
   const errors=new Map()
-  for(const match of error.matchAll(/([^/\s]+\.kt):(\d+):(\d+): error: (.+)/g)){
+  for(const match of error.matchAll(/([^/\\\s]+\.kt):(\d+):(\d+): error: (.+)/g)){
     const id=match[1]==="Usage.kt"?names[Number(match[2])-1]:null
     assert.ok(id,"unexpected error "+match[0])
     errors.set(id,[...(errors.get(id)??[]),match[4]])

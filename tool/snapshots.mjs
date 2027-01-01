@@ -1,4 +1,4 @@
-import { basename,join,sep } from "node:path"
+import { basename,join,normalize,sep } from "node:path"
 import ts from "typescript"
 
 // Keep only an edit range and a weak link, never the text of every previous
@@ -65,7 +65,7 @@ class ScriptView {
     this.store=store
     this.initial=initial
     this.records=new Map()
-    this.virtual=new Map(Object.entries(context.declarations ?? {}))
+    this.virtual=new Map(Object.entries(context.declarations ?? {}).map(([file,text])=>[normalize(file),text]))
     if (!base) return
     this.api=join(base,"__kjs_boundary__.d.ts")
     this.probe=join(base,"__kjs_call__.ts")
@@ -83,6 +83,8 @@ class ScriptView {
   }
 
   entry(file) {
+    // TypeScript 以正斜杠回查同一文件，快照键统一用系统路径。
+    file=normalize(file)
     if (file===this.probe) return this.call
     if (this.records.has(file)) return this.records.get(file)
     const virtual=this.virtual.has(file)
@@ -97,6 +99,7 @@ class ScriptView {
   getScriptVersion(file) { return this.entry(file)?.version ?? "missing" }
   readFile(file) { return this.entry(file)?.text }
   fileExists(file) {
+    file=normalize(file)
     if (file===this.probe || this.virtual.has(file)) return true
     return this.records.has(file) ? !!this.records.get(file) : ts.sys.fileExists(file)
   }
