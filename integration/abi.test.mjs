@@ -38,6 +38,88 @@ function compiled(result,files) {
   assert.equal(result.graph,undefined)
 }
 
+function plainProject(t) {
+  const fixture=project(t)
+  mkdirSync(join(fixture.root,"src"))
+  writeFileSync(join(fixture.root,"package.json"),'{"name":"plain","type":"module"}')
+  writeFileSync(join(fixture.root,"kotlin.json"),JSON.stringify({name:"plain",platform:"browser"}))
+  return fixture
+}
+
+test("wildcard imports track newly applicable overloads, ambiguity, recovery and removal",async t=>{
+  const {root,write,snapshot,current}=plainProject(t)
+  write("Fallback",'package fallback\ninternal fun render(x: Any): String = "any:" + x')
+  const initial='package preferred\ninternal fun marker(): String = "unused"'
+  write("Preferred",initial)
+  write("Other",'package unrelated\ninternal fun render(x: String): String = "other:" + x')
+  const caller='package shelf\nimport fallback.*\ninternal fun label() = render("book")'
+  write("Caller",caller)
+  write("Entry","package shelf\nfun result(): String = label()")
+  const session=developmentSession(root)
+  try {
+    await session.build()
+    assert.equal((await current()).result(),"any:book")
+    const both=caller.replace("import fallback.*","import fallback.*\nimport preferred.*")
+    write("Caller",both)
+    compiled(await session.build(),["Caller"])
+    write("Preferred",initial+'\ninternal fun render(x: String): String = "string:" + x')
+    compiled(await session.build(),["Preferred","Caller"])
+    assert.equal((await current()).result(),"string:book")
+    const before=snapshot()
+    write("Preferred",initial+'\ninternal fun render(x: Any): String = "bad:" + x')
+    await assert.rejects(session.build(),/Caller.kt.*ambigu/i)
+    assert.deepEqual(snapshot(),before)
+    assert.equal((await current()).result(),"string:book")
+    write("Preferred",initial)
+    compiled(await session.build(),["Preferred","Caller"])
+    assert.equal((await current()).result(),"any:book")
+    const stable=snapshot()
+    write("Preferred",initial.replace("package preferred","package renamed"))
+    await assert.rejects(session.build(),/Caller.kt.*unresolved reference.*preferred/i)
+    assert.deepEqual(snapshot(),stable)
+    write("Preferred",initial)
+    write("Caller",caller)
+    compiled(await session.build(),["Caller"])
+    write("Preferred",initial+'\ninternal fun render(x: String): String = "late:" + x')
+    compiled(await session.build(),["Preferred"])
+    assert.equal((await current()).result(),"any:book")
+  } finally {await session.close()}
+})
+
+test("primary constructor defaults and property types recheck the class and its callers",async t=>{
+  const {root,write,current,snapshot}=plainProject(t)
+  const original='package shelf\ninternal class Book(val title: String)'
+  const changed='package shelf\ninternal class Book(val title: String, val edition: Int = 2)'
+  write("Book",original)
+  write("Factory",'package shelf\nimport shelf.Book as Volume\ninternal fun book(): Volume = Volume("first")')
+  write("Reference",'package shelf\ninternal fun reference(): (String) -> Book = ::Book')
+  write("Read",'package shelf\ninternal fun read(book: Book): String = book.title')
+  write("Other",'package music\ninternal class Book(val title: String)')
+  write("Entry","package shelf\nfun result(): String = read(book())")
+  const session=developmentSession(root)
+  try {
+    await session.build()
+    assert.equal((await current()).result(),"first")
+    write("Book",changed)
+    compiled(await session.build(),["Book","Factory","Reference"])
+    write("Read",'package shelf\ninternal fun read(book: Book): String = book.title + book.edition')
+    compiled(await session.build(),["Read"])
+    assert.equal((await current()).result(),"first2")
+    const before=snapshot()
+    write("Book",changed.replace(" = 2",""))
+    await assert.rejects(session.build(),/Factory.kt.*no value passed.*edition/i)
+    assert.deepEqual(snapshot(),before)
+    assert.equal((await current()).result(),"first2")
+    write("Book",changed.replace("Int = 2",'String = "II"'))
+    compiled(await session.build(),["Book","Factory","Read","Reference"])
+    assert.equal((await current()).result(),"firstII")
+    write("Read",'package shelf\ninternal fun read(book: Book): String = book.title')
+    write("Book",original)
+    compiled(await session.build(),["Book","Factory","Read","Reference"])
+    assert.equal((await current()).result(),"first")
+  } finally {await session.close()}
+})
+
 test("shelf ABI edits, new JS exports and invalid callers are published as complete groups",async t=>{
   const {root,out,read,write,snapshot}=project(t)
   stageShelf(root,{direct:true})
@@ -109,10 +191,7 @@ test("shelf ABI edits, new JS exports and invalid callers are published as compl
 })
 
 test("an inferred return propagates to a fixed signature, overloads are reselected, unrelated names stay clean",async t=>{
-  const {root,write,current,snapshot}=project(t)
-  mkdirSync(join(root,"src"))
-  writeFileSync(join(root,"package.json"),'{"name":"plain","type":"module"}')
-  writeFileSync(join(root,"kotlin.json"),JSON.stringify({name:"plain",platform:"browser"}))
+  const {root,write,current,snapshot}=plainProject(t)
   const producer=`package model
 internal fun item() = "sample"
 internal fun render(x: Any): String = "any:" + x.toString()`

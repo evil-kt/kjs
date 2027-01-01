@@ -133,10 +133,12 @@ function measure(group, header, samples) {
 }
 
 async function jvm(batches) {
-  const tools = await provision()
+  const host = await provision()
+  const model = join(root,"lib/kjs-kmr.jar")
+  const tools = {...host,compiler:[...host.compiler,model]}
   const folder = join(root, "compiler/fir")
   const src = [...readdirSync(folder).filter(n=>n.endsWith(".kt")).sort().map(f=>join(folder,f)), join(import.meta.dirname,"Probe.kt")]
-  const key = createHash("sha256").update(tools.kotlinVersion)
+  const key = createHash("sha256").update(tools.kotlinVersion).update(readFileSync(model))
   for(const file of src) key.update(read(file))
   const classes = join(work, "jvm-" + key.digest("hex").slice(0,16))
   if (!existsSync(join(classes,"dev/kjs/query/ProbeKt.class"))) await compilePlugin(src,classes,tools)

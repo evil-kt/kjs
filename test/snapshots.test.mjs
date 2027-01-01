@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import {createConnection} from "node:net"
+import {once} from "node:events"
 import { mkdirSync,mkdtempSync,realpathSync,writeFileSync,readFileSync,rmSync,utimesSync,statSync } from "node:fs"
 import { dirname,join } from "node:path"
 import {tmpdir} from "node:os"
@@ -9,6 +11,95 @@ import {ScriptSnapshots} from "../tool/snapshots.mjs"
 import {typeContext} from "../tool/typescript.mjs"
 import {projectAt} from "../tool/project.mjs"
 import {inferenceHost} from "../tool/service.mjs"
+import {version,encodeTree,node} from "../tool/type-ir.mjs"
+
+async function probe(endpoint,input) {
+  const socket=createConnection(endpoint)
+  socket.write(JSON.stringify({version,environment:"web",...input})+"\n")
+  let response=""
+  for await (const chunk of socket.setEncoding("utf8")) response+=chunk
+  return response
+}
+
+test("detached snapshots defer the worker, join concurrent misses and isolate sessions", async t=>{
+  const host=inferenceHost()
+  t.after(()=>host.close())
+  const options={environment:"web",projectionModule:"books",roots:[],contracts:[]}
+  const session=await host.open("",process.cwd(),options)
+  const next=await host.open("",process.cwd(),options)
+  const bytes=readFileSync(session.endpoint+".ir","utf8")
+  assert.equal(session.snapshots,null)
+  assert.deepEqual(await session.versions(),[])
+  assert.equal(await probe(session.endpoint,{op:"imports",name:"npm.empty"}),encodeTree(node("imports")))
+  assert.match(await probe(session.endpoint,{op:"plan",environment:"stale"}),/Mismatched TS snapshot/)
+  assert.deepEqual(host.stats(),{workers:0,queries:0,joined:0,cancelled:0})
+  const query={op:"plan",signature:"(x: string): string"}
+  const replies=await Promise.all(Array.from({length:5},()=>probe(session.endpoint,query)))
+  assert.equal(new Set(replies).size,1)
+  assert.match(replies[0],/^plan:/)
+  assert.deepEqual(host.stats(),{workers:1,queries:1,joined:4,cancelled:0})
+  assert.deepEqual(await next.versions(),[])
+  assert.equal(await probe(next.endpoint,query),replies[0])
+  assert.deepEqual(host.stats(),{workers:1,queries:2,joined:4,cancelled:0})
+  assert.equal(readFileSync(session.endpoint+".ir","utf8"),bytes)
+  await session.close()
+  await assert.rejects(probe(session.endpoint,query),/ENOENT|ECONNREFUSED/)
+  assert.equal(await probe(next.endpoint,query),replies[0])
+  await next.close()
+})
+
+test("cancelling one reader preserves its peer, cancelling the last retires the job",async t=>{
+  const host=inferenceHost()
+  t.after(()=>host.close())
+  const {endpoint}=await host.open("",process.cwd(),{environment:"web",projectionModule:"books"})
+  const keep={op:"plan",signature:"(x:string): string"}
+  const discard={op:"plan",signature:"(n:number): number"}
+  function pending(input) {
+    const socket=createConnection(endpoint)
+    socket.write(JSON.stringify({version,environment:"web",...input})+"\n")
+    return socket
+  }
+  const first=pending(keep), last=pending(discard)
+  const answer=probe(endpoint,keep)
+  await t.waitFor(()=>assert.deepEqual(host.stats(),{workers:1,queries:2,joined:1,cancelled:0}))
+  first.destroy()
+  last.destroy()
+  await t.waitFor(()=>assert.equal(host.stats().cancelled,2))
+  const again=probe(endpoint,discard)
+  const [text,number]=await Promise.all([answer,again])
+  assert.match(text,/^plan:/)
+  assert.match(number,/^plan:/)
+  assert.notEqual(text,number)
+  assert.deepEqual(host.stats(),{workers:1,queries:3,joined:1,cancelled:2})
+})
+
+test("a slow cold query returns a diagnostic and its late reply is discarded",async t=>{
+  const host=inferenceHost({queryTimeoutMs:50})
+  t.after(()=>host.close())
+  const session=await host.open("",process.cwd(),{environment:"web",projectionModule:"books"})
+  const query={op:"plan",signature:"(x:string): string"}
+  assert.match(await probe(session.endpoint,query),/^failure:.*timed out/)
+  await session.versions() // barrier after the old worker reply
+  assert.match(await probe(session.endpoint,query),/^plan:/)
+  assert.deepEqual(host.stats(),{workers:1,queries:2,joined:0,cancelled:1})
+})
+
+test("a stopped checker rejects its in-flight request and the next query starts a fresh worker", async t=>{
+  const host=inferenceHost()
+  t.after(()=>host.close())
+  const session=await host.open("",process.cwd(),{environment:"web",projectionModule:"books"})
+  const query={op:"plan",signature:"(value:number): number"}
+  const created=once(process,"worker",{signal:AbortSignal.timeout(5000)})
+  const interrupted=probe(session.endpoint,query)
+  const [worker]=await created
+  await worker.terminate()
+  assert.match(await interrupted,/^failure:.*worker stopped/)
+  const retry=await probe(session.endpoint,query)
+  assert.match(retry,/^plan:/)
+  assert.deepEqual(host.stats(),{workers:2,queries:2,joined:0,cancelled:0})
+  await host.close()
+  await assert.rejects(host.open("",process.cwd(),{projectionModule:"next"}),/closed/)
+})
 
 function project(t) {
   const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs versioned snapshots-")))

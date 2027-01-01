@@ -9,7 +9,9 @@ import com.intellij.psi.PsiErrorElement
 import com.intellij.psi.PsiFileFactory
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.lang.typescript.compiler.TypeScriptServiceHolder
+import com.intellij.lang.typescript.compiler.languageService.TypeScriptMessageBus
 import com.intellij.lang.typescript.compiler.languageService.TypeScriptServerServiceImpl
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.project.Project
@@ -21,13 +23,30 @@ import kotlinx.coroutines.withContext
 // TS 6 on IntelliJ Platform 263. Updating PSI alone leaves the language
 // service reading disk. Register each dependent declaration once, then
 // include the changed documents in the normal versioned update request.
-internal class IdeaTypeScript(private val project: Project) : TypeScriptHost {
+internal class IdeaTypeScript(private val project: Project) : TypeScriptHost, Disposable {
     override fun localNode(): String? =
         (NodeJsInterpreterManager.getInstance(project).interpreter as? NodeJsLocalInterpreter)
             ?.takeIf { it.isValid }?.interpreterSystemDependentPath
 
     private data class Registration(val service:TypeScriptCompilerService,val session:Long?)
     private val opened = mutableMapOf<VirtualFile,Registration>()
+
+    init {
+        // The TS process can be replaced without replacing ProjectSync or
+        // editing Kotlin. Its new session knows only the declarations on disk.
+        TypeScriptMessageBus.get(project).addListener({
+            project.getServiceIfCreated(ProjectSync::class.java)?.live?.serviceChanged()
+        },this)
+    }
+
+    override fun dispose() {}
+
+    override fun needsRegistration(view: LiveView): Boolean {
+        val registration = opened[view.file] ?: return true
+        val service = registration.service as? TypeScriptServerServiceImpl ?: return false
+        return registration.session != service.currentSessionId || !service.isServiceCreated() ||
+            service.getDocumentTextMatchingTextAtServer(view.file)?.toString()!=view.text
+    }
 
     // Use the bundled TypeScript grammar, including generic/mapped types,
     // without contacting a worker or parsing a signature with regexes.
@@ -52,7 +71,12 @@ internal class IdeaTypeScript(private val project: Project) : TypeScriptHost {
     override suspend fun update(views: List<LiveView>, consumers: Set<String>) {
         if (views.isEmpty()) return
         val consumer = readAction {
-            consumers.asSequence().mapNotNull { LocalFileSystem.getInstance().findFileByPath(it) }
+            // Use the open consumer's service and update context. Taking an
+            // arbitrary import first can select the wrong tsconfig or leave
+            // the in-memory TS document behind the Kotlin draft.
+            val editors = FileEditorManager.getInstance(project)
+            val open = (editors.selectedFiles.asSequence()+editors.openFiles.asSequence()).filter { it.path in consumers }
+            (open + consumers.asSequence().mapNotNull { LocalFileSystem.getInstance().findFileByPath(it) })
                 .firstOrNull { it.extension in setOf("ts","mts","js","tsx","mjs","jsx","cts","cjs") }
                 ?: views.first().file
         }

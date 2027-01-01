@@ -6,7 +6,8 @@ import { provision } from "../lib/toolchain.js"
 import { withInference } from "../tool/service.mjs"
 
 const root = resolve(import.meta.dirname, "..")
-const tool = await provision()
+const tools = await provision()
+const tool = {...tools,compiler:[...tools.compiler,join(root,"lib/kjs-kmr.jar")]}
 const read = file => readFileSync(join(root, file), "utf8")
 const cache = join(root, ".kjs")
 mkdirSync(cache, { recursive: true })

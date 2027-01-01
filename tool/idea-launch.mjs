@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
+import { kmrJar, kmrFiles } from "./kmr.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const installedHome = process.env.IDEA_HOME ?? join(homedir(), "Applications/IntelliJ IDEA.app/Contents")
@@ -68,6 +69,11 @@ const sources = [...(installed ? [] : [...paths("compiler/fir").filter(path => !
   ...(test ? [...paths("idea/test-support"), ...paths(live?"idea/live-test/src":"idea/test")] : [])]
   .filter(path=>javascript || !path.endsWith("/IdeaTypeScript.kt"))
 const fingerprint = createHash("sha256").update(home + info.buildNumber + info.minRequiredJavaVersion)
+const kmr = installed ? null : readFileSync(join(root,kmrJar))
+if (kmr) {
+  sdk.push(join(root,kmrJar))
+  fingerprint.update(kmr)
+}
 for (const src of sources) fingerprint.update(src).update(read(join(root,src)))
 let xml = read(join(root,"idea/resources/META-INF/plugin.xml"))
 const tsDescriptor = read(join(root,"idea/resources/META-INF/kjs-typescript.xml"))
@@ -93,6 +99,12 @@ if (!existsSync(stamp) || !existsSync(jar) || read(stamp) !== key) {
     "-cp", join(kotlinHome, "lib/*"), "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
     "-jvm-target", String(info.minRequiredJavaVersion), "-classpath", sdk.join(delimiter),
     ...(installed ? ["-Xfriend-paths="+installedJar] : []), "-d", classes, ...sources])
+  if (kmr) for (const [name,data] of Object.entries(kmrFiles(kmr))) {
+    if (name.startsWith("dev/evilkt/kmr/k2/")) continue // CLI compiler ABI, never IDEA's
+    const file = join(classes,name)
+    mkdirSync(dirname(file),{recursive:true})
+    writeFileSync(file,data,{flag:"wx"})
+  }
   writeFileSync(join(classes, "META-INF/plugin.xml"), xml)
   if (!installed && javascript) writeFileSync(join(classes,"META-INF/kjs-typescript.xml"),tsDescriptor)
   rmSync(jar, { force: true })
@@ -168,6 +180,13 @@ if (mode === "build") {
       const files = diagnostics ? ["src","edits.txt"] : bindings ? ["src","adapter"] : jso || typeSystem || references || store || collections || coroutines ? ["src"] : environments ? ["base.json", "host.json", "host.d.ts", "cli", "shared", "web"] : ["src", "vendor"]
       if (jso || bindings) cpSync(join(root, "examples/kvue-vite/vendor"), join(temp, "kvue-vite/vendor"), { recursive: true })
       for (const file of ["kotlin.json", ...files]) cpSync(join(demo, file), join(project, file), {recursive:true})
+      if (references && !live && process.env.KJS_TEST_KMR==="1") {
+        cpSync(join(demo,"roundtrip"),join(project,"src"),{recursive:true})
+        if (process.env.KJS_TEST_FLOW==="1") cpSync(join(demo,"flow"),join(project,"src"),{recursive:true})
+        if (process.env.KJS_TEST_CALLS==="1") cpSync(join(demo,"calls"),join(project,"src"),{recursive:true})
+        if (process.env.KJS_TEST_HIGHER==="1") cpSync(join(demo,"higher"),join(project,"src"),{recursive:true})
+        if (process.env.KJS_TEST_CONTAINERS==="1") cpSync(join(demo,"containers"),join(project,"src"),{recursive:true})
+      }
       if (environments) {
         const config=join(project,"kotlin.json")
         const graph=JSON.parse(read(config)), web=graph.find(e=>e.name==="web")
@@ -250,12 +269,21 @@ fun invalid() = choose(false)
         sample.devDependencies["@kjs-example/kvue-editor"]="file:./editor"
       }
       if (references && !live) {
+        if (process.env.KJS_TEST_SLOTS==="1") {
+          cpSync(join(demo,"slots"),join(project,"src"),{recursive:true})
+          cpSync(join(root,"examples/vue-bindings/adapter"),join(project,"adapter"),{recursive:true})
+          const kvue="icecreamqaq-kvue-0.0.2.tgz"
+          cpSync(join(root,"examples/kvue-vite/vendor",kvue),join(project,kvue))
+          sample.dependencies["@icecreamqaq/kvue"]="file:./"+kvue
+          sample.devDependencies["@kjs-example/vue-bindings"]="file:./adapter"
+        }
         const {navigationFixture,navigationKotlin}=await import("../scripts/navigation-fixture.mjs")
         const library=join(temp,"catalog")
         navigationFixture(library)
         invoke("npm",["pack","--silent","--ignore-scripts","--pack-destination",temp],{cwd:library})
         sample.dependencies.catalog="file:../catalog-1.0.0.tgz"
         writeFileSync(join(project,"src/Navigation.kt"),navigationKotlin)
+        writeFileSync(join(project,"src/publication.ts"),"export function printing() { return { publisher: 'press' } }\n")
       }
       if (store) {
         sample.devDependencies.vue = "3.5.44"
@@ -303,7 +331,8 @@ fun invalid() = choose(false)
     const guard = join(temp, "guard")
     mkdirSync(guard)
     for (const name of ["java","gradle","gradlew","mvn","webpack"]) {
-      writeFileSync(join(guard,name), '#!/bin/sh\necho "$0" >> "$GRADLE_USER_HOME/forbidden"\nexit 97\n', {mode:0o755})
+      const probe = name==="java" ? 'if [ "$#" = 1 ] && [ "$1" = -version ]; then exit 97; fi\n' : ""
+      writeFileSync(join(guard,name), '#!/bin/sh\n'+probe+'echo "$0" >> "$GRADLE_USER_HOME/forbidden"\nexit 97\n', {mode:0o755})
     }
   }
   console.log("[idea] opening", project)
@@ -322,7 +351,11 @@ fun invalid() = choose(false)
   const env = {...process.env, KJS_NODE: process.execPath}
   delete env.KJS_SOCKET
   if (installed) {
-    for (const key of Object.keys(env)) if (key.startsWith("KJS_") && !["KJS_CACHE","KJS_TEST_EDITOR"].includes(key)) delete env[key]
+    // The installed app must discover Node and kjs independently. Preserve
+    // only test controls needed by the starter for the staged fixture.
+    const keep = ["KJS_CACHE","KJS_TEST_EDITOR"]
+    if (live) keep.push("KJS_LIVE_MODULE","KJS_LIVE_DIAGNOSTICS_FIRST","KJS_LIVE_SAVE")
+    for (const key of Object.keys(env)) if (key.startsWith("KJS_") && !keep.includes(key)) delete env[key]
   }
   if (test) {
     if (typeSystem || klib) env.KJS_INFERENCE_TRACE = join(dirname(project),"types.tsv")

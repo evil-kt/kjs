@@ -7,6 +7,7 @@ import { componentExports, componentModule, factoryModule } from "./file-modules
 import { kotlinImports, importError } from "./imports.mjs"
 import { diagnostics } from "./diagnostics.mjs"
 import { editorMiddleware } from "./idea-navigation.mjs"
+import { scriptRoots } from "./script-hmr.mjs"
 
 // A cached Kotlin module can still close over a changed TS implementation.
 function reachesApi(modules, api) {
@@ -132,6 +133,7 @@ export function kotlinJs(options = {}) {
     }
   }
   const localModules = new Map()
+  const scriptSources = new Map()
   const files = new Map(), factories = new Map(), perFile = new Map()
   const adapters = new Map(), registrations = new Map()
   let tail = Promise.resolve()
@@ -310,6 +312,7 @@ export function kotlinJs(options = {}) {
       await refreshing
       await reset()
       watcher=undefined
+      scriptSources.clear()
       issues.clear()
     },
     async resolveId(id, importer) {
@@ -367,6 +370,10 @@ export function kotlinJs(options = {}) {
       }
     },
     transform(code,id) {
+      if (dev && options.memberHmr!==false && this.environment?.name==="client" &&
+          /\.m?[jt]s$/.test(id) && !id.includes("/node_modules/") &&
+          graph.some(p=>p.perFile && p.roots.some(dir=>id.startsWith(normalizePath(dir)+"/"))))
+        scriptSources.set(id,code)
       const registration = registrations.get(id)
       if (registration) {
         const implementation=id.replace(/\.export\.mjs$/,".mjs")
@@ -394,6 +401,7 @@ export function kotlinJs(options = {}) {
     },
     async hotUpdate({ type, file, server, modules, timestamp }) {
       if (this.environment.name !== "client") return
+      if (type==="delete") scriptSources.delete(file)
       const moduleGraph = this.environment.moduleGraph
       if (options.configController?.owns(file)) return []
       while (refreshing) await refreshing
@@ -443,7 +451,15 @@ export function kotlinJs(options = {}) {
             server.ws.send({type:"custom",event:"kjs:relocated",data:{scope:current.scope,files:result.relocated}})
           }
         }
-        if (!changed) continue
+        if (!changed) {
+          if (p.perFile && p.hmr && builds.size===1 && type==="update" && modules.length===1 &&
+              scriptSources.has(file) && modules[0].id===file && options.memberHmr!==false) {
+            const roots=scriptRoots(moduleGraph,modules[0],scriptSources,
+              p,localModules.get(p),timestamp)
+            if (roots) return roots
+          }
+          continue
+        }
         if (!p.perFile && type !== "update" && file.endsWith(".kt")) {
           moduleGraph.invalidateAll()
           server.ws.send({type:"full-reload"})

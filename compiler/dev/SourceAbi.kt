@@ -1,15 +1,16 @@
 package dev.kjs.dev
 
 import java.io.File
+import dev.evilkt.kmr.compiler.LookupIndex
+import dev.evilkt.kmr.compiler.LookupName
 import org.jetbrains.kotlin.incremental.components.LookupTracker
 import org.jetbrains.kotlin.incremental.components.Position
 import org.jetbrains.kotlin.incremental.components.ScopeKind
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
 
-internal data class Lookup(val scope: String, val name: String) {
-    val fqName get() = if (scope.isEmpty()) name else "$scope.$name"
-}
+internal typealias Lookup = LookupName
+internal val Lookup.fqName get() = if (scope.isEmpty()) name else "$scope.$name"
 
 // K2 also records names considered during resolution. This catches new
 // overloads, aliases and members shadowing a previously selected extension.
@@ -36,6 +37,10 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
         val inferred: Set<Lookup>,
         val exports: Set<Lookup>,
         val classes: Set<Lookup>,
+        val constructors: Map<Lookup,String>,
+        val hasTypeAlias: Boolean,
+        val stars: Set<String>,
+        val typedInputs: Set<Lookup>,
         val requiresFullCheck: Boolean,
         val sensitive: Set<Lookup>
     ) {
@@ -50,10 +55,13 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
         val inferred = mutableSetOf<Lookup>()
         val exports = mutableSetOf<Lookup>()
         val classes = mutableSetOf<Lookup>()
+        val constructors = mutableMapOf<Lookup,String>()
+        val typedInputs = mutableSetOf<Lookup>()
         val signatures = linkedMapOf<Lookup,MutableList<String>>()
         val sensitive = mutableSetOf<Lookup>()
         var requiresFullCheck = false
         val imports = source.importDirectives.associate { it.text to (it.importedName?.asString() ?: "*") }
+        val stars = source.importDirectives.filter { it.isAllUnder }.mapNotNull { it.importedFqName?.asString() }.toSet()
         val explicit = source.importDirectives.mapNotNull { directive ->
             val target = directive.importedFqName ?: return@mapNotNull null
             if (directive.isAllUnder || target.isRoot) null else Lookup(target.parent().asString(),target.shortName().asString())
@@ -95,6 +103,23 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
                         declaration.body?.textRange?.startOffset ?: declaration.textRange.endOffset).trimEnd()
                     if (isComponent) fixed.add(listOf(prefix)) else classes.add(key)
                     record(key,prefix)
+                    // Changing a primary constructor affects calls to the
+                    // class and, separately, reads of its val/var parameters.
+                    // Only compare signatures on a stable, non-exported class.
+                    if (regular && !isComponent && declaration is KtClass && key !in exports &&
+                        declaration.secondaryConstructors.isEmpty() && declaration.primaryConstructor?.modifierList == null &&
+                        declaration.primaryConstructorParameters.all {
+                            !it.isVarArg && it.annotationEntries.isEmpty() && it.typeReference?.text in scalar
+                        }) {
+                        constructors[key] = text.substring(declaration.textRange.startOffset,
+                            declaration.primaryConstructor?.textRange?.startOffset ?: declaration.body?.textRange?.startOffset
+                            ?: declaration.textRange.endOffset).trimEnd()
+                        for (parameter in declaration.primaryConstructorParameters) if (parameter.hasValOrVar()) {
+                            val member = Lookup(key.fqName,parameter.name ?: continue)
+                            declared += member
+                            record(member,parameter.text)
+                        }
+                    }
                     declaration.declarations.forEach { inspect(it,key,isComponent) }
                     return
                 }
@@ -112,11 +137,16 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
             when {
                 simple && key != null && fn != null && body != null && !body.text.contains("contract") -> {
                     record(key,text.substring(fn.textRange.startOffset,body.textRange.startOffset).trimEnd())
+                    if (fn.valueParameters.isNotEmpty() || fn.receiverTypeReference!=null ||
+                        fn.typeParameters.isNotEmpty() || fn.contextParameters.isNotEmpty() || fn.contextReceivers.isNotEmpty())
+                        typedInputs += key
                     if (fn.typeReference == null && !fn.hasBlockBody()) inferred += key
                 }
                 simple && key != null && !component && declaration is KtProperty &&
                     !declaration.hasDelegate() && declaration.accessors.isEmpty() &&
                     !declaration.hasModifier(KtTokens.CONST_KEYWORD) -> {
+                    if (declaration.receiverTypeReference!=null || declaration.typeParameters.isNotEmpty() ||
+                        declaration.contextParameters.isNotEmpty() || declaration.contextReceivers.isNotEmpty()) typedInputs += key
                     if (declaration.typeReference == null) inferred += key
                     record(key,text.substring(declaration.textRange.startOffset,
                         declaration.initializer?.textRange?.startOffset ?: declaration.textRange.endOffset).trimEnd())
@@ -130,11 +160,13 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
             }
         }
         for (declaration in source.declarations) inspect(declaration)
-        return Shape(pkg,imports,explicit,fixed,signatures,declared,inferred,exports,classes,requiresFullCheck,sensitive)
+        return Shape(pkg,imports,explicit,fixed,signatures,declared,inferred,exports,classes,
+            constructors,source.declarations.any { it is KtTypeAlias },stars,typedInputs,requiresFullCheck,sensitive)
     }
 
     private val shapes = mutableMapOf<File,Shape>()
     private val uses = mutableMapOf<File,Set<Lookup>>()
+    private val lookups = LookupIndex<File>()
     data class Plan(
         val files: LinkedHashSet<File>,
         val edits: Map<File,Shape>,
@@ -149,9 +181,34 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
         install(text.keys,tracker)
     }
 
+    // K2 records Book both for Book(...) and for the result of book().
+    // Only a call or callable reference can select a different constructor.
+    // Consult the last accepted body, including edits with no ABI change.
+    private fun callsConstructor(text: String, key: Lookup): Boolean {
+        if (key.name !in text) return false
+        val source = psi.createFile(text)
+        val names = source.importDirectives.mapNotNullTo(mutableSetOf(key.name)) {
+            if (it.importedFqName?.asString()==key.fqName) it.aliasName else null
+        }
+        var found = false
+        source.accept(object : KtTreeVisitorVoid() {
+            override fun visitCallExpression(expression: KtCallExpression) {
+                if ((expression.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() in names)
+                    found = true
+                if (!found) super.visitCallExpression(expression)
+            }
+            override fun visitCallableReferenceExpression(expression: KtCallableReferenceExpression) {
+                if (expression.callableReference.getReferencedName() in names) found = true
+                if (!found) super.visitCallableReferenceExpression(expression)
+            }
+        })
+        return found
+    }
+
     fun plan(edits: List<File>, structural: Set<File>, next: Map<File,String>, removed: Set<File>,
              previous: Map<File,String>): Plan {
         val changed = linkedSetOf<Lookup>()
+        val constructors = linkedSetOf<Lookup>()
         val updates = structural.associateWith { shape(next.getValue(it)) }
         val exports = mutableSetOf<String>()
         var imports = false
@@ -186,21 +243,51 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
             }
             if (old.fixed != fresh.fixed || old.pkg != fresh.pkg && (!old.movable || !fresh.movable))
                 throw Rebuild("Class, plugin or export contract changed")
-            for (key in old.classes.intersect(fresh.classes))
-                if (old.signatures[key] != fresh.signatures[key]) throw Rebuild("Class header changed")
+            for (key in old.classes.intersect(fresh.classes)) {
+                if (old.signatures[key] == fresh.signatures[key]) continue
+                if (key !in old.constructors || old.constructors[key] != fresh.constructors[key])
+                    throw Rebuild("Class header changed")
+                if (oldKeys[key]?.size==1 && newKeys[key]?.size==1) constructors += key
+            }
             if (old.imports != fresh.imports) {
                 imports = true
                 val diff = (old.imports.keys - fresh.imports.keys) + (fresh.imports.keys - old.imports.keys)
                 val headers = fresh.fixed.flatten() + fresh.signatures.values.flatten()
                 for (item in diff) {
                     val name = old.imports[item] ?: fresh.imports.getValue(item)
-                    if (name == "*" || headers.any { Regex("(?<![\\w`])"+Regex.escape(name)+"(?![\\w`])").containsMatchIn(it) })
+                    if (name == "*") {
+                        // A star can redirect parameter types even if their
+                        // spelling is unchanged. Scalar returns are compared
+                        // after actual FIR resolution in FirWorkspace.
+                        for (s in listOf(old,fresh)) {
+                            if (!s.movable || s.classes.isNotEmpty() || s.exports.isNotEmpty())
+                                throw Rebuild("Wildcard import can change a class, export or plugin input")
+                            changed += s.typedInputs
+                        }
+                    } else if (headers.any { Regex("(?<![\\w`])"+Regex.escape(name)+"(?![\\w`])").containsMatchIn(it) })
                         throw Rebuild("Import can change a declaration or KSP input")
                 }
             }
             if (old.exports != fresh.exports || fresh.exports.any { it in changed }) exports += file.path
         }
         val plan = Plan(LinkedHashSet(edits),updates,removed,changed,exports,imports)
+        // A local typealias may spell the call with a completely different
+        // name. In that case retain the original class dependency.
+        if (constructors.isNotEmpty() && shapes.values.none { it.hasTypeAlias }) for (key in constructors) {
+            changed.remove(key)
+            changed += Lookup(key.fqName,"<init>")
+            for (file in lookups.users(listOf(key))) {
+                if (file !in removed && file !in plan.files && callsConstructor(previous.getValue(file),key))
+                    plan.files += file
+            }
+        }
+        // The resident FIR provider still knows the old package, even
+        // after its last source was removed. Validate this import against
+        // a clean package provider before changing the live link state.
+        val lost = before.mapTo(mutableSetOf()) { it.pkg } - updates.values.map { it.pkg }.toSet()
+        for (pkg in lost) if (shapes.none { (file,s) -> s.pkg==pkg && file !in removed && file !in updates } &&
+            lookups.users(listOf(Lookup(pkg,"*"))).any { it !in removed && pkg in (updates[it] ?: shapes.getValue(it)).stars })
+            throw Rebuild("Star-imported source package removed: $pkg")
         includeUsers(plan)
         return plan
     }
@@ -208,11 +295,9 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     fun includeUsers(plan: Plan) {
         if (plan.names.isEmpty()) return
         if (uses.isNotEmpty() && uses.values.none { it.isNotEmpty() }) throw Rebuild("No compiler lookup records")
-        for ((file,s) in shapes) {
-            if (file !in plan.removed && plan.names.any { key ->
-                key in uses.getValue(file) || key in s.explicit || key in s.declared
-            }) plan.files.add(file)
-        }
+        val affected = lookups.users(plan.names)
+        // Keep compilation order independent of which lookup changed first.
+        for (file in shapes.keys) if (file in affected && file !in plan.removed) plan.files.add(file)
     }
 
     fun inferredChange(plan: Plan, file: File, name: Lookup) {
@@ -225,6 +310,9 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
 
     fun checkResults(plan: Plan, file: File, simple: Set<Lookup>) {
         val shape = plan.edits[file] ?: shapes.getValue(file)
+        if (plan.imports && file in plan.edits && shapes[file]?.stars != shape.stars &&
+            !simple.containsAll(shape.declared - shape.typedInputs))
+            throw Rebuild("Wildcard import can change a complex type in ${file.name}")
         if (file in plan.edits || plan.names.isNotEmpty()) {
             if (shape.requiresFullCheck || !simple.containsAll(shape.inferred))
                 throw Rebuild("Inline, projected or complex inferred ABI in ${file.name}")
@@ -232,7 +320,7 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     }
 
     fun commit(plan: Plan, tracker: SourceLookups) {
-        for (file in plan.removed) { shapes.remove(file); uses.remove(file) }
+        for (file in plan.removed) { shapes.remove(file); uses.remove(file); lookups.remove(file) }
         shapes.putAll(plan.edits)
         install(plan.files,tracker)
     }
@@ -245,6 +333,16 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     }
 
     private fun install(files: Collection<File>, tracker: SourceLookups) {
-        for (file in files) uses[file] = tracker.byFile[file].orEmpty()
+        for (file in files) {
+            val observed = tracker.byFile[file].orEmpty()
+            uses[file] = observed
+            val shape = shapes.getValue(file)
+            // Include failed lookups in other star-imported packages. A new
+            // overload there can become preferable or make a call ambiguous.
+            val candidates = shape.stars.flatMap { scope ->
+                listOf(Lookup(scope,"*")) + observed.map { Lookup(scope,it.name) }
+            }
+            lookups.replace(file, observed + shape.explicit + shape.declared + candidates)
+        }
     }
 }

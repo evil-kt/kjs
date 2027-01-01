@@ -4,7 +4,7 @@
 
 ## 运行
 
-在仓库根目录执行命令。首次使用先运行 `npm ci`。使用 Node.js 22.14+。应用编译使用工具托管的 JRE 21。IDEA 入口使用 IDEA 2026.3 自带的 JBR 25。
+在仓库根目录执行命令。首次使用先运行 `npm ci`。使用 Node.js 22.14+。应用编译优先使用本机 Java 21 或更高版本，缺少兼容的 Java 时使用托管 JRE 21。IDEA 入口使用 IDEA 2026.3 自带的 JBR 25。
 
 ```sh
 npm run demo:kvue

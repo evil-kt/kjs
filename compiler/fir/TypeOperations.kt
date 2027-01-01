@@ -65,7 +65,8 @@ internal class TypeOperations(
     private val plan: TypePlan,
     private val rows: Map<String, TsType>,
     private val partial: Boolean = false,
-    private val deferNamedFields: Boolean = false
+    private val deferNamedFields: Boolean = false,
+    private val arguments: List<TsType> = emptyList()
 ) : TypeRules {
     private var remaining = 8192
     private var depth = 0
@@ -79,7 +80,12 @@ internal class TypeOperations(
         "instance" -> record(t[0])
         "shape" -> t.initializer ?: rows[t.text] ?: unsupported("unknown receiver")
         "record" -> t
-        "kotlin" -> t.parts.singleOrNull()?.takeIf { it.kind=="record" } ?: unsupported("opaque Kotlin object")
+        // Only a same-ClassId witness from this call can supply the fields of
+        // an opaque Kotlin import. Never infer declaration identity by shape.
+        "kotlin" -> t.parts.singleOrNull()?.takeIf { it.kind=="record" }
+            ?: arguments.asSequence().filter { it.kind == "kotlin" && it.text == t.text }
+                .mapNotNull { it.parts.singleOrNull()?.takeIf { row -> row.kind=="record" } }
+                .distinct().singleOrNull() ?: unsupported("opaque Kotlin object")
         else -> unsupported("expected finite record, got " + t.kind)
     }
 
@@ -331,7 +337,6 @@ internal class TypeOperations(
         // Exclude<keyof T, keyof Map<any, any>> can cancel without guessing
         // which prototype members exist in the project's selected ES lib.
         if (t.isHashCollection) return TsType("collectionKeys",t.kind)
-        if (t.kind == "kotlin" && t.parts.singleOrNull()?.kind != "record") unsupported("Kotlin argument needs a structural TS declaration")
         if (t.evidence?.parts?.any { it.kind=="partialTuple" } == true) unsupported("keys of tuple intersection")
         if (t.kind == "union") {
             val domains = t.parts.map { keys(it) }
@@ -398,7 +403,8 @@ internal class TypeOperations(
         // Homomorphic maps inherit optionality and readonly from the source.
         val indexed = t[2].takeIf { it.kind == "index" && it[1] == TsType("param", t.text) }
         val source = (if (t[0].kind == "keys") t[0].only else indexed?.get(0))?.let { eval(it, vars) }
-        val original = source?.takeIf { it.isObjectValue }?.let { record(it).parts.associateBy { f -> f.text } }
+        val original = source?.takeIf { it.isObjectValue || it.kind == "kotlin" }
+            ?.let { record(it).parts.associateBy { f -> f.text } }
         val homomorphic = t[0].kind == "keys" && indexed?.get(0) == t[0].only && t[1] == TsType.missing && optional == '='
         for (item in domain.members) {
             tick()

@@ -18,6 +18,7 @@ import { componentBridge, componentRevision } from "./hmr.mjs"
 import { ranges, updateText } from "./literals.mjs"
 import { projectAt, importSources } from "./project.mjs"
 import { inferenceHost } from "./service.mjs"
+import { KspSession } from "./ksp.mjs"
 
 const read = file => readFileSync(file, "utf8")
 const decode = data => Buffer.from(data, "base64").toString()
@@ -51,7 +52,7 @@ function daemon(s, files, runner, plugin) {
   const classpath = [...cp,s.backend,runner]
   const child = spawn(tools.java, ["--enable-native-access=ALL-UNNAMED", "-Xmx2g", "-XX:+DisableExplicitGC",
     "-XX:ActiveProcessorCount=4", "-Dkjs.componentIndex=" + join(work, "classes.tsv"),
-    ...(p.tools.packages.some(pkg=>pkg.processors.length && !pkg.hmr) ? ["-Dkjs.unknownProcessor=true"] : []),
+    ...(s.unknownProcessor && !s.processing?.stats.isolating ? ["-Dkjs.unknownProcessor=true"] : []),
     ...(p.perFile && process.env.KJS_RESIDENT_IR === "0" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
     ...(tools.sharedStdlib ? ["-Dkjs.stdlibLayout=" + tools.sharedStdlib.layout] : []),
     "-Dkjs.linkModule="+p.module, ...jsBackendProperties(tools),
@@ -70,7 +71,7 @@ function daemon(s, files, runner, plugin) {
     async run(focus,kotlin) {
       if (kotlin!==s.kotlin) exportSources(work,kotlin)
       const args = [Buffer.from(focus ?? "").toString("base64")]
-      if (p.perFile) args.push(Buffer.from([...bindings,...kotlin,...generated].join("\0")).toString("base64"))
+      if (p.perFile) args.push(Buffer.from([...bindings,...kotlin,...(s.processing ? s.generated : generated)].join("\0")).toString("base64"))
       child.stdin.write("build\t"+args.join("\t")+"\n")
       for (;;) {
         const result = await lines.next()
@@ -121,7 +122,12 @@ async function initialize(s, reuse, inference) {
   s.backend = await jsBackend(tools)
   const runner = await pluginDir(tools, true)
   const plugin = await pluginDir(tools)
-  const generated = prepareInputs(p, api, tools, work, reuse, kotlin)
+  s.unknownProcessor=p.tools.packages.some(pkg=>pkg.processors.length && !pkg.hmr)
+  if (p.perFile && s.unknownProcessor && !tools.hmr) {
+    s.processing=new KspSession(p,work,tools)
+    reuse=false
+  }
+  const generated = prepareInputs(p, api, tools, work, reuse, kotlin, s.processing)
   s.generated=generated
   s.bridge = tools.hmr ? componentBridge(generated, work, tools.hmr, true, p.perFile) : {entries:[]}
   const files = [...api.files, ...kotlin, ...generated]
@@ -261,6 +267,16 @@ function commitFiles(s, key, revision, stats, timestamp) {
       try {
         if (s.checkScripts || s.held || [...pending.keys()].some(path=>/\.(d\.mts|d\.kt\.ts)$/.test(path)))
           checkExports(s,pending,staged,outputs)
+        // Publish generated sources inside the same rollback group as their
+        // JS. A failed processor or diagnostic leaves the previous tree intact.
+        if (s.processing) {
+          for (const path of s.retired ?? []) pending.set(join(p.output,relative(work,path)),null)
+          for (const path of s.generated) {
+            const dst=join(p.output,relative(work,path))
+            const text=read(path)
+            if (!existsSync(dst) || read(dst)!==text) pending.set(dst,text)
+          }
+        }
         const items = [...pending].map(([path,contents],i)=>{
           const tmp = join(staged,String(i))
           if (contents!==null) writeFileSync(tmp,contents)
@@ -423,7 +439,10 @@ export function developmentCompiler(root, env, watch) {
     try { result = await build({force:true,timestamp}) }
     catch (error) {
       await close()
-      state = previous
+      // A failed replacement cannot restore the previous source-to-output
+      // cache once KSP has advanced it. The published files are still valid.
+      if (previous.processing?.pending) await dispose(previous)
+      else state = previous
       throw error
     }
     await dispose(previous)
@@ -470,6 +489,7 @@ export function developmentCompiler(root, env, watch) {
       Object.assign(s, { scripts, scriptsHash, api })
     }
     if (s?.key === key && !s.held) return { changed: false, js: p.js, types: p.types }
+    if (s?.unknownProcessor && !s.processing?.stats.isolating) return replace(s,timestamp)
     try {
       if (!s) {
         mkdirSync(p.cache, { recursive: true })
@@ -477,8 +497,16 @@ export function developmentCompiler(root, env, watch) {
         const stamp = join(p.output, "key")
         const reuse = !force && existsSync(stamp) && read(stamp) === key && existsSync(join(p.output, "generated"))
         await initialize(s, reuse, inference)
+      } else if (s.processing) {
+        s.processing.pending=true
+        const modified=kotlin.filter(file=>input.get(file)!==s.published.get(file))
+        const removed=[...s.published.keys()].filter(file=>!input.has(file))
+        const generated=s.processing.run(kotlin,null,{modified,removed})
+        if (!s.processing.stats.isolating) return replace(s,timestamp)
+        s.retired=s.generated.filter(file=>!generated.includes(file))
+        s.generated=generated
       }
-      let patch = !tree && s.canPatch && updateText(s.compiled, input)
+      let patch = !tree && !s.processing && s.canPatch && updateText(s.compiled, input)
       // Multiple pending files require a new coherent graph, not multiple
       // independent updates to a single component boundary.
       if (patch && p.perFile && !s.held && kotlin.filter(f=>s.published.get(f)!==input.get(f)).length > 1) patch = null
@@ -486,7 +514,7 @@ export function developmentCompiler(root, env, watch) {
       if (!patch) {
         const changed = p.perFile && s.canPatch && s.published
           ? kotlin.filter(file=>input.get(file)!==s.published.get(file)) : []
-        const focus = !tree && !s.held && changed.length === 1 ? changed[0] : undefined
+        const focus = !tree && !s.processing && !s.held && changed.length === 1 ? changed[0] : undefined
         stats = await s.compiler.run(focus,kotlin)
         if (stats.reset) {
           if (!s.compiled) throw new Error("Incremental compiler could not initialize")
@@ -510,6 +538,10 @@ export function developmentCompiler(root, env, watch) {
       }
       const result = commit(s, key, revision, stats, timestamp)
       if (stats.mode==="cold" && s.service.snapshots) stats.snapshots=s.service.snapshots
+      if (s.processing) {
+        s.processing.pending=false
+        stats.ksp=s.processing.stats
+      }
       result.localModules = p.imports.locals
       if (p.perFile) s.published = input
       stats.total = ms(start)
@@ -540,7 +572,7 @@ export function developmentCompiler(root, env, watch) {
     } catch (error) {
       // A normal diagnostic can be fixed in the same JVM. Never reuse a
       // partially initialized compiler or a crashed linker.
-      if (!s?.compiled || !error.diagnostic) await close()
+      if (!s?.compiled || s.processing || !error.diagnostic) await close()
       throw error
     }
   }

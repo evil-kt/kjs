@@ -18,6 +18,8 @@ import com.intellij.psi.PsiManager
 import com.intellij.refactoring.rename.inplace.InplaceRefactoring
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import java.io.File
 import java.security.MessageDigest
@@ -32,10 +34,17 @@ internal class LiveDeclarations(
     private val log = logger<LiveDeclarations>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val pending = linkedSetOf<String>()
+    @Volatile private var waitingForEditor = emptySet<String>()
     @Volatile private var tracked = emptySet<String>()
     private val modules = linkedMapOf<String,LiveModule>()
     private val projected = mutableMapOf<String,LiveValues>()
     private val views = linkedMapOf<String,LiveView>()
+    // Saving Kotlin replaces the producer but can keep the same TS service.
+    // Serialize the last edit, close of the old handles and publication of
+    // the saved baseline. Never wait on this mutex from reset() on the EDT.
+    private val delivery = Mutex()
+    private var active: Process? = null
+    private var released = emptySet<String>()
     @Volatile private var owner:Process? = null
     @Volatile private var revision = 0L
     @Volatile var completed = 0L
@@ -55,8 +64,70 @@ internal class LiveDeclarations(
     @Synchronized fun hasSource(path:String) = modules.values.any { path in it.baseline.sources }
     private val host get() = project.getService(TypeScriptHost::class.java)
 
+    // Queue the existing snapshots before the first editor request. Running
+    // retry() here would put another editing frame, FIR pass and EDT commit
+    // between opening the consumer and registering its TS declarations.
+    fun opening(path:String) {
+        if (path in waitingForEditor || (viewsActive && path in tracked)) deliverPending(path)
+    }
+
+    fun serviceChanged() {
+        // The TS service may be replaced during the first publication.
+        // Inspect the views only after that publication releases delivery.
+        deliverPending(null)
+    }
+
+    private fun deliverPending(path:String?) {
+        val child = owner ?: return
+        scope.launch(Dispatchers.Default) {
+            try {
+                delivery.withLock {
+                    if (owner!==child || active!==child || views.isEmpty() || project.isDisposed ||
+                        !TrustedProjects.isProjectTrusted(project)) return@withLock
+                    val consumers = if (path!=null) setOf(path) else readAction {
+                        FileEditorManager.getInstance(project).openFiles.mapTo(mutableSetOf()) { it.path }
+                    }
+                    if (consumers.isEmpty()) return@withLock
+                    val inputs = synchronized(this@LiveDeclarations) {
+                        modules.values.filter { module -> module.consumers.any { it in consumers } }
+                    }
+                    if (inputs.isEmpty()) return@withLock
+                    val service = host ?: return@withLock
+                    for (module in inputs) {
+                        val deferred = module.units.mapNotNull { views[it.path] }.filter {
+                            it.pending || it.text!=it.original && service.needsRegistration(it)
+                        }
+                        if (deferred.isEmpty()) continue
+                        service.update(deferred,consumers.intersect(module.consumers))
+                        if (owner!==child) return@withLock
+                        deferred.forEach { it.pending = false }
+                        waitingForEditor = waitingForEditor - module.consumers
+                        published++
+                        restartEditors(module.consumers,child)
+                    }
+                }
+            } catch (e:CancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (owner===child) retry()
+            } catch (_:ProcessCanceledException) {
+                currentCoroutineContext().ensureActive()
+                if (owner===child) retry()
+            } catch (e:PendingExport) {
+                if (owner===child) report(e.message)
+            } catch (e:Exception) {
+                log.warn("Cannot deliver pending TypeScript declarations",e)
+                if (owner===child) report("Cannot update TypeScript declarations. Sync the project.")
+            }
+        }
+    }
+
     fun opened(path:String) {
         val process = owner ?: return
+        if (path in waitingForEditor) {
+            // An analysis can finish while the editor is opening.
+            opening(path)
+            return
+        }
         if (path !in tracked || revision!=completed || viewsActive) return
         val targets = references.current?.byFile?.get(path)?.map { it.key }?.groupBy { it.module } ?: return
         val active = synchronized(this) { modules.toMap() }
@@ -81,20 +152,13 @@ internal class LiveDeclarations(
 
     init {
         scope.launch(Dispatchers.Default) {
-            var active:Process? = null
             for (signal in wake) {
                 // Collect the changes in one editing frame, including a
                 // replace operation delivered as a remove and an insert.
                 delay(16)
                 wake.tryReceive()
                 if (project.isDisposed) break
-                if (active !== owner) {
-                    val next = owner
-                    try { retire() }
-                    catch (e:CancellationException) { throw e }
-                    catch (e:Exception) { log.warn("Cannot release old declaration views",e) }
-                    active = next
-                }
+                delivery.withLock { changeOwner() }
                 val work = synchronized(this@LiveDeclarations) {
                     val process = owner
                     if (process==null || pending.isEmpty()) null
@@ -108,9 +172,14 @@ internal class LiveDeclarations(
                     }
                 }
                 try {
-                    refresh(work)
+                    delivery.withLock {
+                        if (isCurrent(work)) {
+                            changeOwner()
+                            refresh(work)
+                        }
+                    }
                 } catch (e:PendingExport) {
-                    if (isCurrent(work)) report(e.message)
+                    failed(work,e.message ?: "Incomplete Kotlin declarations")
                 } catch (e:ProcessCanceledException) {
                     currentCoroutineContext().ensureActive()
                     if (isCurrent(work)) wake.trySend(Unit)
@@ -119,7 +188,7 @@ internal class LiveDeclarations(
                     if (isCurrent(work)) wake.trySend(Unit)
                 } catch (e:Exception) {
                     log.warn("Cannot update TypeScript declarations",e)
-                    if (isCurrent(work)) report("Cannot update TypeScript declarations. Sync the project.")
+                    failed(work,"Cannot update TypeScript declarations. Sync the project.")
                 } finally {
                     slow.cancelAndJoin()
                     if (updating) {
@@ -132,6 +201,7 @@ internal class LiveDeclarations(
     }
 
     @Synchronized fun reset(child:Process?=null, participants:Set<String> = emptySet()) {
+        waitingForEditor = emptySet()
         owner = child
         viewsActive = false
         tracked = participants
@@ -155,6 +225,7 @@ internal class LiveDeclarations(
 
     @Synchronized fun edited(path:String) {
         if (!hasSource(path)) return
+        owner?.let { references.declarationPending(it,path) }
         revision++
         pending.add(path)
         wake.trySend(Unit)
@@ -172,6 +243,12 @@ internal class LiveDeclarations(
     }
 
     private fun isCurrent(work:Work) = !project.isDisposed && owner===work.child && revision==work.revision
+
+    @Synchronized private fun failed(work: Work, message: String) {
+        if (!isCurrent(work)) return
+        references.declarationFailed(work.child,message)
+        report(message)
+    }
 
     private fun report(message:String?) {
         if (failure==message) return
@@ -228,6 +305,24 @@ internal class LiveDeclarations(
             LiveAnalysis(saved.mapValues { (path,text) -> psi.createFile(File(path).name,text).liveSource(projectionAnnotations) })
         }
         val module = LiveModule(model.name,baseline,units,consumers,projectionAnnotations)
+        delivery.withLock {
+            if (owner!==child) return
+            changeOwner()
+            val savedViews = units.filter { it.path in released }
+            if (savedViews.isNotEmpty()) {
+                // Refreshing the VFS alone does not acknowledge the restored
+                // files in a running TypeScript service. Publish them before
+                // the module becomes visible, even with no unsaved Kotlin.
+                val restored = withContext(Dispatchers.EDT) {
+                    if (project.isDisposed || owner!==child || !TrustedProjects.isProjectTrusted(project)) return@withContext emptyList()
+                    savedViews.map { unit -> LiveView.open(unit, reloadFor = project).also { views[unit.path] = it } }
+                }
+                if (owner!==child || restored.isEmpty()) return
+                if (needsDelivery(child,consumers)) host?.update(restored,consumers)
+                else restored.forEach { it.pending = true }
+                released = released - savedViews.map { it.path }.toSet()
+            }
+        }
         val dirty = readAction {
             val manager = FileDocumentManager.getInstance()
             manager.unsavedDocuments.mapNotNull { manager.getFile(it)?.path }.filter { it in inputs }
@@ -238,6 +333,16 @@ internal class LiveDeclarations(
             if (model.name in projected) for (path in inputs) edited(path)
             for (path in dirty) edited(path)
         }
+    }
+
+    // Do not block KMR or start a language server for a closed document.
+    // fileOpened also runs on the EDT, so no open can be missed between
+    // testing the consumers and registering this deferred update.
+    private suspend fun needsDelivery(child: Process, consumers: Set<String>) = withContext(Dispatchers.EDT) {
+        if (owner!==child || project.isDisposed) return@withContext false
+        val open = FileEditorManager.getInstance(project).openFiles.any { it.path in consumers }
+        waitingForEditor = if (open) waitingForEditor - consumers else waitingForEditor + consumers
+        open
     }
 
     private suspend fun refresh(work:Work) {
@@ -285,10 +390,11 @@ internal class LiveDeclarations(
             }
         }
         if (!isCurrent(work)) return
-        if (touched.isNotEmpty()) {
-            val changed = touched.mapTo(hashSetOf()) { it.file.path }
-            val consumers = work.modules.filter { module -> module.units.any { it.path in changed } }
-                .flatMapTo(linkedSetOf()) { it.consumers }
+        val changed = touched.mapTo(hashSetOf()) { it.file.path }
+        val consumers = work.modules.filter { module -> module.units.any { it.path in changed } }
+            .flatMapTo(linkedSetOf()) { it.consumers }
+        if (touched.isNotEmpty() && needsDelivery(work.child,consumers)) {
+            if (!isCurrent(work)) return
             val service = host ?: throw PendingExport("Enable the JavaScript plugin for live TypeScript declarations")
             service.update(touched,consumers)
             // If an edit arrived while TS was acknowledging the previous
@@ -302,13 +408,7 @@ internal class LiveDeclarations(
             // protocol handle until this model is retired, avoiding a close
             // racing the next geterr or a rapid redo.
             if (!isCurrent(work)) return
-            withContext(Dispatchers.EDT) {
-                if (isCurrent(work)) {
-                    val analyzer = DaemonCodeAnalyzer.getInstance(project)
-                    for (file in FileEditorManager.getInstance(project).openFiles) if (file.path in consumers)
-                        PsiManager.getInstance(project).findFile(file)?.let { analyzer.restart(it,this@LiveDeclarations) }
-                }
-            }
+            restartEditors(consumers,work.child)
         }
         synchronized(this) {
             if (!isCurrent(work)) return
@@ -321,6 +421,23 @@ internal class LiveDeclarations(
             report(results.values.firstNotNullOfOrNull { it.incomplete.values.firstOrNull()?.values?.firstOrNull() })
             completed = work.revision
         }
+    }
+
+    private suspend fun restartEditors(consumers:Set<String>,child:Process) = withContext(Dispatchers.EDT) {
+        if (owner!==child || project.isDisposed) return@withContext
+        val analyzer = DaemonCodeAnalyzer.getInstance(project)
+        for (file in FileEditorManager.getInstance(project).openFiles) if (file.path in consumers)
+            PsiManager.getInstance(project).findFile(file)?.let { analyzer.restart(it,this@LiveDeclarations) }
+    }
+
+    private suspend fun changeOwner() {
+        val next = owner
+        if (next === active) return
+        if (views.isNotEmpty()) released = views.keys.toSet()
+        try { retire() }
+        catch (e:CancellationException) { throw e }
+        catch (e:Exception) { log.warn("Cannot release old declaration views",e) }
+        active = next
     }
 
     private suspend fun retire() {

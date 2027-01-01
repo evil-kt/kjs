@@ -103,7 +103,9 @@ function makeProject(root, pkg, config, inputs, multi, legacy, dev, inspect, tra
     if (!/^[\w.-]+$/.test(id)) throw new Error("Invalid compiler plugin id " + id)
     compilerPluginOptions[id] = stringMap(opts, id)
   }
-  const tools = { projectRoot:root, perFile, sharedStdlib, coroutines:config.coroutines, runtime: config.runtime ?? "managed", kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
+  const runtime = enumValue("runtime", config.runtime ?? "auto", ["auto","system","managed"])
+  const java = config.java === undefined ? undefined : resolve(root,config.java)
+  const tools = { projectRoot:root, perFile, sharedStdlib, coroutines:config.coroutines, runtime, java, kotlin: legacy ? config.kotlin ?? versions.kotlin : compiler.version,
     ksp: legacy ? config.ksp : undefined, packages, platforms: platform.names,
     libraries: config.libraries, platformLibraries: uniqueLibraries([...platform.libraries,...local.libraries]), compilerOptions: compiler,
     kspOptions: stringMap(config.kspOptions, "kspOptions"), compilerPluginOptions, projection: config.compilerPlugins === undefined ||
@@ -269,7 +271,7 @@ export function environmentSettings(p) {
   return {
     name:p.name, module:p.module, include:p.include, exclude:p.exclude, platforms:p.platform.names,
     platformNotes:p.platform.notes, localKlibs:p.localKlibs,
-    kind:p.kind, output:p.outputDir ?? p.output, perFile:p.perFile, runtime:p.tools.runtime,
+    kind:p.kind, output:p.outputDir ?? p.output, perFile:p.perFile, runtime:p.tools.runtime, java:p.tools.java,
     kotlinVersion:p.tools.kotlin, coroutines:!!p.tools.coroutines, projection:p.tools.projection,
     selection:Object.fromEntries(["dependencies","ksp","compilerPlugins","plugins","trustedPlugins"].map(key=>
       [key,p.config[key] ?? (p.legacy && key==="trustedPlugins" ? [] : null)])),

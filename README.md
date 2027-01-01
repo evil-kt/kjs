@@ -27,7 +27,9 @@ npx kjs --version
 
 ## 运行示例
 
-需要 Node.js 22.14+ 和 npm，支持 macOS 与 Linux。首次构建会下载并校验 JRE 21、Kotlin 编译器和所需依赖。无需预装 Java、Gradle 或 Webpack。
+需要 Node.js 22.14+ 和 npm，支持 macOS 与 Linux。kjs 默认依次检查 `JAVA_HOME` 和 `PATH` 中的 Java，优先使用本机的 Java 21 或更高版本。两者都不满足要求时，复用缓存或下载锁定的 JRE 21。无需预装 Java、Gradle 或 Webpack。
+
+要固定编译用的 Java，可在 `kotlin.json` 中设置 `"java": "./tools/jdk-21"` 或 `"java": "/opt/jdk-21/bin/java"`。指定后不会自动切换 JVM。
 
 ```sh
 git clone https://github.com/evil-kt/kjs.git
@@ -156,10 +158,12 @@ card(book = findBook(2.0), onSelect = { book -> selected = book.title })
 
 ## 常用命令
 
-在仓库根目录运行。
+在仓库根目录运行。开发版 CLI 和 IDEA 插件直接编译[仓内的 KMR 源码](docs/kmr.md#从源码构建-kmr)，无需 Gradle 或 Maven Local。联调时可通过 `KMR_HOME` 选择本地 KMR 工作树。
 
 | 命令 | 用途 |
 | --- | --- |
+| `npm run build:cli` | 构建 CLI 和锁定版本的 KMR 模型 |
+| `npm run build:idea` | 使用本机 IDEA 2026.3 构建独立插件 ZIP |
 | `npm run build` | 构建书架到 `examples/kvue-vite/dist/` |
 | `npm run demo:store` | 运行 Kotlin 列表和 TypeScript BookStore |
 | `npm run demo:coroutines` / `npm run idea:coroutines` | 运行或在 IDEA 中打开异步书架 |

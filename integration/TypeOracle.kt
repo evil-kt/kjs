@@ -63,6 +63,18 @@ fun main(args: Array<String>) {
     fun pair(name: String, value: TsType) = TsType("pair", parts = listOf(s(name), value))
     fun record(vararg fields: TsType) = shapes.project(TsType("record", parts = fields.toList()))
     val person = record(field("id", number, false), field("name", string, true), field("rank", int, true))
+    // Exercise the actual KMR surface used by the editor with the same local
+    // record, including read/write types and prefix completion.
+    val scope = shapes.scope(person.text)
+    val types = dev.evilkt.kmr.type.TypeSystem(scopeProviders = listOf(dev.evilkt.kmr.type.ScopeProvider {
+        if (it is dev.evilkt.kmr.type.ScopeRequest.Member && it.type == scope.receiver) listOf(scope) else emptyList()
+    }))
+    val members = types.memberScope(scope.receiver)
+    val name = members.lookup(dev.evilkt.kmr.type.NameQuery("na",prefix=true)).single()
+    check(name.name == "name" && name.resultType == string && name.writeType == string)
+    check(members.lookup("id").single().writeType == null && members.lookup("missing").isEmpty())
+    check(scope.single("name") == shapes.member(person.text,"name"))
+    println("[kmr] KType, projected member scope and writability verified")
     val issues = mutableListOf<String>()
     var checked = 0
     var invalid = 0

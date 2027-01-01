@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -22,11 +22,13 @@ export interface CompilerSettings {
   freeCompilerArgs?: string[]
 }
 
-type Runtime = "managed" | "system"
+type Runtime = "auto" | "managed" | "system"
 export interface ToolchainOptions {
   kotlin?: string
   ksp?: string
   runtime?: Runtime
+  /** Pin the Java executable or the JDK/JRE home for this environment. */
+  java?: string
   projectRoot?: string
   coroutines?: boolean
   packages?: KotlinPackages
@@ -99,18 +101,84 @@ async function verified(url: string, hash: string) {
   return path
 }
 
-async function runtime(mode: Runtime) {
-  if (mode === "system") {
-    const java = process.env.JAVA_HOME ? join(process.env.JAVA_HOME, "bin/java") : "java"
-    const result=spawnSync(java,["-version"],{encoding:"utf8",timeout:10000})
-    if (result.error || result.status!==0)
-      throw Error("Cannot start system JRE. Set JAVA_HOME or PATH to a working JDK 21, or select runtime 'managed' and run kjs setup.")
-    return java
+const javaBin = process.platform === "win32" ? "java.exe" : "java"
+
+// Pin the executable selected by PATH so subsequent compiler processes can
+// change their working directory without changing the JVM.
+function pathJava() {
+  for (const dir of process.env.PATH?.split(delimiter) ?? []) {
+    if (!dir) continue
+    const file = resolve(dir, javaBin)
+    try {
+      accessSync(file, constants.X_OK)
+      if (statSync(file).isFile()) return file
+    } catch { /* no executable here */ }
   }
-  if (mode !== "managed") throw new Error("Expected runtime 'managed' or 'system'")
+}
+
+function probeJava(java: string, ignoreJavaHome: boolean) {
+  // The macOS launcher consults JAVA_HOME itself. Once that installation
+  // failed, ask the launcher for its independent default and use it directly.
+  const launcher = ignoreJavaHome && process.platform === "darwin" && java === "/usr/bin/java" && !!process.env.JAVA_HOME
+  const probe = spawnSync(java, launcher ? ["-XshowSettings:properties","-version"] : ["-version"], {
+    encoding:"utf8", timeout:10000, killSignal:"SIGKILL",
+    env: launcher ? {...process.env, JAVA_HOME:undefined} : process.env
+  })
+  if (probe.error || probe.status !== 0) return
+  // Most launchers print the banner to stderr. Ignore JVM option notices
+  // and secondary build numbers, including those from vendor runtimes.
+  const banner = /^(?:openjdk|java)[ \t]+(?:version[ \t]+)?"?(\d+)(?:\.(\d+))?(?=[.\-+_"\s]|$)/im
+  const output = probe.stderr + "\n" + probe.stdout
+  const match = banner.exec(output)
+  if (!match) return
+  const major = Number(match[1] === "1" ? match[2] : match[1])
+  if (!Number.isSafeInteger(major)) return
+  if (launcher) {
+    const home = /^[ \t]*java\.home = (.+)$/m.exec(output)?.[1]?.trim()
+    if (!home) return
+    java = join(home,"bin",javaBin)
+    if (!existsSync(java)) return
+  }
+  return { java, major }
+}
+
+function configuredJava(path: string, root: string) {
+  if (typeof path !== "string" || !path.trim() || path.includes("\0")) throw Error("Expected a non-empty java path")
+  const location = resolve(root,path)
+  let executable = location
+  if (statSync(location,{throwIfNoEntry:false})?.isDirectory()) {
+    executable = join(location,"bin",javaBin)
+    if (process.platform === "darwin" && !existsSync(executable)) {
+      const bundled = join(location,"Contents/Home/bin",javaBin)
+      if (existsSync(bundled)) executable = bundled
+    }
+  }
+  const result = probeJava(executable,true)
+  if (!result) throw Error(`Cannot start or identify configured Java at ${executable}. Check the java path and executable permissions (Java ${versions.runtime}+ required).`)
+  if (result.major < versions.runtime)
+    throw Error(`Configured Java at ${executable} is Java ${result.major}. Java ${versions.runtime}+ required.`)
+  return result.java
+}
+
+export async function resolveJava(mode: Runtime = "auto", path?: string, root = process.cwd()): Promise<string> {
+  if (path !== undefined) return configuredJava(path,root)
+  if (mode !== "managed") {
+    if (mode !== "auto" && mode !== "system") throw Error("Expected runtime 'auto', 'managed' or 'system'")
+    const home = process.env.JAVA_HOME
+    const failures: string[] = []
+    for (const source of ["JAVA_HOME", "PATH"]) {
+      const java = source === "JAVA_HOME" ? home && resolve(home,"bin",javaBin) : pathJava()
+      const result = java ? probeJava(java,source === "PATH") : undefined
+      if (result && result.major >= versions.runtime) return result.java
+      failures.push(source + (result ? " Java " + result.major : " unavailable"))
+    }
+    if (mode === "system") {
+      throw Error(`Cannot start system JRE. Java ${versions.runtime}+ required (${failures.join(", ")}). Set JAVA_HOME or PATH, or select runtime 'auto' and run kjs setup.`)
+    }
+  }
   const platform = process.platform + "-" + process.arch
   const entry = lock.runtimes[platform]
-  if (!entry) throw new Error(`No bundled JRE metadata for ${platform}. Select runtime 'system' and JDK 21.`)
+  if (!entry) throw new Error(`No bundled JRE metadata for ${platform}. Select runtime 'system' and Java ${versions.runtime}+.`)
   const dest = join(cacheRoot, "jre", entry.sha256)
   const bin = process.platform === "darwin" ? "Contents/Home/bin/java" : "bin/java"
   const java = join(dest, bin)
@@ -159,6 +227,23 @@ export function mavenArtifact(id: string, hash: string) {
   const filename = `${artifact}-${version}.${ext}`
   const path = [group.replaceAll(".", "/"), artifact, version, filename].join("/")
   return verified("https://repo.maven.apache.org/maven2/" + path, hash)
+}
+
+const jvmArtifacts = ["kotlin-compiler-embeddable", "kotlin-build-tools-api", "kotlin-stdlib",
+  "kotlin-daemon-embeddable", "kotlin-reflect", "kotlinx-coroutines-core-jvm", "annotations"]
+
+// Build-host tools need the pinned JVM compiler, without bootstrapping the
+// JS standard library, KSP, application libraries or the kjs plugin itself.
+export async function provisionJvmCompiler() {
+  const entries = Object.entries({ ...lock.artifacts, ...lock.compilers[versions.kotlin].artifacts })
+  const names = [...jvmArtifacts]
+  if (entries.some(([id]) => id.split(":")[1] === "kotlin-script-runtime")) names.push("kotlin-script-runtime")
+  const [java, compiler] = await Promise.all([resolveJava(), Promise.all(names.map(name => {
+    const matches = entries.filter(([id]) => id.split(":")[1] === name)
+    if (matches.length !== 1) throw new Error("Expected one pinned compiler artifact: " + name)
+    return mavenArtifact(...matches[0])
+  }))])
+  return { java, compiler }
 }
 
 // These symbols must have exactly one owner in the entire link graph. Build
@@ -241,6 +326,8 @@ export async function provisionLibraries(options: ToolchainOptions) {
 
 export async function provision(options: ToolchainOptions = {}) {
   validateVersions(options)
+  // Fail on a bad pin before provisioning libraries or starting downloads.
+  const pinnedJava = options.java === undefined ? undefined : await resolveJava(options.runtime,options.java,options.projectRoot)
   const managed = await provisionLibraries(options)
   const packages = options.packages ?? []
   const kotlinVersion = options.kotlin ?? versions.kotlin
@@ -281,14 +368,13 @@ export async function provision(options: ToolchainOptions = {}) {
       } else if (name !== "kotlin-stdlib-js" || !native) files.set(name, await mavenArtifact(id, hash))
     }
   }
-  const [java] = await Promise.all([runtime(options.runtime ?? "system"), ...Array.from({ length: 4 }, download)])
+  const [java] = await Promise.all([pinnedJava ?? resolveJava(options.runtime), ...Array.from({ length: 4 }, download)])
   function get(name: string) {
     const file = files.get(name)
     if (!file) throw new Error("Unknown toolchain artifact: " + name)
     return file
   }
-  const compiler = ["kotlin-compiler-embeddable", "kotlin-build-tools-api", "kotlin-stdlib",
-    "kotlin-daemon-embeddable", "kotlin-reflect", "kotlinx-coroutines-core-jvm", "annotations"].map(get)
+  const compiler = jvmArtifacts.map(get)
   if (files.has("kotlin-script-runtime")) compiler.push(get("kotlin-script-runtime"))
   // The JVM canonicalizes source paths. Match that physical path when
   // computing -Xklib-relative-path-base, including /var -> /private/var

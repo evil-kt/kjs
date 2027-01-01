@@ -36,8 +36,10 @@ function fixture(t, direct=true) {
     return path
   }
   const services=[]
-  function service(options) {
-    const provider=sourceProvider(projectAt(root),scripts,types,entries,options)
+  function service(options, api) {
+    const project=projectAt(root)
+    if (api) project.api=api
+    const provider=sourceProvider(project,scripts,types,entries,options)
     services.push(provider)
     return provider
   }
@@ -136,9 +138,127 @@ function untyped(value:any) { return value.title }`
   const hits=index.links.filter(x=>x.name==="title")
   assert.deepEqual(hits.map(h=>h.edit),["destructure",...Array(7).fill("direct"),"uncertain"])
   assert.ok(hits.every(h=>h.owner==="Book" && source.slice(h.start,h.end)==="title"))
+  assert.ok(hits.find(h=>h.start===source.indexOf("view.title")+5).projection)
+  assert.equal(hits.filter(h=>h.role==="TYPE").length,2)
   assert.equal(hits.at(-1).start,source.indexOf("value.title")+6)
   assert.ok(index.links.some(x => x.kind==="class" && x.name==="Book" && x.edit==="navigate" &&
     x.start===source.indexOf('Volume, "title"')))
+})
+
+test("KMR keeps merged declaration parts and distinguishes derived, fresh and ambiguous properties",t=>{
+  const {make,put,service}=fixture(t)
+  put(".kjs-idea/Book.export.d.mts",`export interface Book { title: string }
+export interface Book { title: string; pages: number }
+export class Album { get title(): string; set title(value: string) }`)
+  const code=`import type {Book, Album} from "./Book.kt"
+declare const book: Book, preview: Pick<Book,"title">, mixed: Book | Album
+const summary = { title: book.title }
+console.log(preview.title, summary.title, mixed.title)`
+  make("references.ts",code)
+  const result=service().index()
+  const parts=owner=>result.parts.filter(p=>p.owner===owner && p.name==="title")
+  assert.equal(new Set(parts("Book").map(x=>x.start)).size,2)
+  assert.deepEqual(parts("Album").map(x=>x.role),["READ","WRITE"])
+  const where=expr=>result.links.filter(l=>l.start===code.indexOf(expr)+expr.indexOf(".")+1)
+  assert.deepEqual(where("summary.title"),[])
+  assert.ok(where("preview.title")[0].projection)
+  const mixed=where("mixed.title")
+  assert.deepEqual(mixed.map(x=>x.owner).sort(),["Album","Book"])
+  assert.ok(mixed.every(x=>x.edit==="uncertain" && x.projection===mixed[0].projection))
+})
+
+test("typed literal keys follow resolved keyof owners and generic call substitutions",t=>{
+  const {make,service}=fixture(t)
+  make("select.ts",`export function pick<T, K extends keyof T>(value:T,key:K) { return value[key] }
+export type Field<T,K extends keyof T> = T[K]
+export type Keys<T> = keyof T`)
+  const text=`import {Book, current} from "./Book.kt"
+import {pick as read, type Field, type Keys} from "./select"
+interface Album { title:string }
+declare const album: Album
+const a: keyof Book = "title"
+const b: Keys<Book> = "title"
+type Name = Field<Book,"title">
+type ByIndex = Book["title"|"pages"]
+type Without = Omit<Book,"title">
+const key = "title" satisfies keyof Book
+const value = read(current(),"title")
+const explicit = read<Book,"title">(current(),"title")
+const mixed = read(Math.random() ? current() : album,"title")
+const other = read(album,"title")
+const independent: Keys<Album> = "title"
+function noRelation(o:Book,k:string) { return k }
+noRelation(current(),"title")
+console.log("title")`
+  const file=make("consumer.ts",text)
+  const provider=service()
+  const actual=index=>index.links.filter(x=>x.file===file && x.name==="title").map(x=>[x.start,x.edit])
+  const occurrences=[...text.matchAll(/"title"/g)].map(m=>m.index+1)
+  assert.deepEqual(actual(provider.index()),occurrences.slice(0,10).map((start,i)=>[start,i===9?"uncertain":"direct"]))
+  const replaced=text.replace("value = read(current()","value = read(album    ")
+  assert.deepEqual(actual(provider.index(new Map([[file,replaced]]))),actual(provider.index()).filter(([start])=>start!==occurrences[6]))
+})
+
+test("KMR follows only mapped members of an imported function, including a changed TS draft",t=>{
+  const {make,service}=fixture(t)
+  const code=`import type {Book} from "./Book.kt"
+type View=Pick<Book,"title">
+export function pick(book:Book): View { return book }
+export function fresh(book:Book) { return {title:book.title} }
+export function native(book:Book):Book { return book }`
+  const file=make("summary.ts",code)
+  const api=service({},file)
+  const links=result=>result.returns.map(r=>[r.export,r.owner,r.name,r.edit])
+  assert.deepEqual(links(api.index()),[["pick","Book","title","direct"]])
+  assert.deepEqual(links(api.index(new Map([[file,code.replace('"title"','"pages"')]]))),[["pick","Book","pages","direct"]])
+  assert.deepEqual(links(api.index()),[["pick","Book","title","direct"]])
+})
+
+test("KMR identities follow the original exported declaration across unsaved renames",t=>{
+  const {root,make,service}=fixture(t)
+  const kotlin=join(root,"src/Book.kt")
+  const script=make("use.ts",'import {current} from "./Book.kt"; current().title')
+  const api=service({origins:[[kotlin,"Book","property","title","books.Book.title","title"]]})
+  const before=api.index().links.find(l=>l.kind==="property")
+  assert.equal(before.firKey,"books.Book.title")
+  const changes=[{module:"books",kotlin,owner:"Book",from:"title",to:"displayName"}]
+  const after=api.index(new Map([[script,'import {current} from "./Book.kt"; current().displayName']]),changes)
+    .links.find(l=>l.kind==="property")
+  assert.equal(after.name,"displayName")
+  assert.equal(after.firKey,before.firKey)
+})
+
+test("ordinary projected members provide physical navigation without acquiring rename ownership",t=>{
+  const {make,service}=fixture(t)
+  const code="export function printing() { return { publisher: 'press' } }"
+  const file=make("publication.ts",code)
+  const provider=service(undefined,file)
+  const check=(index,text)=>{
+    const member=index.navigation.find(n=>n.member==="publisher")
+    assert.deepEqual(member,{module:file,export:"printing",member:"publisher",file,offset:text.indexOf("publisher")})
+    assert.ok(!index.links.some(n=>n.name==="publisher"))
+  }
+  check(provider.index(),code)
+  const draft="// 📚\n"+code
+  check(provider.index(new Map([[file,draft]])),draft)
+  check(provider.index(),code)
+})
+
+test("only a proven generic pass-through exports a forwarding edge, even after unsaved edits",t=>{
+  const {make,service}=fixture(t)
+  const code=`export function forward<T>(input: T): T { return (input) }
+export const relay = <T>(x:T):T => x
+export function identity<T>(x:T):T { return {...x} }
+export function other<T>(x:T,y:T):T { return y }
+export function replace<T>(x:T):T { x = {...x}; return x }
+export function promise<T>(x:T):Promise<T> {return Promise.resolve(x)}
+export declare function unknown<T>(x:T):T`
+  const file=make("helpers.ts",code)
+  const api=service({},file)
+  const names=overlays=>api.index(overlays).forwarders.map(f=>f.export).sort()
+  assert.deepEqual(names(),["forward","relay"])
+  assert.deepEqual(names(new Map([[file,code.replace("(input)","{...input}")]])),["relay"])
+  assert.deepEqual(names(),["forward","relay"])
 })
 
 test("Vue template and unsaved JS edits use the same UTF-16 offsets and release stale mappings",t=>{
@@ -222,7 +342,27 @@ test("a Kotlin draft invalidates direct TS consumers and barrels, preserving unr
   assert.deepEqual(api.scanned,[barrel,consumer])
   const changed=api.index(new Map([[barrel,'export {Other as selected} from "./Other.kt"']]))
   assert.ok(!fields(changed).includes("Book.title"))
+  assert.deepEqual(api.scanned,[barrel,consumer])
+  assert.deepEqual(fields(api.index()),["Book.title","Other.title"])
+  assert.deepEqual(api.scanned,[barrel,consumer])
+  api.index(new Map([[barrel,'export {current as selected} from "./Book.kt"; declare global { interface Window { other:number } }']]))
   assert.deepEqual(new Set(api.scanned),new Set([barrel,consumer,other]))
+})
+
+test("an added export invalidates a former lookup miss through a cycle without rescanning peers",t=>{
+  const {make,service}=fixture(t)
+  const left=make("left.ts",'export * from "./right"; export const unrelated=true')
+  const right=make("right.ts",'export {unrelated} from "./left"')
+  const caller=make("caller.ts",'import {selected} from "./left"; selected().title')
+  const peer=make("peer.ts",'import {current} from "./Book.kt"; current().title')
+  const provider=service()
+  const reads=r=>r.links.filter(x=>x.name==="title").map(x=>x.file).sort()
+  assert.deepEqual(reads(provider.index()),[peer])
+  const draft='export {unrelated} from "./left"; export {current as selected} from "./Book.kt"'
+  assert.deepEqual(reads(provider.index(new Map([[right,draft]]))),[caller,peer].sort())
+  assert.deepEqual(new Set(provider.scanned),new Set([left,right,caller]))
+  assert.deepEqual(reads(provider.index()),[peer])
+  assert.deepEqual(new Set(provider.scanned),new Set([left,right,caller]))
 })
 
 test("a first export has an empty IDE route without changing the Kotlin build manifest",t=>{

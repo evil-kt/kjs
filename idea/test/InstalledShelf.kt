@@ -39,7 +39,9 @@ internal fun checkInstalledRuntime(project:Project,root:File,model:IdeaModel) {
         val runtime=checkNotNull(model.runtime.language).runtime
         check(runtime.javaClass.classLoader!==ProjectSync::class.java.classLoader)
         project.service<ProjectSync>().client?.let { client ->
-            check(client.projection.javaClass.classLoader===runtime.javaClass.classLoader)
+            check(client.projection.javaClass.classLoader===ProjectSync::class.java.classLoader)
+            check(client.projection.engineLoader===runtime.javaClass.classLoader)
+            check(dev.evilkt.kmr.type.KType::class.java.isAssignableFrom(TsType::class.java))
             check(client.projection.operations().javaClass.classLoader===runtime.javaClass.classLoader)
         }
     }

@@ -6,6 +6,7 @@ import { basename, delimiter, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { unzipSync, zipSync } from "fflate"
 import { provision } from "../lib/toolchain.js"
+import { kmrJar } from "../tool/kmr.mjs"
 
 // The IDE provides the ABI. Only the implementation goes into npm's JVM
 // bundle. Compile without any IntelliJ or FIR classes on the source classpath.
@@ -35,9 +36,10 @@ export function verifyLanguage(bytes, pkg) {
 export async function buildLanguage(checkout=root) {
   const pkg = read(join(checkout,"package.json"))
   const target=join(checkout,languageJar)
+  const model=join(checkout,kmrJar)
   const source=name=>join(checkout,"compiler/fir",name+".kt")
   const hash=createHash("sha256")
-  for (const file of [import.meta.filename,join(checkout,"toolchain.lock.json"), ...[...api,...engine].map(source)])
+  for (const file of [import.meta.filename,model,join(checkout,"toolchain.lock.json"), ...[...api,...engine].map(source)])
     hash.update(readFileSync(file)).update("\0")
   const info={version:pkg.version,abi:pkg.kjsIdea.language,source:hash.digest("hex")}
   if (existsSync(target)) {
@@ -53,7 +55,7 @@ export async function buildLanguage(checkout=root) {
   function compile(files,out,friend) {
     execFileSync(java,["--enable-native-access=ALL-UNNAMED","-cp",compiler.join(delimiter),
       "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler","-no-stdlib","-no-reflect","-jvm-target","17",
-      "-classpath",friend ? stdlib+delimiter+friend : stdlib,
+      "-classpath",[stdlib,model,friend].filter(Boolean).join(delimiter),
       ...(friend ? ["-Xfriend-paths="+friend] : []),"-d",out,...files.map(source)],{stdio:"inherit"})
   }
   try {

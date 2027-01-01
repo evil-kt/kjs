@@ -4,6 +4,16 @@
 
 ## 当前决策
 
+### JVM 与 JavaScript 双栈
+
+**从现在起，能用 Common Kotlin 实现的 kjs 逻辑优先使用 Common Kotlin。** 目标是让同一份语言规则既能服务 JVM 上的 IDEA 和编译器，也能编译到 JavaScript 或 Wasm，供 Node.js、独立语言服务和 VS Code 使用。这是工具链自身的运行环境选择，与 [KVUE 的 KMP 和 kjs 双栈](#kmp-双栈与工作区)分开演进。
+
+例如，判断 `Book.title` 能否随原声明改名时，公共代码根据符号来源、命名策略和文档版本生成编辑计划。IDEA 负责从 PSI 和 K2 提取信息、执行写入和撤销。未来的语言服务器可以把同一份计划转换为 LSP 的 `WorkspaceEdit`。
+
+当前构建继续复用官方 Kotlin/JS 编译器，IDEA 保留原生 K2 和 PSI。逐步把可复用的规则与宿主代码分开，优先利用 KMR 已有的公共能力。语言服务可以先于构建工具脱离 JVM。现阶段无需同时交付两个运行目标，[独立后端](#何时需要独立后端)仍按 P100 评估。
+
+### KVUE 互操作
+
 **同一份 Gradle 生产的 JS KLIB 已在两套独立工程通过验收。** KMP 保留 Kotlin 包装。kjs 0.0.6 在链接时消除 KVUE 0.0.3 标记的单引用包装，对有额外行为的 `EffectScope` 和 `ComponentRef` 保留 Kotlin 实现。
 
 | 阶段 | 要回答的问题 | 验收依据 |
@@ -180,7 +190,7 @@ check(received == 7)
 | 上游 Kotlin/JS 编译出的 KLIB | 原工具链对照 | 核对标准库替换、inline、继承及成员引用 |
 | kjs 编译出的 KLIB | 验证是否依赖 kjs 专有声明、ABI 或插件 | 验证索引、共享运行时、JS 与 TS 消费 |
 
-同一桥接层通过验证后再研究反向消费。kjs 生成的 KLIB 能否交给传统 Kotlin/JS、公开发布时如何标注变体，分别由 KMP-01、KMP-02 和 REL-01 跟踪。
+[同一份 KLIB 的双向验收](docs/kmp-compatibility.md)已覆盖 Kotlin 2.5.0 的六种组合。原版 KMP 和关闭插件的 kjs 产物可以直接交叉消费。默认 kjs 产物需要在传统 Kotlin/JS 端补齐 `dev.kjs.runtime`。KMP-02 继续验证插件生成的公共契约与身份，REL-01 再决定发布变体。
 
 ## 目前能用到哪里
 
@@ -208,11 +218,11 @@ check(received == 7)
 
 [工作清单](TODO.md#ksymbol-与跨语言语义) · [公共核心的边界](docs/evil-kt-core.md) · [现有 IDEA 来源记录](idea/src/SourceLinks.kt)
 
-`TsType` 回答表达式具有什么类型。`KSymbol` 要回答一处引用最终来自哪个逻辑声明、这个名字由谁决定。前者可以复用同形结构，后者必须保留来源。先用 kjs 内的真实声明和现有引用通道验证，公共核心的提取等到 kgo 或 KSharp 有相同需求和对照用例时再决定。
+`TsType` 回答表达式具有什么类型。`KSymbol` 回答一处引用最终来自哪个逻辑声明、这个名字由谁决定。前者可以复用同形结构，后者必须保留来源。单运行时接入已[按组对照 kjs 0.0.7](docs/kmr.md#本地验收记录)。当前以 [Book.title 的 65 处用法](docs/kmr.md#集合vue-和作用域插槽) 检查声明、类型键、Kotlin 容器、泛型插槽和 Vue 虚拟文档的来源。
 
 | 层次 | 职责 |
 | --- | --- |
-| `KSymbol`、`SymbolId`、`DeclarationId`（计划） | 区分模块、环境、容器、重载及真实声明位置。一次改名事务可跟踪身份，跨构建公开键允许变化 |
+| `KSymbol`、`SymbolId`、`DeclarationId`（已接入单工程） | 区分模块、环境、容器、重载及真实声明位置。一次改名事务可跟踪身份，跨构建公开键允许变化 |
 | `TsSymbol` 与宿主符号 | 对接 TS 的类型、值、命名空间以及 Kotlin FIR / PSI 声明。会话外只交换可序列化的身份、位置、文档版本和关系 |
 | `KotlinBinding` 与 `TsView` | 描述 Kotlin 可见的签名、调用能力、适用上下文和当前表达式的视图。绑定或视图相同不能证明两个声明相同 |
 | 引用与依赖 | 分开记录实际引用、查找过的名字与作用域、依赖的类型契约、生成文件归属。分别判断能否导航、改名、重新分析和热替换 |
@@ -250,7 +260,7 @@ CLI 和 IDEA 使用相同的 FIR 符号生成与作用域规则。`jsinfer` 与 
 
 [工作清单](TODO.md#编译服务与增量更新) · [快照复用](benchmarks/ts-snapshots/README.md) · [源码增量边界](docs/source-tree.md)
 
-目前 Vite 的 FIR 和 IR 可以常驻。计划先推迟 TS 查询工作线程的启动，测量启动时间、重复读取、内存和服务恢复，再决定是否引入可选的 `kjs daemon`。如果引入，CLI、Vite、IDEA 和未来的 VS Code 客户端按需交换分析结果，仍允许单个工程独立编译。
+目前 Vite 的 FIR 和 IR 可以常驻。已有独立声明快照且无需构造 TS Program 时，kjs 在第一次实际查询时启动 TS Worker，同一会话合并相同的并发请求。仍需测量带 TS 工程的启动成本、重复读取和内存，再决定是否引入可选的 `kjs daemon`。
 
 | 持有者 | 可以共享 | 留在本地 |
 | --- | --- | --- |

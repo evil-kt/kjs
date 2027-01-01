@@ -9,7 +9,7 @@ npm install -D @evil-kt/kjs
 npx kjs --version
 ```
 
-首次直接安装时，kjs 会尝试在项目根目录创建 `kotlin.json` 并预取工具链，已有配置会保留。若禁用了安装脚本，可以执行 `npx kjs init` 和 `npx kjs setup`。首次构建需要联网下载并验证 JRE 与 Kotlin 编译器，无需预装 Java 或 Gradle。
+首次直接安装时，kjs 会尝试在项目根目录创建 `kotlin.json` 并预取工具链，已有配置会保留。若禁用了安装脚本，可以执行 `npx kjs init` 和 `npx kjs setup`。默认先检查 `JAVA_HOME`，再检查 `PATH` 中的 `java`。找不到能启动的 Java 21 或更高版本时，才会复用缓存或下载托管 JRE。首次构建仍需准备 Kotlin 编译器和项目依赖。
 
 CLI 0.0.7 需要 0.0.7 或更高的兼容 IDEA 插件。桥协议仍为 2。新版宿主支持 FIR 虚拟作用域、泛型组件引用和未保存的组件声明。只更新项目里的 npm 依赖无法更新 IDEA 宿主。
 

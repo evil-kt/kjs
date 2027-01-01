@@ -33,6 +33,12 @@ const byFunction: string = books.latestEdition(book)
 
 普通的属性与函数编辑不运行 KSP、KLIB 生成、JS IR 或 Vite。新增外部 import、修改工程配置、在文件系统中新建或迁移源码等可能需要重新同步。IDEA 以外的 `tsc`、运行中的开发服务器和产物目录只看已保存的版本。
 
+### 首次打开与 TS 服务重启
+
+在 `Book.kt` 中新增 `edition` 时，如果还没有打开使用它的脚本，kjs 先更新 IDEA 的内存声明和引用索引，保留待发送的版本。此时不会为这次编辑启动 TS 服务。内存声明与磁盘内容不同时，插件保留对应的 PSI 语法树，避免从磁盘索引读取旧字段。
+
+打开使用方时，插件提前送出已生成的声明，省去一次重新分析 Kotlin 的过程。打开动作结束时再次检查是否有新草稿。IDEA 如果更换 TS 服务会话，插件会检查打开的使用方，向新会话重新登记缺失或过期的草稿。重放、正常编辑和切换工程模型共用同一把锁，不要求用户再敲一次键或保存。
+
 ## 范围与限制
 
 - [协程和 Promise](coroutines.md)支持未保存地增删 `suspend`、调整回调参数和返回字段。FIR 读取已解析的 `TsView`，TypeScript 插件在内存中解析顶层 `@JsSignature` 的原始签名，按实际导出名补齐 Promise。未解析的成员和递归大对象保留最近一次有效声明。
@@ -47,7 +53,8 @@ const byFunction: string = books.latestEdition(book)
 | 运行命令 | 覆盖范围 |
 | --- | --- |
 | `npm run test:idea:live` | 真实 TS 补全、诊断、引用、跨文件推断、未保存首个导出、快速输入及错误恢复 |
-| `npm run test:idea:live:module` | 单模块 `virtual:kotlin`，先编辑 Kotlin 再打开 TS |
+| `npm run test:idea:live:module` | 单模块 `virtual:kotlin`，先改 Kotlin 再打开 TS。检查延迟启动、首次补全与诊断、新增及删除导出、强制重启后恢复未保存声明 |
+| `KJS_LIVE_DIAGNOSTICS_FIRST=1 npm run test:idea:live:module` | 同一用例先请求诊断，再发起首次补全。两种顺序都直接断言首次结果 |
 | `npm run test:idea:live:save` | 完成全部未保存断言后在独立测试副本中保存一次，重新同步并继续编辑 |
 | `npm run bench:idea:live -- 8` | [延迟与测量方法](../benchmarks/idea-live/README.md)，包含不发起手动检查的自动标红对照 |
 | `npm run test:idea:references` | 原生重命名、撤销和多语言引用回归 |

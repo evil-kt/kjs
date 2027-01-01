@@ -28,6 +28,12 @@ import org.jetbrains.kotlin.js.config.*
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.util.PhaseType
 
+// Optional observer in the CLI distribution. Only the version-matched K2
+// adapter sees native objects, synchronously, before the IR handoff.
+internal fun interface FirObserver {
+    fun capture(module: String, files: List<FirFile>, output: String)
+}
+
 internal class ImportPhase(private val messages:Frontend.Messages):PipelinePhase<ConfigurationPipelineArtifact,WebFrontendPipelineArtifact>(
     "KjsImports",postActions=setOf(PerformanceNotifications.AnalysisFinished,CheckCompilationErrors.CheckDiagnosticCollector)) {
     override fun executePhase(input:ConfigurationPipelineArtifact):WebFrontendPipelineArtifact {
@@ -56,6 +62,10 @@ internal class ImportPhase(private val messages:Frontend.Messages):PipelinePhase
         }
         outputs.runPlatformCheckers(collector)
         if (collector.hasErrors) messages.collect(collector,outputs.flatMap { it.fir })
+        else System.getProperty("kjs.kmrOutput")?.let { output ->
+            java.util.ServiceLoader.load(FirObserver::class.java).single()
+                .capture(checkNotNull(config.moduleName), outputs.flatMap { it.fir }, output)
+        }
         return WebFrontendPipelineArtifact(AllModulesFrontendOutput(outputs),config,libraries,
             config.hasMessageCollectorErrors() || collector.hasErrors)
     }

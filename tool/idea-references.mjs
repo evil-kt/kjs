@@ -3,11 +3,34 @@ import { readFileSync } from "node:fs"
 import { dirname, extname, join, sep } from "node:path"
 import ts from "typescript"
 import { vueDocuments } from "./idea-vue.mjs"
+import { propertyKeys } from "./idea-keys.mjs"
 import { typeContext } from "./typescript.mjs"
 import { ScriptSnapshots } from "./snapshots.mjs"
 
 const read = file => readFileSync(file,"utf8").replace(/\r\n?/g,"\n")
 const digest = text => createHash("sha256").update(text).digest("hex")
+
+// Generic shape alone is insufficient: a function can return a different
+// object of T. Require the exact parameter symbol and a body that only returns it.
+function forwardsArgument(checker, signature) {
+  const fn = signature.getDeclaration()
+  if (!fn || !(ts.isFunctionDeclaration(fn)||ts.isArrowFunction(fn)||ts.isFunctionExpression(fn)) ||
+      !fn.body || fn.asteriskToken || fn.modifiers?.some(m=>m.kind===ts.SyntaxKind.AsyncKeyword) ||
+      fn.parameters.length!==1 || fn.typeParameters?.length!==1) return false
+  const parameter=fn.parameters[0]
+  if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer ||
+      parameter.questionToken || !parameter.type) return false
+  const type=checker.getTypeAtLocation(parameter.type)
+  if (!(type.flags & ts.TypeFlags.TypeParameter) || type!==signature.getReturnType()) return false
+  let result=fn.body
+  if (ts.isBlock(result)) {
+    if (result.statements.length!==1 || !ts.isReturnStatement(result.statements[0])) return false
+    result=result.statements[0].expression
+  }
+  while (result && ts.isParenthesizedExpression(result)) result=result.expression
+  const parameterSymbol=checker.getSymbolAtLocation(parameter.name)
+  return result && ts.isIdentifier(result) && parameterSymbol && checker.getSymbolAtLocation(result)===parameterSymbol
+}
 
 // Only replace declarations with an identifiable owner. Keep Kotlin's own
 // preamble, imports, private helpers and other exports verbatim. The offsets
@@ -38,8 +61,14 @@ export const documentAdapters = {".vue":vueDocuments}
 // A session owns the compiler objects. Only real file ranges, digests and
 // exported declaration keys cross into IntelliJ. Do not use TsView IDs as
 // symbol IDs: two independent classes can have identical structural types.
-export function sourceProvider(p, scripts, types, entries, {adapters = documentAdapters,missing = false} = {}) {
+export function sourceProvider(p, scripts, types, entries, {adapters = documentAdapters,missing = false,origins=[]} = {}) {
   const {options:settings,roots} = typeContext(p)
+  const fir = new Map()
+  for (const [file,owner,kind,name,firKey,declared] of origins) {
+    const route = JSON.stringify([p.perFile ? file : null,owner,kind,name])
+    fir.set(route,fir.has(route) ? null : {firKey,declared})
+  }
+  const localApis = new Set([p.api,...(p.imports?.entries ?? []).map(entry=>entry.source)].filter(Boolean))
   const base = types ? dirname(types) : p.cache
   const rootDirs = [p.root,join(base,"kt"),...(settings.rootDirs ?? []).filter(dir =>
     dir!==p.root && !dir.startsWith(join(p.root,".kjs")+sep) && !dir.startsWith(join(p.root,".kjs-idea")+sep))]
@@ -49,7 +78,14 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
   const output = new Map(Object.entries(entries).map(([file,entry])=>
     [join(base,entry.replace(/\.mjs$/,".d.mts")),join(p.root,file)]))
   if (types && !p.perFile) output.set(types,null)
-  let revision = 0
+  let revision = 0, nextProjection = 0
+  // Ephemeral keys for checker-created members. Cached results and newly
+  // scanned documents can coexist; never recycle a key inside this provider.
+  const projections = new WeakMap()
+  function projectionOf(symbol) {
+    if (!projections.has(symbol)) projections.set(symbol,String(++nextProjection))
+    return projections.get(symbol)
+  }
   const mappers = new Map(), files = new Map(), current = new Map(), declarations = new Map()
   const layout = []
   // A property can be renamed and undone before Kotlin is saved. Keep the
@@ -68,7 +104,8 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     declarations.set(file,{text,kotlin,members:members.reverse(),version:0,snapshot:ts.ScriptSnapshot.fromString(text)})
   }
   function propertyDeclaration(n) {
-    return ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n) || ts.isPropertyDeclaration(n)
+    return ts.isGetAccessorDeclaration(n) || ts.isSetAccessorDeclaration(n) || ts.isPropertyDeclaration(n) ||
+      ts.isPropertySignature(n)
   }
   const get = file=>files.get(file) ?? declarations.get(file)
   const disk = new ScriptSnapshots().open()
@@ -93,11 +130,12 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     }
   }
   const service = ts.createLanguageService(host)
-  // Cache source locations, never checker symbols. For a declaration-only
-  // edit, an unchanged ES module is reusable if none of the declaration
-  // files reached through its imports (including barrels) have changed.
+  // Cache source locations, never checker symbols. Track the whole import
+  // closure, including barrels and modules searched for a missing export.
   // Unknown edges, ambient/global scripts and virtual adapters are conservative.
   let previous = new Map(), lastScanned = [], lastRenames
+  const isolatedModule=file=>file && ts.isExternalModule(file) && Array.isArray(file.imports) &&
+    !file.moduleAugmentations?.length && !file.referencedFiles?.length && !file.typeReferenceDirectives?.length
   function dependencies(source,checker) {
     const visited = new Set(), versions = new Map()
     const queue = [source]
@@ -105,9 +143,8 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       const file = queue.pop()
       if (visited.has(file.fileName)) continue
       visited.add(file.fileName)
-      if (!ts.isExternalModule(file) || !Array.isArray(file.imports) || file.moduleAugmentations?.length ||
-          file.referencedFiles?.length || file.typeReferenceDirectives?.length) return null
-      const data = declarations.get(file.fileName)
+      if (!isolatedModule(file)) return null
+      const data = get(file.fileName)
       if (data) versions.set(file.fileName,data.version)
       for (const ref of file.imports) {
         const symbol = checker.getSymbolAtLocation(ref)
@@ -128,6 +165,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
     previous = new Map()
     lastScanned = []
     let invalidated = renameKey!==lastRenames
+    const edits=[]
     for (const [path,data] of declarations) {
       // Only the output paths selected by this environment are addressable.
       // A full FIR snapshot already contains the current property names.
@@ -147,11 +185,12 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       const text = overlays.get(file) ?? read(file)
       const old = current.get(file)
       if (old?.text === text) continue
-      invalidated=true
-      if (old) { files.delete(old.id); current.delete(file) }
+      if (!old || old.id!==file || !reusable.has(old.id)) invalidated=true
+      else edits.push(file)
       let projection
       const extension = extname(file)
       if (Object.hasOwn(adapters,extension)) {
+        if (old) { files.delete(old.id); current.delete(file) }
         try {
           if (!mappers.has(extension)) mappers.set(extension,adapters[extension](ts,options))
           projection = mappers.get(extension).project(file,text)
@@ -162,14 +201,17 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
         id:file,snapshot:ts.ScriptSnapshot.fromString(text),
         range:(start,end)=>({start,end,editable:true})
       })}
-      if (files.has(doc.id)) throw Error("Ambiguous service file "+doc.id)
+      if (files.has(doc.id) && files.get(doc.id)!==old) throw Error("Ambiguous service file "+doc.id)
       current.set(file,doc)
       files.set(doc.id,doc)
     }
     const program = service.getProgram()
+    // A newly introduced global declaration may affect files which never
+    // imported the edited module. Do not reuse the previous import closure.
+    if (edits.some(file=>!isolatedModule(program.getSourceFile(file)))) invalidated=true
     const checker = program.getTypeChecker()
     const targets = new Map(), names = new Set()
-    const allLinks = [], allNavigation = [], next = new Map()
+    const allLinks = [], allNavigation = [], parts = [], returns = [], forwarders = [], next = new Map()
     for (const [path,kotlin] of output) {
       const file = program.getSourceFile(path)
       if (!file) { problems.push("Missing Kotlin export declarations: "+path); continue }
@@ -179,12 +221,19 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
         const symbol = checker.getSymbolAtLocation(n.name)
         if (symbol) {
           const original = properties.find(r=>r.kotlin===kotlin && r.owner===owner && r.to===name)?.from ?? name
-          targets.set(symbol,{kotlin,owner,name,kind,original})
+          const origin = fir.get(JSON.stringify([kotlin,owner,kind,original]))
+          const target = {kotlin,owner,name,kind,original,...origin}
+          targets.set(symbol,target)
+          // Multiple accessors, overloads and merged declarations contribute
+          // distinct source tokens to the same logical export.
+          parts.push({...target,file:path,start:n.name.getStart(file),end:n.name.end,
+            role:ts.isGetAccessorDeclaration(n)?"READ":ts.isSetAccessorDeclaration(n)?"WRITE":
+              ts.isFunctionDeclaration(n)?"CALL":"CONTRIBUTION"})
           names.add(name)
         }
       }
       for (const declaration of file.statements) {
-        if (ts.isClassDeclaration(declaration) && declaration.name) {
+        if ((ts.isClassDeclaration(declaration)||ts.isInterfaceDeclaration(declaration)) && declaration.name) {
           register(declaration,"","class")
           for (const prop of declaration.members) {
             if (propertyDeclaration(prop)) register(prop,declaration.name.text,"property")
@@ -211,11 +260,55 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       if (symbol.flags & ts.SymbolFlags.Alias) symbol=checker.getAliasedSymbol(symbol)
       return [...new Set(checker.getRootSymbols(symbol))]
     }
+    // Relate an imported function's projected result to a Kotlin declaration.
+    // K2 will verify the *actual callee* in the host. An equal structural row
+    // or an unrelated function with the same name is never a witness.
+    function returnMembers(source) {
+      if (!source.symbol) return
+      for (const entry of checker.getExportsOfModule(source.symbol)) {
+        const fn=entry.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(entry) : entry
+        if (!fn.valueDeclaration) continue
+        const signatures=checker.getTypeOfSymbolAtLocation(fn,fn.valueDeclaration).getCallSignatures()
+        if (!signatures.length) continue
+        if (signatures.length===1 && forwardsArgument(checker,signatures[0])) {
+          forwarders.push({source:source.fileName,export:entry.name})
+          continue
+        }
+        const found=new Map()
+        for (const sig of signatures) {
+          const result=checker.getNonNullableType(sig.getReturnType())
+          for (const member of result.getProperties()) {
+            const roots=rootsOf(member)
+            for (const root of roots) {
+              const target=targets.get(root)
+              if (!target && root.name===member.name) {
+                // Keep foreign source coordinates separate from the Kotlin
+                // edit graph. Use the current TS document, including drafts.
+                for (const decl of root.declarations ?? []) {
+                  if (!decl.name || !ts.isIdentifier(decl.name) || decl.name.text!==member.name) continue
+                  const dest=files.get(decl.getSourceFile().fileName)
+                  if (!dest) continue
+                  const span=dest.range(decl.name.getStart(),decl.name.end)
+                  if (span && dest.text.slice(span.start,span.end)===member.name)
+                    allNavigation.push({module:source.fileName,export:entry.name,member:member.name,
+                      file:dest.file,offset:span.start})
+                }
+              }
+              if (member===root || target?.kind!=="property" || member.name!==target.name) continue
+              found.set(root,{...target,source:source.fileName,export:entry.name,projection:projectionOf(member),
+                edit:signatures.length===1 && roots.length===1?"direct":"uncertain"})
+            }
+          }
+        }
+        returns.push(...found.values())
+      }
+    }
     for (const [path,doc] of files) {
       const source = program.getSourceFile(path)
       if (!source) { problems.push("Cannot analyze "+doc.file); continue }
+      if (localApis.has(doc.file) && doc.id===doc.file) returnMembers(source)
       const cached = !invalidated && reusable.get(path)
-      if (cached && [...cached.versions].every(([key,value])=>declarations.get(key)?.version===value)) {
+      if (cached && [...cached.versions].every(([key,value])=>get(key)?.version===value)) {
         allLinks.push(...cached.links)
         allNavigation.push(...cached.navigation)
         next.set(path,cached)
@@ -255,13 +348,18 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
           const edit = ambiguous || !range.editable ? "uncertain" :
             (target.kind==="property" && target.name===n.text ? form : "navigate")
           const key = JSON.stringify([doc.file,range.start,range.end,target])
-          links.set(key,{...target,file:doc.file,start:range.start,end:range.end,edit})
+          const derived = origins.length>1 || !(symbol.flags & ts.SymbolFlags.Alias) && symbol!==s
+          links.set(key,{...target,file:doc.file,start:range.start,end:range.end,edit,
+            ...(derived ? {projection:projectionOf(symbol)} : {}),
+            ...(string && ts.isLiteralTypeNode(n.parent) ? {role:"TYPE"} : {})})
         }
       }
       function property(type,n,form) {
         if (type) link(n,checker.getPropertyOfType(checker.getNonNullableType(type),n.text),form)
       }
+      const visitKey=propertyKeys(program,checker,names,property)
       function visit(n) {
+        visitKey(n)
         if (ts.isPropertyAccessExpression(n)) link(n.name,checker.getSymbolAtLocation(n.name))
         else if (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression))
           property(checker.getTypeAtLocation(n.expression),n.argumentExpression)
@@ -269,15 +367,6 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
           const key = n.propertyName ?? n.name
           if (ts.isIdentifier(key)||ts.isStringLiteralLike(key))
             property(checker.getTypeAtLocation(n.parent),key,n.propertyName?"direct":"destructure")
-        } else if (ts.isIndexedAccessTypeNode(n) && ts.isLiteralTypeNode(n.indexType) && ts.isStringLiteralLike(n.indexType.literal))
-          property(checker.getTypeFromTypeNode(n.objectType),n.indexType.literal)
-        else if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName) && n.typeArguments?.length===2 &&
-                 ["Pick","Omit"].includes(n.typeName.text) &&
-                 checker.getSymbolAtLocation(n.typeName)?.declarations?.some(d=>program.isSourceFileDefaultLibrary(d.getSourceFile()))) {
-          const type = checker.getTypeFromTypeNode(n.typeArguments[0])
-          const keys = n.typeArguments[1]
-          for (const key of ts.isUnionTypeNode(keys)?keys.types:[keys])
-            if (ts.isLiteralTypeNode(key) && ts.isStringLiteralLike(key.literal)) property(type,key.literal)
         } else if (ts.isIdentifier(n) && (names.has(n.text)||aliases.has(n.text)||ts.isImportSpecifier(n.parent))) {
           const symbol = checker.getSymbolAtLocation(n)
           if (rootsOf(symbol).some(s=>targets.get(s)?.kind==="class"||targets.get(s)?.kind==="function")) link(n,symbol)
@@ -295,7 +384,7 @@ export function sourceProvider(p, scripts, types, entries, {adapters = documentA
       previous = next
       lastRenames = renameKey
     }
-    return {module:p.name,problems,links:allLinks,navigation:allNavigation,
+    return {module:p.name,problems,links:allLinks,navigation:allNavigation,parts,returns,forwarders,
       documents:[...current.values()].map(({file,digest})=>({file,digest}))}
   }
   return {module:p.name,layout,index,get scanned(){return lastScanned},dispose(){

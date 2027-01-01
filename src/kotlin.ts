@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process"
+import { execFile, spawnSync } from "node:child_process"
+import { promisify } from "node:util"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { delimiter, join } from "node:path"
@@ -7,6 +8,7 @@ import { cacheRoot, provision, versions, type Toolchain } from "./toolchain.js"
 import { inspectLibrary, requireRuntime } from "./packages.js"
 
 export const kotlinVersion = versions.kotlin
+const execute = promisify(execFile)
 
 export function suspendLambdaExports(tools: Toolchain) {
   const c=tools.compilerOptions
@@ -91,7 +93,7 @@ export async function jsBackend(tools: Toolchain) {
 }
 
 export async function compileKotlin(files: string[], name: string, work: string, out: string, pluginDir?: string,
-                                    inference?: { socket: string, index?: string },
+                                    inference?: { socket: string, index?: string, kmrOutput?: string },
                                     extra: { libraries?: string[], plugins?: string[], tools?: Toolchain, componentIndex?: string,
                                       discoverOnly?: boolean, kind?: string } = {}) {
   const tools = extra.tools ?? await provision()
@@ -100,13 +102,16 @@ export async function compileKotlin(files: string[], name: string, work: string,
   const classpath = compilerClasspath(tools, pluginDir).join(delimiter)
   const libraries = [...(tools.includeStdlib ? [stdlib] : []), ...(extra.libraries ?? tools.libraries)].join(delimiter)
 
-  function compile(phase: string, args: string[], cp = classpath) {
+  async function compile(phase: string, args: string[], cp = classpath) {
     const inputs = phase === "link" && tools.sharedStdlib ? libraries + delimiter + tools.sharedStdlib.layout : libraries
     const env = inference ? { ...process.env, KJS_SOCKET: inference.socket, KJS_FIR_BINDINGS:join(work,"fir-bindings"),
       KJS_EXPORT_SOURCES: phase === "frontend" ? join(work,"export-sources") : undefined,
       KJS_KLIB_INDEX: phase === "frontend" ? inference.index : undefined } : process.env
-    const result = spawnSync(java, [
+    // A snapshot-only session can activate its checker on the first JVM
+    // request. Keep the parent event loop available to serve that request.
+    const result = await execute(java, [
       "--enable-native-access=ALL-UNNAMED",
+      ...(phase==="frontend" && inference?.kmrOutput ? ["-Dkjs.kmrOutput="+inference.kmrOutput] : []),
       ...(phase === "link" ? ["-Dkjs.linkModule="+name,...jsBackendProperties(tools)] : []),
       ...(flags.perFile && pluginDir && phase === "frontend" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
       ...(extra.componentIndex && phase !== "link" ? ["-Dkjs.componentIndex=" + extra.componentIndex,
@@ -115,17 +120,20 @@ export async function compileKotlin(files: string[], name: string, work: string,
         phase==="frontend" && inference && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
       ...(inputs ? ["-libraries", inputs] : []), ...flags.common,
       "-ir-output-name", name, ...args,
-    ], { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 })
-    if (result.error) throw new Error(`Cannot start Java (JDK 17+): ${result.error.message}`)
+    ], { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).catch(error => {
+      if (typeof error.code === "string" && !error.stdout && !error.stderr)
+        throw new Error(`Cannot start Java (Java ${versions.runtime}+): ${error.code}`)
+      const details = ((error.stdout ?? "") + (error.stderr ?? "")).trim()
+      throw new Error(`Kotlin/JS ${phase} failed\n${details || error.signal || error.code}`)
+    })
     const output = (result.stdout + result.stderr).trim()
-    if (result.status !== 0) throw new Error(`Kotlin/JS ${phase} failed\n${output}`)
     if (output) console.log(output)
   }
 
   // Local bindings share the Kotlin module, so they can reference real Kotlin types.
   const klibs = join(work, "klib")
   const frontendFlags = [...flags.frontend, ...[pluginDir, ...(extra.plugins ?? [])].filter(Boolean).map(path => "-Xplugin=" + path)]
-  compile("frontend", [...frontendFlags, "-ir-output-dir", klibs, ...files])
+  await compile("frontend", [...frontendFlags, "-ir-output-dir", klibs, ...files])
   if (extra.discoverOnly) return
   const klib = join(klibs, name + ".klib")
   if (extra.kind !== "klib" && extra.kind !== "check") {
@@ -133,7 +141,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
     const mode = tools.sharedStdlib && !flags.perFile ? ["-Xir-per-module"] : []
     const backend = await jsBackend(tools)
     const linkClasspath = [...tools.compiler,backend]
-    compile("link", ["-Xir-produce-js", ...mode,
+    await compile("link", ["-Xir-produce-js", ...mode,
       ...flags.link, "-Xinclude=" + klib, "-ir-output-dir", out], linkClasspath.join(delimiter))
   }
   mkdirSync(out, { recursive: true })

@@ -11,6 +11,7 @@ import { kotlinJs } from "../tool/vite.mjs"
 import { compileProject } from "../tool/compile.mjs"
 import { developmentSession, projectAt } from "../tool/index.mjs"
 import { projectApi } from "../tool/api.mjs"
+import { bindingLocations } from "../tool/bindings.mjs"
 import { npmBindingFixture, npmDslFixture } from "../scripts/npm-binding-fixture.mjs"
 import { projectionLibraries } from "../tool/klib.mjs"
 
@@ -52,6 +53,30 @@ test("plugin discovery is independent of JVM plugins and components share views,
   assert.equal(api().bindings[0].view,a.view)
   put("src/Demo.kt","import `../BookCard.vue`.default as Bad")
   assert.throws(api,/Invalid JS module/)
+})
+
+test("component parameter locations follow physical UTF-16 tokens without changing the view or ABI",t=>{
+  const {root,put,path}=fixture(t)
+  const source=read(join(repo,"examples/idea-references/slots/components/Records.vue"))
+  const script="src/components/Records.vue"
+  put("src/Use.kt","import `components/Records.vue`.default as Table")
+  const load=text=>{
+    put(script,text)
+    const api=projectApi(projectAt(root),undefined,{idea:true})
+    const binding=api.bindings.find(b=>b.source.file===path(script))
+    const points=bindingLocations(binding)
+    const normalized=text.replaceAll("\r\n","\n")
+    for(const [name,token] of [["rows","rows"],["rowKey","rowKey"],["onSelect","select"],["slotCell","cell"]]) {
+      const point=points.find(p=>p.member===name)
+      assert.equal(point.file,path(script))
+      assert.equal(point.identifier,token)
+      assert.equal(normalized.slice(point.offset,point.offset+token.length),token)
+      assert.equal(point.offset,normalized.indexOf(token,name==="onSelect"?normalized.indexOf("defineEmits"):0))
+    }
+    return {view:binding.view,abi:api.context.bindings}
+  }
+  const before=load(source)
+  assert.deepEqual(load("<!-- 📚 -->\r\n"+source.replaceAll("\n","\r\n")),before)
 })
 
 test("a standalone JS value keeps its original members and a plugin-defined invoke without Vue",async t=>{
@@ -499,7 +524,10 @@ data class Author(val penName: String, val id: Int = 2)
 })
 
 test("a native list infers record fields for constrained slot and event arguments",async t=>{
-  const {root,put}=fixture(t)
+  const {root,put,path}=fixture(t)
+  const previous=process.env.KJS_INFERENCE_TRACE
+  process.env.KJS_INFERENCE_TRACE=path("grid.tsv")
+  t.after(()=>{if(previous===undefined) delete process.env.KJS_INFERENCE_TRACE;else process.env.KJS_INFERENCE_TRACE=previous})
   const sample=join(import.meta.dirname,"fixtures/generic-slot")
   put("src/components/Grid.vue",read(join(sample,"Grid.vue")))
   const src=read(join(sample,"GridUse.kt"))
@@ -509,6 +537,10 @@ test("a native list infers record fields for constrained slot and event argument
     .replace("it.isbn","it.unknownEvent").replace("cell.item.isbn","cell.item.price"))
   await assert.rejects(compileProject(root),e=>/TS2322.*title/.test(e.message) &&
     /unknownEvent/.test(e.message) && /'price'/.test(e.message))
+  const routes=read(path("grid.tsv")).trim().split("\n").map(line=>line.split("\t"))
+    .filter(parts=>parts[2]==="jsObject").map(parts=>parts[1])
+  assert.ok(routes.includes("local"))
+  assert.ok(!routes.includes("plan"),"factory signature must be available before nested FIR inference")
 })
 
 test("compatible binding plugins offer separate K2 overloads with independent lowerings",async t=>{

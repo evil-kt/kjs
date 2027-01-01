@@ -11,6 +11,7 @@ import { provision } from "../lib/toolchain.js"
 import { suspendLambdaExports } from "../lib/kotlin.js"
 import { projectApi } from "./api.mjs"
 import { importCatalog, npmValues } from "./imports.mjs"
+import { bindingLocations } from "./bindings.mjs"
 import { prepareInputs, publish, compileEnvironment } from "./compile.mjs"
 import { compileWithInference } from "./compiler.mjs"
 import { environmentsAt, selectProject, importSources, environmentSettings, isGenerated } from "./project.mjs"
@@ -166,7 +167,9 @@ export async function openIdeaProject(root, send, additions, messages) {
         const targets=api.navigation?.get(e.alias) ?? symbols.map(s=>({name:s.export,...s.source}))
         const file = e.source ?? targets[0]?.file
         if (!file) return []
-        return [{generated:join(output,sub,"kotlin/bindings/Npm_"+e.alias+".kt"),file,targets}]
+        const runtime = e.source ? undefined : e.module ?? p.npm[e.alias]?.package
+        const members = [...api.memberNavigation?.get(e.alias) ?? [],...symbols.flatMap(bindingLocations)]
+        return [{generated:join(output,sub,"kotlin/bindings/Npm_"+e.alias+".kt"),file,targets,runtime,members}]
       })
       if (p.api) bridges.push({generated:join(output,sub,"kotlin/bindings/Local.kt"),file:p.api})
       const consumers = reverse || bridges.length ? candidates : []
@@ -197,7 +200,8 @@ export async function openIdeaProject(root, send, additions, messages) {
       if (reverse) {
         declarations.push(async () => {
           const out = join(scratch, "types")
-          await compileWithInference(api, [...kotlin, ...components], p.module, scratch, out, { ...tools, tools, kind: p.kind })
+          const kmrOutput = messages ? join(scratch,"kmr-origins.json") : undefined
+          await compileWithInference(api, [...kotlin, ...components], p.module, scratch, out, { ...tools, tools, kind: p.kind, kmrOutput })
           const path = join(output, types)
           if (readFileSync(join(output, marker), "utf8") === generation) {
             const entries = p.perFile && messages ? liveEntries(p.root,kotlin,out,basename(p.types)) : {}
@@ -209,7 +213,8 @@ export async function openIdeaProject(root, send, additions, messages) {
             renameSync(join(out, basename(p.types)), path)
             let layout
             if (messages) {
-              const provider = sourceProvider(p,consumers,path,entries)
+              const origins = existsSync(kmrOutput) ? JSON.parse(readFileSync(kmrOutput,"utf8")) : []
+              const provider = sourceProvider(p,consumers,path,entries,{origins})
               providers.push(provider)
               layout = provider.layout
               available = true

@@ -13,12 +13,12 @@ export default {
     const vue = symbol.metadata?.vue
     if (!vue) return
     const capital=name=>name[0].toUpperCase()+name.slice(1)
-    const handlers = vue.events.map(({name,args})=>({
+    const handlers = vue.events.map(({name,args,source})=>({
       name:"on"+name.split(":").map(capital).join(""),key:"on"+capital(name),
-      optional:true,type:["function","",...args,["void",""]]
+      optional:true,type:["function","",...args,["void",""]],source
     }))
-    const slots=vue.slots.map(({name,args,optional})=>({
-      name:"slot"+capital(name),key:"slot:"+name,optional,
+    const slots=vue.slots.map(({name,args,optional,source})=>({
+      name:"slot"+capital(name),key:"slot:"+name,optional,source,
       type:["function","",...args,["kotlin","com.IceCreamQAQ.KVUE.vdom.RenderFun"]]
     }))
     const ref=vue.expose ? [{name:"onExpose",key:"ref",optional:true,

@@ -9,6 +9,7 @@ import { stdlibBuild } from "../packages/stdlib/pack.mjs"
 import { cacheRoot,runtimeVersions } from "../lib/toolchain.js"
 import { runtimePackage } from "../lib/runtime-packages.js"
 import { buildLanguage } from "./language-runtime.mjs"
+import { prepareKmr } from "./prepare-kmr.mjs"
 
 const root=resolve(import.meta.dirname,"..")
 const cli=JSON.parse(readFileSync(join(root,"package.json")))
@@ -20,7 +21,10 @@ const save=(path,value)=>{
 }
 
 export async function packRuntimes({only,dest}={}) {
-  if (!only) await buildLanguage()
+  if (!only) {
+    await prepareKmr()
+    await buildLanguage()
+  }
   if (only && !Object.hasOwn(runtimeVersions,only)) throw Error("Unknown runtime "+only)
   const work=mkdtempSync(join(tmpdir(),"kjs-runtime-release-"))
   const lock={}

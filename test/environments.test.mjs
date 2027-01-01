@@ -48,6 +48,30 @@ test("initialization is idempotent and the implicit platform differs from genera
   assert.deepEqual(projectAt(join(root,"src")).platform.names, ["kotlin","es","dom","browser"])
 })
 
+test("each environment resolves its Java pin relative to the declaring config", t => {
+  const {root,put,config}=app(t)
+  const base=put("config/base.json",{java:"../toolchains/jdk 21"})
+  const file=config([
+    {name:"app",include:["app/**"],extends:"config/base.json"},
+    {name:"scripts",include:["scripts/**"],extends:"config/base.json",java:"./bin/java"}
+  ])
+  const before=environmentsAt(root)
+  assert.equal(before[0].tools.java,join(root,"toolchains/jdk 21"))
+  assert.equal(before[1].tools.java,join(root,"bin/java"))
+  put("config/base.json",{java:"./other"})
+  assert.deepEqual([...affectedEnvironments(before,environmentsAt(root),base)],["app"])
+  for (const java of ["","  ",null,42]) {
+    config({java})
+    assert.throws(()=>projectAt(root),/java/)
+  }
+  rmSync(file)
+  put("package.json",{name:"demo",kjs:{module:"demo",java:"./legacy/jdk"}})
+  const legacy=projectAt(root).tools.java
+  assert.equal(legacy,join(root,"legacy/jdk"))
+  assert.ok(initialize(root))
+  assert.equal(projectAt(root).tools.java,legacy)
+})
+
 test("initialization preserves explicit platforms and the legacy browser default", t => {
   for (const platform of ["kotlin", "none", "browser", [], ["node", "bun"]]) {
     const { root } = app(t)

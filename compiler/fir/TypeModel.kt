@@ -9,7 +9,8 @@ internal const val TYPE_IR_VERSION = "kjs-ts-3"
 
 // The declaration IR, instantiated types and call arguments share this immutable
 // tree. References, not object graphs or compiler symbols, cross session boundaries.
-internal data class TsType(val kind: String, val text: String = "", val parts: List<TsType> = emptyList()) {
+internal data class TsType(val kind: String, val text: String = "", val parts: List<TsType> = emptyList()) :
+    dev.evilkt.kmr.type.KType {
     val only get() = parts.single()
     operator fun get(i: Int) = parts[i]
     val optional get() = kind.endsWith('?')

@@ -88,6 +88,10 @@ class ShelfStarter : ModernApplicationStarter() {
             withContext(Dispatchers.IO) { DumbService.getInstance(project).waitForSmartMode() }
             check(sync.notice==null) { sync.notice?.content.orEmpty() }
             val model = checkNotNull(sync.imported)
+            sync.client?.let { client ->
+                check(client.projection.javaClass.classLoader === dev.evilkt.kmr.compiler.ProjectionScope::class.java.classLoader)
+                println("[kmr] projection host loaded for " + root.name)
+            }
             if (fromDisk) checkInstalledRuntime(project,root,model)
             // A model is available before reverse declaration generation
             // finishes. Wait for the current generation before disposing a

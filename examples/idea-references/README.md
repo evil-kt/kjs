@@ -1,5 +1,15 @@
 # 在 TypeScript 中使用 Kotlin 草稿并跨语言重命名
 
+kjs 从[仓内的 KMR 源码](../../docs/kmr.md#从源码构建-kmr)构建语言模型。在仓库根目录用 `npm run test:idea:kmr` 验证 `Book.title` 经 TS 的 `Pick` 返回 Kotlin 并进入 Vue 的 14 处引用。下面的原始示例保留 10 处引用，作为对照。
+
+运行 `npm run test:idea:flow` 可进一步验证 [泛型与赋值示例](flow/Flow.kt) 中的 23 处引用，包括同源分支、覆盖赋值、提前返回和同名属性隔离。
+
+运行 `npm run test:idea:calls` 可验证 [跨文件调用和闭包](calls/Calls.kt) 中的 `let`、`run`、`also`、自定义函数和捕获变量，合计 34 处 `Book.title` 引用。实验目录只在相应的隔离测试工程中加入 `src`。
+
+运行 `npm run test:idea:higher` 可验证 [同一闭包的多次调用、传参和延迟执行](higher/Higher.kt)，合计 44 处 `Book.title` 引用。对比 `remember(current)` 和 `postpone(read)`，前者保存当时传入的值，后者在调用时读取 `current`。
+
+运行 `npm run test:idea:containers` 可验证[集合与 Vue 响应式容器](containers/Containers.kt)中的 58 处引用。运行 `npm run test:idea:slots` 再加入 [Records.vue](slots/components/Records.vue)、[Kotlin 插槽](slots/RowSlots.kt)和 [TS 类型键](slots/keys.ts)，合计 65 处。测试会把这些目录复制到临时工程，不改写当前示例。详见[查找与重构范围](../../docs/kmr.md#集合vue-和作用域插槽)。
+
 这个工程演示 IDEA 的原生跳转、查找用法、重命名和撤销。需要 IntelliJ IDEA 2026.3 和 Node.js 22.14+。在 kjs 仓库根目录执行 `npm ci` 和 `npm run idea:references`。如果使用解压后的独立示例，在本目录执行以下命令。
 
 ```sh

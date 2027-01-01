@@ -224,8 +224,12 @@ private class WriteType(session: FirSession, private val registrar: QueryRegistr
     }
 }
 
+// A checker-owned record carries a non-empty identity. TypeOperations
+// deliberately cannot compare it as a local structure. Keep the K2 property
+// type in that case, including its source range and nested mismatch details.
 private fun TsType.structuralWrite(registry:TypeProjection) =
-    kind=="shape" && !registry.named.knows(text) && registry.invocation(text)==null
+    kind=="shape" && !registry.named.knows(text) && registry.invocation(text)==null &&
+        registry.rows[text]?.text == ""
 
 private class CallChecks(session: FirSession, registrar: QueryRegistrar) : FirAdditionalCheckersExtension(session) {
     override val declarationCheckers = NativeNameChecks

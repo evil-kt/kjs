@@ -20,7 +20,7 @@ export default {
     if (setup?.lang!=="ts") throw Error("Expected <script setup lang=\"ts\"> in "+file)
     const path = file+".ts"
     const script = ts.createSourceFile(path,setup.content,ts.ScriptTarget.Latest,true)
-    const contracts = new Map(), lines = [], models=[]
+    const contracts = new Map(), lines = [], models=[], originals=new Map()
     const generic=setup.attrs.generic ? "<"+setup.attrs.generic+">" : ""
     const exposeNames=new Set()
     for (const stmt of script.statements) {
@@ -69,6 +69,7 @@ export default {
       if (expr.typeArguments?.length!==1 || contracts.has(macro))
         throw Error("Expected a single typed "+macro+" in "+file)
       contracts.set(macro,expr.typeArguments[0].getText())
+      originals.set(macro,expr.typeArguments[0])
     }
     for (const [macro,type] of contracts) lines.push("export type __kjs_"+macro+generic+" = "+type)
     if(generic) lines.push("export type __kjs_constraints"+generic+" = unknown")
@@ -82,6 +83,18 @@ export default {
     for (const f of program.getSourceFiles()) if (f!==entry && !program.isSourceFileDefaultLibrary(f)) watchFile(f.fileName)
     const checker = program.getTypeChecker()
     const contract=macro=>entry.statements.find(s=>s.name?.text==="__kjs_"+macro)
+    // Map an inline macro member back through the copied type argument.
+    // Imported or merged members have no unique token in this component.
+    function location(macro,symbol) {
+      const type=contract(macro)?.type
+      const original=originals.get(macro)
+      const name=symbol.declarations?.length===1 && symbol.declarations[0].name
+      if (!name || !type || !original || name.getSourceFile()!==entry ||
+          name.getStart(entry)<type.getStart(entry) || name.end>type.end) return
+      const offset=setup.loc.start.offset+original.getStart(script)+name.getStart(entry)-type.getStart(entry)
+        +(ts.isStringLiteral(name)?1:0)
+      return source.startsWith(symbol.name,offset) ? {offset,identifier:symbol.name} : undefined
+    }
     const generics=(contract("constraints")?.typeParameters ?? []).map(p=>({
       name:p.name.text,bound:p.constraint ? project(checker,checker.getTypeAtLocation(p.constraint)) : undefined
     }))
@@ -103,13 +116,13 @@ export default {
       const optional = !!(prop.flags & ts.SymbolFlags.Optional)
       let type = checker.getTypeOfSymbolAtLocation(prop,entry)
       if (optional && !type.types?.some(t=>t.flags & ts.TypeFlags.Null)) type=checker.getNonNullableType(type)
-      return {name:prop.name,optional,type:convert(type)}
+      return {name:prop.name,optional,type:convert(type),source:location("defineProps",prop)}
     })
     const events = properties("defineEmits").map(event=>{
       const type = checker.getTypeOfSymbolAtLocation(event,entry)
       if (!checker.isTupleType(type) || type.target.hasRestElement || type.target.minLength!==type.target.fixedLength)
         throw Error("Expected a fixed event tuple for "+event.name)
-      return {name:event.name,args:checker.getTypeArguments(type).map(convert)}
+      return {name:event.name,args:checker.getTypeArguments(type).map(convert),source:location("defineEmits",event)}
     })
     for(const model of models) {
       const type=convert(checker.getTypeAtLocation(contract("model_"+model.name)))
@@ -121,7 +134,7 @@ export default {
       const calls=type.getCallSignatures()
       if(calls.length!==1 || calls[0].parameters.length>1) throw Error("Expected a single slot scope for "+slot.name)
       const args=calls[0].parameters.map(p=>convert(checker.getTypeOfSymbolAtLocation(p,entry)))
-      return {name:slot.name,optional:!!(slot.flags & ts.SymbolFlags.Optional),args}
+      return {name:slot.name,optional:!!(slot.flags & ts.SymbolFlags.Optional),args,source:location("defineSlots",slot)}
     })
     const exposed=contract("defineExpose")
     const expose=exposed ? convert(checker.getTypeAtLocation(exposed)) : undefined
