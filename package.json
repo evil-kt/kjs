@@ -1,11 +1,11 @@
 {
   "name": "@evil-kt/kjs",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "kjsIdea": {
     "protocol": 2,
     "language": 1,
     "typeIR": "kjs-ts-3",
-    "minPluginVersion": "0.0.7",
+    "minPluginVersion": "0.0.8",
     "capabilities": {
       "required": ["project-language-runtime"],
       "optional": ["live-typescript", "cross-language-rename"]
