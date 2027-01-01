@@ -64,12 +64,68 @@ internal class LiveDeclarations(
     @Synchronized fun hasSource(path:String) = modules.values.any { path in it.baseline.sources }
     private val host get() = project.getService(TypeScriptHost::class.java)
 
+    // Queue the existing snapshots before the first editor request. Running
+    // retry() here would put another editing frame, FIR pass and EDT commit
+    // between opening the consumer and registering its TS declarations.
+    fun opening(path:String) {
+        if (path in waitingForEditor || (viewsActive && path in tracked)) deliverPending(path)
+    }
+
+    fun serviceChanged() {
+        // The TS service may be replaced during the first publication.
+        // Inspect the views only after that publication releases delivery.
+        deliverPending(null)
+    }
+
+    private fun deliverPending(path:String?) {
+        val child = owner ?: return
+        scope.launch(Dispatchers.Default) {
+            try {
+                delivery.withLock {
+                    if (owner!==child || active!==child || views.isEmpty() || project.isDisposed ||
+                        !TrustedProjects.isProjectTrusted(project)) return@withLock
+                    val consumers = if (path!=null) setOf(path) else readAction {
+                        FileEditorManager.getInstance(project).openFiles.mapTo(mutableSetOf()) { it.path }
+                    }
+                    if (consumers.isEmpty()) return@withLock
+                    val inputs = synchronized(this@LiveDeclarations) {
+                        modules.values.filter { module -> module.consumers.any { it in consumers } }
+                    }
+                    if (inputs.isEmpty()) return@withLock
+                    val service = host ?: return@withLock
+                    for (module in inputs) {
+                        val deferred = module.units.mapNotNull { views[it.path] }.filter {
+                            it.pending || it.text!=it.original && service.needsRegistration(it)
+                        }
+                        if (deferred.isEmpty()) continue
+                        service.update(deferred,consumers.intersect(module.consumers))
+                        if (owner!==child) return@withLock
+                        deferred.forEach { it.pending = false }
+                        waitingForEditor = waitingForEditor - module.consumers
+                        published++
+                        restartEditors(module.consumers,child)
+                    }
+                }
+            } catch (e:CancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (owner===child) retry()
+            } catch (_:ProcessCanceledException) {
+                currentCoroutineContext().ensureActive()
+                if (owner===child) retry()
+            } catch (e:PendingExport) {
+                if (owner===child) report(e.message)
+            } catch (e:Exception) {
+                log.warn("Cannot deliver pending TypeScript declarations",e)
+                if (owner===child) report("Cannot update TypeScript declarations. Sync the project.")
+            }
+        }
+    }
+
     fun opened(path:String) {
         val process = owner ?: return
         if (path in waitingForEditor) {
-            // A Kotlin-only edit has already updated the in-memory files and
-            // the symbol index. Send the latest version to TS on first use.
-            retry()
+            // An analysis can finish while the editor is opening.
+            opening(path)
             return
         }
         if (path !in tracked || revision!=completed || viewsActive) return
@@ -352,13 +408,7 @@ internal class LiveDeclarations(
             // protocol handle until this model is retired, avoiding a close
             // racing the next geterr or a rapid redo.
             if (!isCurrent(work)) return
-            withContext(Dispatchers.EDT) {
-                if (isCurrent(work)) {
-                    val analyzer = DaemonCodeAnalyzer.getInstance(project)
-                    for (file in FileEditorManager.getInstance(project).openFiles) if (file.path in consumers)
-                        PsiManager.getInstance(project).findFile(file)?.let { analyzer.restart(it,this@LiveDeclarations) }
-                }
-            }
+            restartEditors(consumers,work.child)
         }
         synchronized(this) {
             if (!isCurrent(work)) return
@@ -371,6 +421,13 @@ internal class LiveDeclarations(
             report(results.values.firstNotNullOfOrNull { it.incomplete.values.firstOrNull()?.values?.firstOrNull() })
             completed = work.revision
         }
+    }
+
+    private suspend fun restartEditors(consumers:Set<String>,child:Process) = withContext(Dispatchers.EDT) {
+        if (owner!==child || project.isDisposed) return@withContext
+        val analyzer = DaemonCodeAnalyzer.getInstance(project)
+        for (file in FileEditorManager.getInstance(project).openFiles) if (file.path in consumers)
+            PsiManager.getInstance(project).findFile(file)?.let { analyzer.restart(it,this@LiveDeclarations) }
     }
 
     private suspend fun changeOwner() {

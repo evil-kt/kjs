@@ -216,6 +216,12 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         if (!listening) {
             listening = true
             val bus = ApplicationManager.getApplication().messageBus.connect(this)
+            project.messageBus.connect(this).subscribe(FileEditorManagerListener.Before.FILE_EDITOR_MANAGER,
+                object : FileEditorManagerListener.Before {
+                    override fun beforeFileOpened(source:FileEditorManager,file:com.intellij.openapi.vfs.VirtualFile) {
+                        live.opening(file.path)
+                    }
+                })
             project.messageBus.connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER,
                 object : FileEditorManagerListener {
                     override fun fileOpened(source:FileEditorManager,file:com.intellij.openapi.vfs.VirtualFile) {
