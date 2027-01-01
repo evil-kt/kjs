@@ -102,6 +102,7 @@ fun main(args: Array<String>) {
     val bodyProperty = System.getProperty("kjs.bodyProperty")
     val bodyFactory = System.getProperty("kjs.bodyFactory")
     val contracts = mutableMapOf<File, List<String>>()
+    val lazyContracts = java.lang.Boolean.getBoolean("kjs.lazySourceAbi")
     var previous = emptyMap<File, String>()
     val changed = linkedSetOf<String>()
     var incremental = true
@@ -150,7 +151,11 @@ fun main(args: Array<String>) {
                     throw Rebuild("Changed source set requires a fresh session")
                 val dirty = files.filter { previous[it] != next[it] }
                 val structural = if (contracts.isEmpty() && resident == null) emptySet() else
-                    dirty.filterTo(linkedSetOf()) { contracts[it] != contract(it,next.getValue(it)) }
+                    dirty.filterTo(linkedSetOf()) { file ->
+                        // 必须用上一轮成功的源码和 FIR 结果计算旧契约，不能用当前磁盘内容。
+                        val old = contracts[file] ?: if (lazyContracts) previous[file]?.let { contract(file,it) } else null
+                        old != contract(file,next.getValue(file))
+                    }
                 if (structural.isNotEmpty() && abi == null) throw Rebuild("Kotlin declaration contract changed")
                 val printer = PrintingMessageCollector(PrintStream(log), MessageRenderer.PLAIN_FULL_PATHS, false)
                 val messages = object : MessageCollector by printer {
@@ -195,7 +200,7 @@ fun main(args: Array<String>) {
                     changed.addAll(firRound.files.map { it.absolutePath })
                 }
                 check(!failed && !messages.hasErrors()) { "Kotlin frontend failed" }
-                if (contracts.isEmpty() && active == null) next.forEach { (f,text) -> contracts[f] = contract(f,text) }
+                if ((!lazyContracts || abi == null) && contracts.isEmpty() && active == null) next.forEach { (f,text) -> contracts[f] = contract(f,text) }
                 val linked = System.nanoTime()
                 fun backend(prefix: String = "", library: File = klib) = arguments("-Xir-produce-js",
                     *(if (perFile) emptyArray() else arrayOf("-Xir-per-module")), *linkFlags,

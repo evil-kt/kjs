@@ -165,6 +165,20 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     }
 
     private val shapes = mutableMapOf<File,Shape>()
+    // 延迟解析仅影响初编。保存最后成功的源码和查找记录，结构变化前恢复完整的 KMR 索引。
+    private val deferred = mutableMapOf<File,String>()
+    private fun materialize(file: File) {
+        val text = deferred[file] ?: return
+        val parsed = shape(text)
+        shapes[file] = parsed
+        index(file, parsed, uses.getValue(file))
+        deferred.remove(file)
+    }
+
+    private fun materializeAll() {
+        if (deferred.isNotEmpty()) deferred.keys.toList().forEach(::materialize)
+    }
+
     private val uses = mutableMapOf<File,Set<Lookup>>()
     private val lookups = LookupIndex<File>()
     data class Plan(
@@ -177,6 +191,11 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     )
 
     fun prime(text: Map<File,String>, tracker: SourceLookups) {
+        if (java.lang.Boolean.getBoolean("kjs.lazySourceAbi")) {
+            deferred.putAll(text)
+            for (file in text.keys) uses[file] = tracker.byFile[file].orEmpty()
+            return
+        }
         for ((file,contents) in text) shapes[file] = shape(contents)
         install(text.keys,tracker)
     }
@@ -207,6 +226,8 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
 
     fun plan(edits: List<File>, structural: Set<File>, next: Map<File,String>, removed: Set<File>,
              previous: Map<File,String>): Plan {
+        if (structural.isNotEmpty() || removed.isNotEmpty()) materializeAll()
+        else edits.forEach(::materialize)
         val changed = linkedSetOf<Lookup>()
         val constructors = linkedSetOf<Lookup>()
         val updates = structural.associateWith { shape(next.getValue(it)) }
@@ -295,12 +316,15 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     fun includeUsers(plan: Plan) {
         if (plan.names.isEmpty()) return
         if (uses.isNotEmpty() && uses.values.none { it.isNotEmpty() }) throw Rebuild("No compiler lookup records")
+        // 函数体也可能改变推断返回值，不能只在结构编辑时补建索引。
+        materializeAll()
         val affected = lookups.users(plan.names)
         // Keep compilation order independent of which lookup changed first.
-        for (file in shapes.keys) if (file in affected && file !in plan.removed) plan.files.add(file)
+        for (file in uses.keys) if (file in affected && file !in plan.removed) plan.files.add(file)
     }
 
     fun inferredChange(plan: Plan, file: File, name: Lookup) {
+        materialize(file)
         val s = plan.edits[file] ?: shapes.getValue(file)
         if (name in s.sensitive || name !in s.signatures && name !in shapes[file]?.signatures.orEmpty() ||
             name in s.inferred && name in s.exports && name in shapes[file]?.exports.orEmpty())
@@ -309,6 +333,7 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
     }
 
     fun checkResults(plan: Plan, file: File, simple: Set<Lookup>) {
+        materialize(file)
         val shape = plan.edits[file] ?: shapes.getValue(file)
         if (plan.imports && file in plan.edits && shapes[file]?.stars != shape.stars &&
             !simple.containsAll(shape.declared - shape.typedInputs))
@@ -336,13 +361,16 @@ internal class SourceAbi(private val psi: KtPsiFactory, private val bodyProperty
         for (file in files) {
             val observed = tracker.byFile[file].orEmpty()
             uses[file] = observed
-            val shape = shapes.getValue(file)
-            // Include failed lookups in other star-imported packages. A new
-            // overload there can become preferable or make a call ambiguous.
-            val candidates = shape.stars.flatMap { scope ->
-                listOf(Lookup(scope,"*")) + observed.map { Lookup(scope,it.name) }
-            }
-            lookups.replace(file, observed + shape.explicit + shape.declared + candidates)
+            index(file, shapes.getValue(file), observed)
         }
+    }
+
+    private fun index(file: File, shape: Shape, observed: Set<Lookup>) {
+        // Include failed lookups in other star-imported packages. A new
+        // overload there can become preferable or make a call ambiguous.
+        val candidates = shape.stars.flatMap { scope ->
+            listOf(Lookup(scope,"*")) + observed.map { Lookup(scope,it.name) }
+        }
+        lookups.replace(file, observed + shape.explicit + shape.declared + candidates)
     }
 }

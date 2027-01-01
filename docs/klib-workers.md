@@ -30,3 +30,11 @@ const states = await buildKlibs({
 npm run build:cli
 node --test test/klib-graph.test.mjs test/compile-service.test.mjs
 ```
+
+## 首次加载与无改动检查
+
+在采用逐文件输出、常驻 FIR 和 IR 的宿主上，给编译器 JVM 设置 `-Dkjs.lazySourceAbi=true` 可保留查找记录并按需解析声明。修改文件的旧契约取自上一次成功编译的内存快照。需要跨文件查找调用方时补齐索引。首次改动的耗时应与初始化分开记录。
+
+对没有模块依赖、额外软件包、协程和代码生成器的小型宿主，可选用 `kotlinJs({ startupCache: true })`。最多八个 Kotlin 文件。首次生成开发产物后会在本地缓存目录记录完整摘要。重新启动时仍校验配置、源文件、TypeScript 声明和输出文件集。匹配后交给 Vite 使用，串行队列在后台初始化增量编译器。有编辑到达时会等预热结束再处理。预热失败后下次编辑重新编译。这个选项默认关闭。
+
+`tool/build-record.mjs` 中的 `buildRecord(path, inputs, outputs)` 接收一个返回输入摘要的函数和一个列出全部预期输出路径的函数。调用者负责列入所有配置、工具链、中间库和最终产物，并在编译和验证全部成功后才调用 `publish()`。缺件、内容改变或输入在编译期间改变都不能生成可命中的错误记录。

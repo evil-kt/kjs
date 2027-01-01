@@ -1,3 +1,4 @@
+import { buildRecord } from "./build-record.mjs"
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { once } from "node:events"
@@ -51,7 +52,8 @@ function daemon(s, files, runner, plugin) {
   const cp = compilerClasspath(tools,plugin)
   const classpath = [...cp,s.backend,runner]
   const child = spawn(tools.java, javaArgs(work, ["--enable-native-access=ALL-UNNAMED", "-Xmx2g", "-XX:+DisableExplicitGC",
-    "-XX:ActiveProcessorCount=4", "-Dkjs.componentIndex=" + join(work, "classes.tsv"),
+    "-XX:ActiveProcessorCount=4", ...(s.quickHost ? ["-XX:TieredStopAtLevel=1"] : []),
+    "-Dkjs.componentIndex=" + join(work, "classes.tsv"),
     ...(s.unknownProcessor && !s.processing?.stats.isolating ? ["-Dkjs.unknownProcessor=true"] : []),
     ...(p.perFile && process.env.KJS_RESIDENT_IR === "0" ? ["-Dkjs.fileIndex=" + join(work,"modules.tsv")] : []),
     ...(tools.sharedStdlib ? ["-Dkjs.stdlibLayout=" + tools.sharedStdlib.layout] : []),
@@ -450,7 +452,7 @@ export function developmentCompiler(root, env, watch) {
   }
 
   let resolvedAliases
-  async function build({ force = false, timestamp, aliases, recheck = false } = {}) {
+  async function build({ force = false, timestamp, aliases, recheck = false, startupCache = false, warmKey } = {}) {
     if (aliases !== undefined) resolvedAliases = aliases
     const start = performance.now()
     const p = projectAt(root, { dev: true, env, aliases:resolvedAliases })
@@ -469,6 +471,24 @@ export function developmentCompiler(root, env, watch) {
       watch(api.context.snapshotInputs)
     }
     const { key, shared } = fingerprint(p, kotlin, api)
+    // 单模块宿主可在新会话启动时复用已校验的开发输出。多模块图、插件和自定义依赖仍走原流程。
+    const quickHost = startupCache && !p.dependencies.length && !p.tools.packages.length &&
+      !p.tools.libraries && !p.tools.ksp && !p.tools.coroutines && kotlin.length <= 8
+    const hostKey = () => {
+      const current = importSources(p)
+      return fingerprint(p, current.kotlin, api).key + scriptKey([...current.scripts, ...p.imports.resources, ...p.configInputs.filter(existsSync), join(import.meta.dirname, "build-record.mjs")])
+    }
+    if (warmKey && (!quickHost || warmKey !== hostKey())) return
+    const record = quickHost ? buildRecord(join(p.cache, "host-" + p.name + ".sha256"), hostKey, () =>
+      readdirSync(p.output, { recursive: true, withFileTypes: true }).filter(file => file.isFile())
+        .map(file => join(file.parentPath, file.name)).sort()) : null
+    if (record && !s && !force && !timestamp && !recheck && !warmKey && record.matches()) {
+      checkTS(p, scripts, p.types, api)
+      console.log("[kjs] 已验证宿主 JS、声明和类型输入，后台预热增量编译器")
+      return { changed: false, js: p.js, types: p.types, localModules: p.imports.locals,
+        graph: p.perFile ? { components: {} } : undefined,
+        warmKey: hostKey(), stats: { mode: "snapshot", files: [], total: ms(start) } }
+    }
     const input = snapshot(kotlin)
     const tree = s && JSON.stringify(kotlin) !== JSON.stringify(s.kotlin)
     if (s && (force || shared !== s.shared || (tree && !p.perFile))) {
@@ -493,7 +513,7 @@ export function developmentCompiler(root, env, watch) {
     try {
       if (!s) {
         mkdirSync(p.cache, { recursive: true })
-        s = state = { p, kotlin, scripts, scriptsHash, shared, api, work: mkdtempSync(join(p.cache, "ic-")) }
+        s = state = { p, quickHost, kotlin, scripts, scriptsHash, shared, api, work: mkdtempSync(join(p.cache, "ic-")) }
         const stamp = join(p.output, "key")
         const reuse = !force && existsSync(stamp) && read(stamp) === key && existsSync(join(p.output, "generated"))
         await initialize(s, reuse, inference)
@@ -537,6 +557,7 @@ export function developmentCompiler(root, env, watch) {
         throw new Error("Sources changed during compilation")
       }
       const result = commit(s, key, revision, stats, timestamp)
+      if (record) record.publish()
       if (stats.mode==="cold" && s.service.snapshots) stats.snapshots=s.service.snapshots
       if (s.processing) {
         s.processing.pending=false
