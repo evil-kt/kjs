@@ -137,7 +137,12 @@ fun main(args: Array<String>) {
             var diagnostic = ""
             try {
                 val start = System.nanoTime()
-                val next = files.associateWith { it.readText().replace("\r\n", "\n").replace('\r', '\n') }
+                // 只有显式提供完整变更通知的宿主才能复用其他文件的内存快照。批量编辑仍走全量核对。
+                val tracked = java.lang.Boolean.getBoolean("kjs.trackedFocus") && focus != null &&
+                    focus in previous && files.size == previous.size && files.all { it in previous }
+                val next = if (tracked && focus != null) {
+                    previous + (focus to focus.readText().replace("\r\n", "\n").replace('\r', '\n'))
+                } else files.associateWith { it.readText().replace("\r\n", "\n").replace('\r', '\n') }
                 val removed = previous.keys - next.keys
                 val added = if (previous.isEmpty() && resident == null) emptySet() else next.keys - previous.keys
                 val tree = removed.isNotEmpty() || added.isNotEmpty()
@@ -223,6 +228,7 @@ fun main(args: Array<String>) {
                         // An absent signature or incompatible lowering must never
                         // publish a partial result or poison the next compilation.
                         reason = rebuildReason(e)
+                        if (System.getenv("KJS_DEBUG_REBUILD") == "1") e.printStackTrace()
                         if (e is MissingDependency && e.signature.isPubliclyVisible &&
                             e.signature.packageFqName().asString().substringBefore('.')=="kotlin" &&
                             linkLibraries != libraries && filesIndex != null && firRound?.fragments != null &&
@@ -347,7 +353,7 @@ fun main(args: Array<String>) {
             } catch (_: FirWorkspace.ResultChanged) {
                 println("KJS\treset\t" + encode("Inferred result type changed"))
             } catch (e: Throwable) {
-                val reason = log.toString().ifEmpty { e.stackTraceToString() }
+                val reason = if (log.toString().contains(": error:")) log.toString() else log.toString() + e.stackTraceToString()
                 println("KJS\terror\t" + encode(reason) + "\t" + diagnostic)
             }
         }

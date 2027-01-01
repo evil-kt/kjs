@@ -126,12 +126,24 @@ export function fingerprint(project, kotlin, api) {
   return { key: hash.digest("hex"), shared }
 }
 
+// 防病毒扫描或浏览器读取刚生成的文件时，Windows 会暂时阻止目录更名。
+function publishDirectory(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return renameSync(from, to)
+    } catch (error) {
+      if (process.platform !== "win32" || !["EPERM", "EBUSY", "EACCES"].includes(error.code) || attempt >= 8) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1))
+    }
+  }
+}
+
 export function publish(next, dest, work) {
   const previous = join(work, "previous")
-  if (existsSync(dest)) renameSync(dest, previous)
-  try { renameSync(next, dest) }
+  if (existsSync(dest)) publishDirectory(dest, previous)
+  try { publishDirectory(next, dest) }
   catch (error) {
-    if (existsSync(previous)) renameSync(previous, dest)
+    if (existsSync(previous)) publishDirectory(previous, dest)
     throw error
   }
 }

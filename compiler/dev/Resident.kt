@@ -157,6 +157,17 @@ internal class Resident(
         }
     }
 
+    // 公共源集单独增量降低时，外部 expect 引用仍携带声明标记。只复用同次完整链接
+    // 已验证的 JS 实现，包、名称、签名 ID 及其余标记必须完全一致。找不到则整图重建。
+    private fun platformSymbol(signature: IdSignature): IrSymbol? {
+        val key = signature as? IdSignature.CommonSignature ?: return null
+        val expectFlag = IdSignature.Flags.IS_EXPECT
+        if (!expectFlag.decode(key.mask)) return null
+        val actual = IdSignature.CommonSignature(key.packageFqName, key.declarationFqName, key.id,
+            key.mask and expectFlag.encode(true).inv(), key.description)
+        return symbols[actual]
+    }
+
     fun refresh(klib: File, changed: Set<String>, fragments: List<SerializedIrFile>?, exports: Set<String>,
                 removed: Set<String>): List<Long> {
         val before = System.nanoTime()
@@ -178,6 +189,7 @@ internal class Resident(
         module.kotlinLibrary = library
         val interner = IrInterningService()
         val referenced = mutableSetOf<IrFunction>()
+        val lifted = mutableSetOf<IrClass>()
         // A deserialized call can target a fake override whose parameter
         // defaults live on the original function in a dependency.
         fun reference(fn: IrFunction) {
@@ -206,8 +218,11 @@ internal class Resident(
                     val owner = owners[signature.topLevelSignature()]
                     if (signature !in inherited && owner != null)
                         owner.deserializeSymbolWithOwnerInCurrentFile(signature, kind)
-                    else (symbols[signature] ?: throw MissingDependency(signature)).also {
+                    else (symbols[signature] ?: platformSymbol(signature) ?: throw MissingDependency(signature)).also {
                         (it.owner as? IrFunction)?.let(::reference)
+                        (it.owner as? IrClass)?.let { klass ->
+                            if (klass.isCompanion && klass.parent is IrFile) lifted.add(klass)
+                        }
                     }
                 }
                 val declarations = IrDeclarationDeserializer(backend.irBuiltIns.unitType, backend.irBuiltIns.nothingType, table, factory,
@@ -269,6 +284,8 @@ internal class Resident(
         val restored = mutableListOf<IrValueParameter>()
         val hidden = mutableMapOf<IrFunction, List<IrAnnotation>>()
         val generated = try {
+            // 已经由 JS 后端提升到文件级的伴生对象不再嵌套于类中，避免按嵌套的原生类型伴生对象重复降级。
+            for (klass in lifted) klass.isCompanion = false
             for (fn in referenced) {
                 val saved = calls[fn] ?: continue
                 // JS hides an exported suspend function after building its
@@ -292,6 +309,7 @@ internal class Resident(
             val compiler = driver.compiler(module,backend,granularity,"update")
             compiler.compile(listOf(module),files).map { it() }
         } finally {
+            for (klass in lifted) klass.isCompanion = true
             for ((fn, annotations) in hidden) fn.annotations = annotations
             restored.forEach { it.defaultValue = null }
         }

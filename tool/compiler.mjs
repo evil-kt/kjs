@@ -66,8 +66,17 @@ export async function pluginDir(tools, runner = false, observe = false) {
       writeFileSync(join(temp,"META-INF/services/dev.kjs.cli.Frontend"),"dev.kjs.query.StandaloneFrontend\n")
       writeFileSync(join(temp, service), "dev.kjs.query.QueryCliRegistrar\ndev.kjs.query.JsFileRegistrar\n")
     }
-    try { renameSync(temp, dest) }
-    catch (error) { if (!existsSync(marker)) throw error }
+    // Windows 扫描新编译的 class 时可能暂时占用目录。只重试发布动作，仍须验证完整标记。
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(temp, dest)
+        break
+      } catch (error) {
+        if (existsSync(marker)) break
+        if (process.platform !== "win32" || !["EPERM", "EBUSY", "EACCES"].includes(error.code) || attempt >= 8) throw error
+        await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)))
+      }
+    }
   } finally {
     rmSync(temp, { recursive: true, force: true })
   }
