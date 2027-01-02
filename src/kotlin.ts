@@ -28,8 +28,9 @@ export function writeJavaArgFile(work: string, args: string[], java: string): st
     const dir=mkdtempSync(join(work,"arg-"))
     try {
       const output=resolve(dir,"encoded.bin")
+      // 保留调用方工作目录，确保 JDK_JAVA_OPTIONS 中的相对路径仍指向同一文件。
       execFileSync(java,[encoder],{
-        cwd:dir,input:output+"\0"+args.join("\0"),stdio:["pipe","ignore","pipe"],windowsHide:true
+        input:output+"\0"+args.join("\0"),stdio:["pipe","ignore","pipe"],windowsHide:true
       })
       // 启动器按字节解析转义，双字节字符中的 0x5c 也要转义。
       args=readFileSync(output,"latin1").split("\0")

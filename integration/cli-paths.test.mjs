@@ -104,6 +104,14 @@ test("覆盖 user.dir 不会把编码结果写到私有工作目录之外", t=>{
   assert.equal(existsSync(join(root,"encoded.bin")),false)
 })
 
+test("辅助 JVM 在调用方目录解析 JDK_JAVA_OPTIONS 的相对参数文件", t=>{
+  const {root,encode}=encoderProject(t)
+  writeFileSync(join(root,"vm.options"),"-Xlog:gc:file=encoder-gc.log\n")
+  encode({JDK_JAVA_OPTIONS:"@vm.options"})
+  assert.ok(existsSync(join(root,"encoder-gc.log")))
+  assert.equal(existsSync(join(root,"encoded.bin")),false)
+})
+
 test("辅助 JVM 的 GC 日志不会写入参数文件，非 ASCII 参数能完整回显", t=>{
   const root=mkdtempSync(join(tmpdir(),"kjs gc log "))
   t.after(()=>rmSync(root,{recursive:true,force:true}))
