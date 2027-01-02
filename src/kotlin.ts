@@ -1,4 +1,4 @@
-import { execFile, spawnSync } from "node:child_process"
+import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { promisify } from "node:util"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
@@ -12,12 +12,22 @@ const execute = promisify(execFile)
 
 // Windows 上共享源码路径可能同时出现在源文件列表与 -Xcommon-sources 中。
 // 使用 JDK 参数文件传递完整参数，保持编译器自身的参数与校验不变。
-export function javaArgs(work: string, args: string[]): string[] {
+export function javaArgs(work: string, args: string[], java = "java"): string[] {
   if (process.platform !== "win32" || args.reduce((sum,arg)=>sum+arg.length+3,0)<28000) return args
   const file=join(work,"java.args")
+  if (args.some(arg=>arg.includes("\0"))) throw Error("Java arguments cannot contain NUL")
+  if (args.some(arg=>/[^\x00-\x7f]/.test(arg))) {
+    // 只在超长、非 ASCII 命令中使用目标 JDK 的本机编码。启动器按字节
+    // 解析转义，双字节字符中的 0x5c 也必须和普通反斜杠一样转义。
+    const encoder=fileURLToPath(new URL("../compiler/cli/ArgEncoding.java",import.meta.url))
+    const input=args.join("\0")
+    // latin1 在这里仅作字节与字符的一一映射，写出时仍为原始字节。
+    args=execFileSync(java,[encoder],{input,windowsHide:true,maxBuffer:Math.max(1024*1024,input.length*4)})
+      .toString("latin1").split("\0")
+  }
   const escaped=args.map(arg=>'"'+arg.replaceAll("\\","\\\\").replaceAll('"','\\"')
     .replaceAll("\r","\\r").replaceAll("\n","\\n").replaceAll("\t","\\t")+'"')
-  writeFileSync(file,escaped.join("\n")+"\n")
+  writeFileSync(file,escaped.join("\n")+"\n","latin1")
   return ["@"+file]
 }
 
@@ -131,7 +141,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
         phase==="frontend" && inference && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
       ...(inputs ? ["-libraries", inputs] : []), ...flags.common,
       "-ir-output-name", name, ...args,
-    ]), { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).catch(error => {
+    ],java), { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).catch(error => {
       if (typeof error.code === "string" && !error.stdout && !error.stderr)
         throw new Error(`Cannot start Java (Java ${versions.runtime}+): ${error.code}`)
       const details = ((error.stdout ?? "") + (error.stderr ?? "")).trim()

@@ -19,6 +19,20 @@ test("长命令行通过 JDK 参数文件原样传递路径和带引号的参数
   assert.equal(execFileSync(java,command,{encoding:"utf8"}),args.join("|"))
 })
 
+test("长参数文件与直接启动 Java 使用相同的本地编码", t=>{
+  const root=mkdtempSync(join(tmpdir(),"kjs unicode args "))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const file=join(root,"Echo.java")
+  writeFileSync(file,'class Echo { public static void main(String[] args) throws Exception { System.out.write(args[0].getBytes(java.nio.charset.StandardCharsets.UTF_8)); } }')
+  const java=process.env.JAVA_HOME ? join(process.env.JAVA_HOME,"bin/java") : "java"
+  const echo=args=>execFileSync(java,args,{encoding:"utf8"})
+  // 不同 Windows 区域的启动器可表示的字符不同。GBK 中“乗”的末字节是反斜杠。
+  const path=echo([file,"C:\\验证乗\\café\\тест\\Part.kt"])
+  const command=javaArgs(root,[file,path,...Array(350).fill("x".repeat(100))],java)
+  if (process.platform==="win32") assert.deepEqual(command,["@"+join(root,"java.args")])
+  assert.equal(echo(command),path)
+})
+
 test("带空格的工程通过检查器跨进程查询 TS 类型，并生成可调用的分文件导出", async t=>{
   const root=mkdtempSync(join(tmpdir(),"kjs paths "))
   t.after(()=>rmSync(root,{recursive:true,force:true}))

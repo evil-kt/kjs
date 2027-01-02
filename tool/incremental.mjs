@@ -62,7 +62,7 @@ function daemon(s, files, runner, plugin) {
     "-Dkjs.textSlots=" + join(work, "slots.tsv"), "-cp", classpath.join(delimiter),
     "dev.kjs.dev.IncrementalKt", work, p.module, tools.classpath.join(delimiter),
     [plugin, ...tools.plugins].join(delimiter),
-    ...[flags.common, flags.frontend, flags.link].flatMap(a => [String(a.length), ...a]), ...files]),
+    ...[flags.common, flags.frontend, flags.link].flatMap(a => [String(a.length), ...a]), ...files],tools.java),
   { env: { ...process.env, KJS_SOCKET: service.endpoint, KJS_FIR_BINDINGS:join(work,"fir-bindings"), KJS_EXPORT_SOURCES: join(work,"export-sources"), KJS_PUBLIC_INDEX: join(work,"exports.json") }, stdio: "pipe" })
   let stderr = ""
   child.stderr.on("data", buf => { stderr = (stderr + buf).slice(-16384) })
