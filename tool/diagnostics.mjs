@@ -21,6 +21,7 @@ function sourceFile(project, path) {
   const file = path.startsWith("file:") ? fileURLToPath(path) : path
   const {kotlin,scripts} = sources(project,{allowEmpty:true})
   const inputs = new Set([...kotlin,...scripts])
+  for (const source of project.virtualSources?.values() ?? []) inputs.add(source.host)
   for (const candidate of new Set([resolve(project.root,file),resolve(file)])) {
     if (!inputs.has(candidate)) continue
     const real = realpathSync(candidate)

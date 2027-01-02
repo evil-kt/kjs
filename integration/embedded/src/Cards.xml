@@ -1,0 +1,8 @@
+<card>
+  <body>
+    data class Card(val label: String, val color: String)
+    val cards = listOf(Card("Sea","Blue"))
+  </body>
+  <each>entry in cards</each>
+  <label>entry.label</label>
+</card>

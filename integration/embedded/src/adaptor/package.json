@@ -1,0 +1,1 @@
+{"name":"sample-documents","version":"1.0.0","kjs":{"format":1,"plugins":["./plugin.mjs"]}}

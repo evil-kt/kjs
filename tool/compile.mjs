@@ -9,6 +9,7 @@ import { runtimeLock } from "../lib/runtime-packages.js"
 import { nativeKey } from "../lib/native-stdlib.js"
 import { kotlinPackage } from "./imports.mjs"
 import { projectApi } from "./api.mjs"
+import { mapVirtualError, materializeVirtualSources } from "./virtual-sources.mjs"
 import { typeContext } from "./typescript.mjs"
 import { compileWithInference } from "./compiler.mjs"
 import { kmrJar } from "./kmr.mjs"
@@ -121,7 +122,7 @@ export function fingerprint(project, kotlin, api) {
   const shared = hash.copy().digest("hex")
   for (const file of kotlin) {
     add(relative(project.root, file))
-    add(readFileSync(file))
+    add(project.virtualSources?.get(file)?.kotlin ?? readFileSync(file))
   }
   return { key: hash.digest("hex"), shared }
 }
@@ -370,7 +371,7 @@ export async function compileEnvironment(p, force = false, watch, emit = true) {
         : null
     if (hint) error.message += "\n[kjs] "+p.name+": "+hint+
       (p.config.platform?.includes("none") ? ' Replace "none" when selecting another platform.' : "")
-    throw error
+    throw mapVirtualError(p,error)
   }
 }
 
@@ -405,6 +406,7 @@ async function compileTarget(p, force, watch, emit) {
   const out = join(work, "output")
   try {
     const gen = join(work, "bindings")
+    materializeVirtualSources(p)
     const components = prepareInputs(p, api, tools, work, false, kotlin)
     console.log(`[kjs] ${kotlin.length} Kotlin, ${components.length} KSP, ${api.files.length} JS bindings`)
     const bridge = p.hmr && tools.hmr ? componentBridge(components, work, tools.hmr) : null

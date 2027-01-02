@@ -1,0 +1,44 @@
+<idea-plugin>
+    <id>dev.kjs.webstorm</id>
+    <name>kjs for WebStorm (local preview)</name>
+    <vendor>kjs</vendor>
+    <description>Local Kotlin syntax and editor experiment using the standalone KSharp PSI library.</description>
+    <idea-version since-build="263" until-build="263.*"/>
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.lang</depends>
+    <depends>com.intellij.modules.xml</depends>
+    <depends>JavaScript</depends>
+    <depends>org.jetbrains.plugins.vue</depends>
+    <incompatible-with>org.jetbrains.kotlin</incompatible-with>
+    <incompatible-with>org.jetbrains.kotlin.basic</incompatible-with>
+    <incompatible-with>dev.dotktr</incompatible-with>
+    <incompatible-with>dev.evilkt.kotlin</incompatible-with>
+    <incompatible-with>dev.kjs.query</incompatible-with>
+    <extensions defaultExtensionNs="com.intellij">
+        <postStartupActivity implementation="dev.kjs.webstorm.VueStartup"/>
+        <fileType name="Kotlin" language="kotlin" implementationClass="org.jetbrains.kotlin.idea.KotlinFileType" fieldName="INSTANCE" extensions="kt"/>
+        <applicationService serviceInterface="org.jetbrains.kotlin.idea.KotlinIconProviderService" serviceImplementation="dev.kjs.webstorm.KotlinIcons"/>
+        <lang.parserDefinition language="kotlin" implementationClass="org.jetbrains.kotlin.parsing.KotlinParserDefinition"/>
+        <lang.syntaxHighlighterFactory language="kotlin" implementationClass="org.jetbrains.kotlin.idea.base.highlighting.KotlinSyntaxHighlighterFactory"/>
+        <stubElementTypeHolder class="org.jetbrains.kotlin.psi.stubs.elements.KtStubElementTypes" externalIdPrefix="kotlin."/>
+        <applicationService serviceInterface="org.jetbrains.kotlin.psi.KtPsiMutationService" serviceImplementation="org.jetbrains.kotlin.idea.base.psi.KtPsiMutationServiceImpl"/>
+        <lang.braceMatcher language="kotlin" implementationClass="org.jetbrains.kotlin.idea.KotlinPairMatcher"/>
+        <lang.commenter language="kotlin" implementationClass="org.jetbrains.kotlin.idea.KotlinCommenter"/>
+        <lang.foldingBuilder language="kotlin" implementationClass="org.jetbrains.kotlin.idea.KotlinFoldingBuilder"/>
+        <multiHostInjector order="first" implementation="dev.kjs.webstorm.VueInjector"/>
+        <completion.contributor language="kotlin" order="first" implementationClass="dev.kjs.webstorm.Members"/>
+        <gotoDeclarationHandler order="first" implementation="dev.kjs.webstorm.Navigation"/>
+        <annotator language="Vue" implementationClass="dev.kjs.webstorm.Checks"/>
+        <annotator language="kotlin" implementationClass="dev.kjs.webstorm.Checks"/>
+        <annotator language="kotlin" implementationClass="dev.kjs.webstorm.KotlinColors"/>
+        <daemon.highlightInfoFilter implementation="dev.kjs.webstorm.VueHighlights"/>
+        <lang.inspectionSuppressor language="Vue" implementationClass="dev.kjs.webstorm.VueHighlights"/>
+        <highlightErrorFilter implementation="dev.kjs.webstorm.SyntaxFilter"/>
+        <notificationGroup id="kjs.webstorm" displayType="BALLOON"/>
+    </extensions>
+    <actions>
+        <action id="kjs.WebStorm.Analyze" class="dev.kjs.webstorm.AnalyzeFile" text="Enable kjs Preview for This File">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>

@@ -8,7 +8,7 @@
     "minPluginVersion": "0.0.8",
     "capabilities": {
       "required": ["project-language-runtime"],
-      "optional": ["live-typescript", "cross-language-rename"]
+      "optional": ["live-typescript", "cross-language-rename", "embedded-kotlin"]
     }
   },
   "license": "Apache-2.0",
@@ -77,6 +77,7 @@
     "build:idea": "npm run build:cli && node scripts/idea.mjs build",
     "pack:idea:installed": "npm run pack:npm && npm run build:idea && node scripts/starter.mjs --installed",
     "test:idea:language": "npm run pack:npm && npm run build:idea && KJS_TEST_LANGUAGE=1 node scripts/idea.mjs test --installed",
+    "test:idea:embedded": "npm run pack:npm && npm run build:idea && KJS_TEST_EMBEDDED_PROJECT=integration/embedded node scripts/idea.mjs test --installed",
     "test:idea:installed": "npm run pack:idea:installed && node scripts/idea.mjs test --installed && KJS_TEST_EDITOR=1 node scripts/idea.mjs test --installed",
     "idea:shelf": "npm run build:cli && node scripts/idea.mjs run",
     "test:idea:shelf": "npm run build:cli && node scripts/idea.mjs test",

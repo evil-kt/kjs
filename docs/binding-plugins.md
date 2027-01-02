@@ -29,6 +29,42 @@ Vue 的 Props 要求 `book: Book`，可选 `disabled: boolean`。事件 `select:
 
 同一个 npm 插件还可以通过 `editor.project` 为 IDEA 的 Kotlin 源码贡献声明、诊断和导航，详见[原版 IDEA 书架实验](stock-idea.md)。
 
+## 虚拟 Kotlin 源文件
+
+绑定插件可以通过 [`virtualKotlin` v1](../tool/index.d.mts) 把宿主文档交给 Kotlin 编译器。CLI 和 Vite 都会发现这些输入，工程可以完全没有手写的 `.kt` 文件。适配器无需写入源码目录，也无需先启动开发服务器。
+
+下面的适配器把以 `#!kotlin` 开头的 `.card` 文件的其余内容作为 Kotlin 源码。
+
+```js
+import { createHash } from "node:crypto"
+
+export default {
+  name: "cards",
+  virtualKotlin: {
+    version: 1,
+    extensions: [".card"],
+    compile({ relativePath, text }) {
+      const header = "#!kotlin\n"
+      if (!text.startsWith(header)) return
+      const kotlin = text.slice(header.length)
+      if (!kotlin.trim()) return
+      const id = createHash("sha256").update(relativePath).digest("hex").slice(0, 16)
+      return {
+        file: "Card_" + id + ".kt",
+        kotlin,
+        mappings: [{ generated: 0, original: header.length, length: kotlin.length }]
+      }
+    }
+  }
+}
+```
+
+- 每个环境中，同一扩展名只能有一个提供者。按 `kotlin.json` 的源根扫描，`src/Book.card` 按 `src/Book.card.kt` 匹配 Kotlin 的 `include`。宿主和逻辑路径都遵守 `exclude`。
+- `compile` 是同步、可重复调用的转换。输入提供绝对路径 `file`、用正斜杠分隔的项目相对路径 `relativePath`、`root`、`environment` 和按 LF 规范化的 `text`。返回空值表示不认领。输出文件名应稳定且在环境内唯一，只使用字母、数字、下划线和短横线，以字母或下划线开头，以 `.kt` 结尾。
+- `mappings` 按生成代码中的起点排序，使用从零开始的 UTF-16 偏移量。只为复制自宿主的片段标注范围，合成包装代码无需映射。CLI 错误与 Vite 的代码框会指回原文件。
+- Vite 的宿主转换插件可通过 `virtual:kjs-source/<file>` 导入该单元公开的 Kotlin/JS 导出。例如上例使用 `"virtual:kjs-source/" + result.file`。这要求按文件输出 ESM。源文档变化直接触发更新，生成的 Kotlin 未变时保留宿主自己的更新流程。
+- [源码发现](../tool/virtual-sources.mjs)、导入解析和内容指纹使用内存中的源码。JVM 编译器和 KSP 需要文件路径时，kjs 在环境缓存的 `virtual-sources/` 下按需写入，内容不变时保留时间戳。删除或改名后的旧缓存不参与发现。迁移旧适配器时可实现 `isLegacySource`，核对路径及内容后跳过本插件旧版生成的文件。
+
 ## 为已有的 npm 导出提供调用
 
 当 Kotlin 代码写下 `import npm.widgets.label as Label` 时，宿主先解析 `widgets` 的包入口和 TypeScript 声明。插件可以实现同步的 `loadExport`，只认领自己理解的值。普通具名导入只请求指定成员，星号导入会请求全部可见成员。
@@ -237,3 +273,5 @@ IDEA 使用相同的按文件声明。若插件能处理未保存的 Kotlin 声�
 - `npm run test:bindings` 运行[集成测试](../integration/bindings.test.mjs)，涵盖普通 JS 插件、两个同形组件、实际 Vue 渲染、可选参数、乱序求值、K2 反例、增量恢复和独立 KLIB 消费。
 - `npm run test:idea:bindings` 在仓库外安装打包后的 kjs，用真实无界面 IDEA 检查参数、回调补全和无效调用。
 - `npm run pack:bindings` 生成 `release/vue-bindings-starter.tar.gz`。解压后进入 `vue-bindings` 目录，执行 `npm ci` 和 `npm run dev`。
+
+其他文档内的脚本和表达式可以使用实验性的[嵌入式 Kotlin 文档接口](embedded-kotlin.md)。

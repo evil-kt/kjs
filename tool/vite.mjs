@@ -5,6 +5,8 @@ import { compile, developmentSession } from "./index.mjs"
 import { environmentsAt, affectedEnvironments, matches, selectProject, sources, isGenerated } from "./project.mjs"
 import { componentExports, componentModule, factoryModule } from "./file-modules.mjs"
 import { kotlinImports, importError } from "./imports.mjs"
+import { bindingPlugins } from "./bindings.mjs"
+import { kotlinInputs, kotlinText, virtualChange, virtualPath, virtualPrefix } from "./virtual-sources.mjs"
 import { diagnostics } from "./diagnostics.mjs"
 import { editorMiddleware } from "./idea-navigation.mjs"
 import { scriptRoots } from "./script-hmr.mjs"
@@ -84,17 +86,22 @@ function wrapper(name, graph) {
 export function kotlinJs(options = {}) {
   let graph, main, dev, aliasRules, resolveAlias
   async function resolveImports(p) {
-    if (!aliasRules?.length || !resolveAlias) return
+    const aliases = aliasRules?.length && resolveAlias
+    const modules = [p,...p.dependencies].map(module=>{
+      const files = aliases ? sources(module,{allowEmpty:true}).kotlin : []
+      return [module,kotlinInputs(module,files,bindingPlugins(module))]
+    })
+    if (!aliases) return
     const entries = new Map()
-    for (const module of [p,...p.dependencies]) for (const file of sources(module,{allowEmpty:true}).kotlin) {
-      const content=readFileSync(file,"utf8")
+    for (const [module,inputs] of modules) for (const file of inputs) {
+      const content=kotlinText(module,file)
       if (!content.includes("\`")) continue
       for (const site of kotlinImports(content,file)) {
         if (site.parts[0]!=="file") continue
         const id=site.parts[1]
         if (!aliasRules.some(({find})=>typeof find==="string" ? id===find || id.startsWith(find+"/") :
           new RegExp(find.source,find.flags).test(id))) continue
-        const resolved=await resolveAlias(id,file)
+        const resolved=await resolveAlias(id,module.virtualSources.get(file)?.host ?? file)
         const target=resolved?.id?.split("?")[0]
         if (!target || resolved.external || !statSync(target,{throwIfNoEntry:false})?.isFile())
           throw importError(site,"Vite alias '"+id+"' must resolve to a local source file")
@@ -260,8 +267,9 @@ export function kotlinJs(options = {}) {
     server.moduleGraph.invalidateAll()
     server.ws.send({type:"full-reload"})
   }
-  const relevant = (p, file) => [p, ...p.dependencies].some(item =>
+  const relevant = (p, file, virtual) => [p, ...p.dependencies].some(item =>
     file.endsWith(".kt") ? matches(item, file) : item.api === file ||
+      virtual.has(item) ||
       typeInputs.get(item)?.has(file) || failedInputs.get(item)?.has(file) ||
       Object.values(localModules.get(item) ?? {}).includes(file) ||
       (issues.failed(p) && item.roots.some(root=>file.startsWith(normalizePath(root)+"/"))) ||
@@ -317,16 +325,20 @@ export function kotlinJs(options = {}) {
     },
     async resolveId(id, importer) {
       if (dev && id === "virtual:kjs-diagnostics") return "\0"+id
-      if (id.endsWith(".kt") && !id.startsWith("\0")) {
-        const resolved = await this.resolve(id,importer,{skipSelf:true})
-        if (!resolved || resolved.external) return
-        const source = resolved.id
-        const owners = graph.filter(p=>matches(p,source) && ["application","library"].includes(p.kind))
-        if (!owners.length) throw Error("Kotlin file is outside the configured source sets: "+source)
+      const virtual = id.startsWith(virtualPrefix)
+      if (virtual || id.endsWith(".kt") && !id.startsWith("\0")) {
+        const resolved = virtual ? undefined : await this.resolve(id,importer,{skipSelf:true})
+        if (!virtual && (!resolved || resolved.external)) return
+        const sourceOf = p=>virtual ? virtualPath(p,id.slice(virtualPrefix.length)) :
+          matches(p,resolved.id) ? resolved.id : undefined
+        const owners = graph.filter(p=>["application","library"].includes(p.kind) && sourceOf(p))
+        if (virtual && !owners.length && issues.failed(main)) return "\0virtual:kjs-pending"
+        if (!owners.length) throw Error("Kotlin file is outside the configured source sets: "+(resolved?.id ?? id))
         const p = owners.length === 1 ? owners[0] : options.env && owners.find(p=>p.name===options.env)
         if (!p) throw Error("Ambiguous Kotlin import "+id+" in "+owners.map(p=>p.name).join(", ")+". Select an env in kotlinJs({ env }).")
         if (!p.perFile) throw Error("Direct .kt imports require per-file ESM output in "+p.name)
         if (issues.failed(p) && !ready.has(p)) return "\0virtual:kjs-pending"
+        const source = sourceOf(p)
         await (builds.get(p) ?? rebuild(p,options.force))
         const entry = adapters.get(p).get(normalizePath(relative(p.root,source)))
         if (!entry) throw Error("No public Kotlin/JS module for "+id+". Check public visibility, @JsIgnore and the kjs compiler plugin.")
@@ -399,7 +411,9 @@ export function kotlinJs(options = {}) {
       })
       observe(graph.flatMap(p => [...p.roots, ...p.watches]))
     },
-    async hotUpdate({ type, file, server, modules, timestamp }) {
+    // Host transforms may filter their own modules. Append Kotlin changes
+    // after those filters so one edit updates both sides of the same graph.
+    hotUpdate: {order:"post", async handler({ type, file, server, modules, timestamp }) {
       if (this.environment.name !== "client") return
       if (type==="delete") scriptSources.delete(file)
       const moduleGraph = this.environment.moduleGraph
@@ -412,7 +426,8 @@ export function kotlinJs(options = {}) {
         try { await refreshing } finally { refreshing=undefined }
         return []
       }
-      if (!/\.(kt|m?[jt]sx?)$/.test(file)) {
+      const virtual = new Set(graph.filter(p=>virtualChange(p,file)))
+      if (!/\.(kt|m?[jt]sx?)$/.test(file) && !virtual.size) {
         // During the first failed compile there is no published module map.
         // Let a corrected plugin source inside the environment retry it.
         const known = [...typeInputs.values(),...failedInputs.values()].some(set=>set.has(file)) ||
@@ -425,7 +440,7 @@ export function kotlinJs(options = {}) {
       if (file.endsWith(".kt") && type !== "update") await new Promise(resolve=>setTimeout(resolve,24))
       const updated = new Set(modules)
       for (const p of builds.keys()) {
-        if (!relevant(p, file)) continue
+        if (!relevant(p, file, virtual)) continue
         const first = !ready.has(p)
         let result
         try { result = await rebuild(p, false, timestamp, !file.endsWith(".kt") && typeInputs.get(p)?.has(file)) }
@@ -518,6 +533,6 @@ export function kotlinJs(options = {}) {
         }
       }
       return [...updated]
-    },
+    }},
   }
 }

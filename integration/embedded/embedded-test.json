@@ -1,0 +1,8 @@
+{
+  "passthrough":"src/Other.xml",
+  "documents":[
+    {"file":"src/Cards.xml","target":"entry.label","declaration":"label: String","members":["label","color"],
+     "change":["color","shade"],"added":"shade","removed":"color",
+     "regions":["data class Card","entry in cards","entry.label"]}
+  ]
+}

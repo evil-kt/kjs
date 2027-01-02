@@ -105,6 +105,13 @@ class ShelfStarter : ModernApplicationStarter() {
                 }
                 return File(checkNotNull(sync.declarations))
             }
+            if (root.name == "shelf-embedded") {
+                verifyEmbedded(project,root,sync)
+                withContext(Dispatchers.EDT) { ProjectManager.getInstance().closeAndDispose(project) }
+                File(root,".kjs/verified").writeText("OK")
+                println("[embedded] PASS")
+                exitProcess(0)
+            }
             if (root.name == "shelf-language-a") {
                 check(fromDisk)
                 checkProjectLanguages(project,root) { owner,file,draft ->

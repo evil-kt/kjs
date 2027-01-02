@@ -7,6 +7,7 @@ import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.project.Project
 
 internal const val LANGUAGE_FEATURE = "project-language-runtime"
+internal const val EMBEDDED_FEATURE = "embedded-kotlin"
 internal const val LIVE_FEATURE = "live-typescript"
 internal const val RENAME_FEATURE = "cross-language-rename"
 internal const val CURRENT_PROTOCOL = 2
@@ -33,6 +34,7 @@ internal data class IdeaHost(val version:String, val features:Set<String>) {
             return IdeaHost(checkNotNull(plugin.version), buildSet {
                 add(LANGUAGE_FEATURE)
                 add(RENAME_FEATURE)
+                add(EMBEDDED_FEATURE)
                 if (project.getService(TypeScriptHost::class.java)!=null) add(LIVE_FEATURE)
             })
         }
@@ -67,6 +69,7 @@ internal data class Compatibility(
         addAll(problems)
         if (missing.isNotEmpty()) {
             val labels=missing.sorted().map { when (it) {
+                EMBEDDED_FEATURE -> "嵌入式 Kotlin 文档"
                 LIVE_FEATURE -> "未保存的 Kotlin 改动实时同步至 TypeScript"
                 RENAME_FEATURE -> "跨语言重命名"
                 else -> it

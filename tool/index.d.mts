@@ -215,10 +215,45 @@ export interface EditorPlugin {
     invoke(owner:string, method:string, data:Record<string,unknown>):Promise<unknown>
   }):EditorResult|Promise<EditorResult>
 }
+/** One generated unit per host. Offsets count UTF-16 units in LF-normalized text. */
+export interface VirtualKotlinSource {
+  /** Stable, unique Kotlin basename within this environment. */
+  file: string
+  kotlin: string
+  /** Ordered, non-overlapping generated spans copied from the host. */
+  mappings?: readonly {generated:number, original:number, length:number}[]
+}
+export interface VirtualKotlinProvider {
+  version: 1
+  extensions: readonly string[]
+  compile(input:{file:string,relativePath:string,text:string,root:string,environment:string}):
+    VirtualKotlinSource | undefined
+  /** Ignore only artifacts from an older version of this provider, without deleting them. */
+  isLegacySource?(input:{file:string,relativePath:string}): boolean
+}
+
+/** Editor projection of Kotlin regions inside an existing document. */
+export interface EmbeddedKotlinProvider {
+  version: 1
+  /** File extensions including the dot. Runs in the trusted project Node process. */
+  extensions: readonly string[]
+  /** Offsets use UTF-16 code units and LF newlines. Regions must be ordered and disjoint. */
+  project(document: {file: string, text: string}): {
+    imports?: readonly string[]
+    /** Optional Kotlin wrapper around the complete document, outside the reordered regions. */
+    prefix?: string
+    suffix?: string
+    /** Analyze from this region, wrapping around to the preceding regions. Physical ranges stay ordered. */
+    analysisStart?: number
+    regions: ReadonlyArray<{start:number, end:number, prefix?:string, suffix?:string, replaceSyntax?:boolean}>
+  } | undefined
+}
 /** Synchronous binding hooks. Only editor.project can be asynchronous. */
 export interface BindingPlugin {
   name: string
   editor?:EditorPlugin
+  embeddedKotlin?:EmbeddedKotlinProvider
+  virtualKotlin?:VirtualKotlinProvider
   resolveId?(request: {specifier:string,root:string,roots:readonly string[],environment:string,resolved?:string}):
     string | {file:string, runtime?: `virtual:${string}`} | undefined
   load?(ctx: BindingContext): {exports: Record<string, Pick<TsSymbol,"valueType"|"metadata">>}
