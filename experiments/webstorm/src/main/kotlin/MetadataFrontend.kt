@@ -6,15 +6,20 @@
  */
 package dev.kjs.webstorm
 
+import com.intellij.psi.PsiFileFactory
+import org.jetbrains.kotlin.KtSourceElement
 import org.jetbrains.kotlin.analyzer.common.CommonDefaultImportsProvider
 import org.jetbrains.kotlin.cli.create
 import org.jetbrains.kotlin.config.*
 import org.jetbrains.kotlin.descriptors.Visibilities
+import org.jetbrains.kotlin.diagnostics.KtDiagnosticWithSource
 import org.jetbrains.kotlin.diagnostics.Severity
 import org.jetbrains.kotlin.diagnostics.impl.DiagnosticsCollectorImpl
 import org.jetbrains.kotlin.fir.*
 import org.jetbrains.kotlin.fir.analysis.checkers.CliOnlyLanguageVersionSettingsCheckers
 import org.jetbrains.kotlin.fir.declarations.FirResolvePhase
+import org.jetbrains.kotlin.fir.declarations.getAnnotationByClassId
+import org.jetbrains.kotlin.fir.declarations.getStringArgument
 import org.jetbrains.kotlin.fir.expressions.FirExpression
 import org.jetbrains.kotlin.fir.pipeline.buildFirFromKtFiles
 import org.jetbrains.kotlin.fir.pipeline.resolveAndCheckFir
@@ -25,9 +30,16 @@ import org.jetbrains.kotlin.fir.resolve.scope
 import org.jetbrains.kotlin.fir.scopes.*
 import org.jetbrains.kotlin.fir.scopes.impl.FirEnumEntriesSupport
 import org.jetbrains.kotlin.fir.session.*
+import org.jetbrains.kotlin.fir.symbols.impl.FirConstructorSymbol
+import org.jetbrains.kotlin.fir.symbols.impl.FirNamedFunctionSymbol
+import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol
+import org.jetbrains.kotlin.fir.symbols.impl.FirValueParameterSymbol
 import org.jetbrains.kotlin.fir.types.resolvedType
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid
+import org.jetbrains.kotlin.idea.KotlinFileType
 import org.jetbrains.kotlin.library.loader.KlibLoader
+import org.jetbrains.kotlin.name.ClassId
+import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.platform.SimplePlatform
 import org.jetbrains.kotlin.platform.TargetPlatform
@@ -40,6 +52,16 @@ import org.jetbrains.kotlin.psi.KtQualifiedExpression
 // Metadata-only experiment. No CLR providers, IDE Java plugin or JS backend.
 private object KjsMetadata : SimplePlatform("kjs") {
     override val oldFashionedDescription: String get() = "kjs metadata"
+}
+
+private val jsSignatureId = ClassId.topLevel(FqName("dev.kjs.JsSignature"))
+
+// Only named imports identify a TS export. Alias spelling at the call site
+// and inline call signatures carry no information about its declaration.
+private fun FirNamedFunctionSymbol.importSignature(session: FirSession): String? {
+    val annotation = resolvedAnnotationsWithArguments.getAnnotationByClassId(jsSignatureId, session) ?: return null
+    return with(session) { annotation.getStringArgument(Name.identifier("value")) }
+        ?.trim()?.takeIf { it.startsWith("typeof") }
 }
 
 @OptIn(SessionConfiguration::class)
@@ -87,20 +109,41 @@ internal class MetadataFrontend(paths: List<String>) : FirAbstractSessionFactory
         }) { _, _, symbols, generated -> SourceProviders(listOfNotNull(symbols, generated), null) }
         session.register(FirEnumEntriesSupport(session))
         val diagnostics = DiagnosticsCollectorImpl()
-        val result = resolveAndCheckFir(session, session.buildFirFromKtFiles(listOf(file)), diagnostics)
-        check(result.fir.single().source?.psi === file)
+        // Keep each generated npm package in its own file. FIR resolves imports,
+        // aliases and shadowing against the same declarations used by kjs.
+        val factory = PsiFileFactory.getInstance(file.project)
+        val bindings = source.model.bindings.mapIndexed { i, binding ->
+            val kt = factory.createFileFromText("Npm$i.kt", KotlinFileType.INSTANCE, binding.code) as KtFile
+            kt to binding.definitions
+        }.toMap()
+        val result = resolveAndCheckFir(session, session.buildFirFromKtFiles(listOf(file) + bindings.keys), diagnostics)
+        val draft = result.fir.single { it.source?.psi === file }
         val members = mutableMapOf<Int, List<String>>()
-        val references = mutableMapOf<Span, Span>()
-        result.fir.single().accept(object : FirVisitorVoid() {
+        val references = mutableMapOf<Span, Reference>()
+        draft.accept(object : FirVisitorVoid() {
             override fun visitElement(element: FirElement) {
                 if (element is FirResolvedNamedReference) {
                     val ref = element.source?.psi as? KtNameReferenceExpression
-                    val declaration = element.resolvedSymbol.source?.psi as? KtNamedDeclaration
-                    val range = declaration?.nameIdentifier?.textRange
-                    if (ref != null && range != null && declaration.containingFile === file) {
-                        val from = source.original(ref.textRange.startOffset, ref.textRange.endOffset)
-                        val to = source.original(range.startOffset, range.endOffset)
-                        if (from != null && to != null) references[from] = to
+                    val from = ref?.textRange?.let { source.original(it.startOffset, it.endOffset) }
+                    if (from != null) {
+                        val symbol = element.resolvedSymbol
+                        val declaration = symbol.source?.psi as? KtNamedDeclaration
+                        val target = declaration?.takeIf { it.containingFile === file }?.nameIdentifier?.textRange
+                            ?.let { source.original(it.startOffset, it.endOffset) }
+                        val kind = when (symbol) {
+                            is FirConstructorSymbol -> SymbolKind.CONSTRUCTOR
+                            is FirNamedFunctionSymbol -> SymbolKind.FUNCTION
+                            is FirValueParameterSymbol -> SymbolKind.PARAMETER
+                            // Classes inside the setup wrapper are local too.
+                            // Their instance fields still have a dispatch receiver.
+                            is FirPropertySymbol -> if (symbol.isLocal && symbol.dispatchReceiverType == null)
+                                SymbolKind.LOCAL else SymbolKind.PROPERTY
+                            else -> null
+                        }
+                        val signature = if (declaration == null && symbol is FirNamedFunctionSymbol)
+                            symbol.importSignature(session) else null
+                        val npmTarget = declaration?.let { bindings[it.containingKtFile]?.get(it.name) }
+                        references[from] = Reference(target, kind, signature, npmTarget)
                     }
                 }
                 if (element is FirExpression) {
@@ -125,6 +168,8 @@ internal class MetadataFrontend(paths: List<String>) : FirAbstractSessionFactory
             }
         })
         val errors = diagnostics.diagnostics.filter { it.severity == Severity.ERROR }.mapNotNull {
+            val element = (it as? KtDiagnosticWithSource)?.element as? KtSourceElement
+            if (element?.psi?.containingFile !== file) return@mapNotNull null
             val range = it.firstRange
             val original = source.original(range.startOffset, range.endOffset) ?: return@mapNotNull null
             Problem(original, it.renderMessage())

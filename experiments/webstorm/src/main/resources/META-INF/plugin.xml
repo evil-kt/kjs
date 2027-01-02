@@ -6,6 +6,7 @@
     <idea-version since-build="263" until-build="263.*"/>
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.modules.lang</depends>
+    <depends>com.intellij.modules.xml</depends>
     <depends>JavaScript</depends>
     <depends>org.jetbrains.plugins.vue</depends>
     <incompatible-with>org.jetbrains.kotlin</incompatible-with>
@@ -14,6 +15,7 @@
     <incompatible-with>dev.evilkt.kotlin</incompatible-with>
     <incompatible-with>dev.kjs.query</incompatible-with>
     <extensions defaultExtensionNs="com.intellij">
+        <postStartupActivity implementation="dev.kjs.webstorm.VueStartup"/>
         <fileType name="Kotlin" language="kotlin" implementationClass="org.jetbrains.kotlin.idea.KotlinFileType" fieldName="INSTANCE" extensions="kt"/>
         <applicationService serviceInterface="org.jetbrains.kotlin.idea.KotlinIconProviderService" serviceImplementation="dev.kjs.webstorm.KotlinIcons"/>
         <lang.parserDefinition language="kotlin" implementationClass="org.jetbrains.kotlin.parsing.KotlinParserDefinition"/>
@@ -28,6 +30,9 @@
         <gotoDeclarationHandler order="first" implementation="dev.kjs.webstorm.Navigation"/>
         <annotator language="Vue" implementationClass="dev.kjs.webstorm.Checks"/>
         <annotator language="kotlin" implementationClass="dev.kjs.webstorm.Checks"/>
+        <annotator language="kotlin" implementationClass="dev.kjs.webstorm.KotlinColors"/>
+        <daemon.highlightInfoFilter implementation="dev.kjs.webstorm.VueHighlights"/>
+        <lang.inspectionSuppressor language="Vue" implementationClass="dev.kjs.webstorm.VueHighlights"/>
         <highlightErrorFilter implementation="dev.kjs.webstorm.SyntaxFilter"/>
         <notificationGroup id="kjs.webstorm" displayType="BALLOON"/>
     </extensions>

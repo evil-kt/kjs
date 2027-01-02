@@ -32,6 +32,7 @@ ZipFile(fir).use { jar ->
 dependencies {
     intellijPlatform {
         local(providers.gradleProperty("webstormHome").get())
+        bundledPlugin("com.intellij.xml")
         bundledPlugin("JavaScript")
         bundledPlugin("org.jetbrains.plugins.vue")
         testFramework(TestFrameworkType.Platform, "263.7307.200")

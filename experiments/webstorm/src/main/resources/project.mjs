@@ -9,6 +9,36 @@ const { projectAt, matches } = await tool("project")
 const project = projectAt(process.cwd())
 const file = resolve(process.argv[1])
 
+async function npmBindings(header) {
+  const { kotlinImports, discoverImports } = await tool("imports")
+  const requested = new Map()
+  for (const { parts, name } of kotlinImports(header, file)) {
+    if (parts[0] !== "npm" || name === "*") continue
+    const pkg = parts.join(".")
+    if (!requested.has(pkg)) requested.set(pkg, new Set())
+    requested.get(pkg).add(name)
+  }
+  if (!requested.size) return []
+
+  // discoverImports checks declared dependencies and module aliases. It merges
+  // the saved header with additions, so retain only the live draft's exports.
+  const imports = discoverImports(project, [file], [], { idea: true, additions: new Map([[file, header]]) })
+  imports.entries = imports.entries.flatMap(entry => {
+    const names = requested.get(entry.pkg)
+    if (!names) return []
+    const sites = new Map([...entry.sites].filter(([name]) => names.has(name)))
+    return sites.size ? [{ ...entry, sites, exports: [...sites.keys()] }] : []
+  })
+  if (!imports.entries.length) return []
+  const { projectApi } = await tool("api")
+  const api = projectApi(project, undefined, { idea: true })
+  return imports.entries.map(({ alias }) => ({
+    code: api.npm.get(alias),
+    definitions: Object.fromEntries((api.navigation.get(alias) ?? []).map(
+      ({ name, file, offset, identifier }) => [name, { file, offset, identifier: identifier ?? name }]))
+  }))
+}
+
 async function view() {
   if (file.endsWith(".kt")) {
     if (text && matches(project, file)) return {
@@ -35,5 +65,6 @@ if (projection) {
   if (!tools.sharedStdlib?.klib) throw Error("Expected a kjs project with a shared Kotlin/JS standard library")
   const libraries = [tools.sharedStdlib.klib, ...tools.platformLibraries.map(lib => lib.path),
     ...tools.packages.flatMap(p => p.libraries.map(lib => lib.path))]
-  console.log(JSON.stringify({ ...projection, libraries: [...new Set(libraries)] }))
+  const bindings = await npmBindings(file.endsWith(".kt") ? text : projection.imports.join("\n"))
+  console.log(JSON.stringify({ ...projection, libraries: [...new Set(libraries)], bindings }))
 }

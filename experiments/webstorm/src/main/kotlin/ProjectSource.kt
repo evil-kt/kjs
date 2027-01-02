@@ -7,7 +7,20 @@ import com.intellij.execution.process.CapturingProcessHandler
 import java.io.File
 
 internal fun projectSource(root: File, file: File, text: String): Projection? {
-    val script = checkNotNull(Model::class.java.getResource("/project.mjs")).readText()
+    val json = runNode(root, file, "/project.mjs", text).ifEmpty { return null }
+    return Gson().fromJson(json, Model::class.java).project(text)
+}
+
+internal fun jsDeclarations(root: File, source: File, signatures: List<String>): Map<String, JsDeclaration?> {
+    val gson = Gson()
+    val json = runNode(root, source, "/declarations.mjs", gson.toJson(signatures))
+    val declarations = gson.fromJson(json, Array<JsDeclaration?>::class.java)
+    check(declarations.size == signatures.size)
+    return signatures.zip(declarations).toMap()
+}
+
+private fun runNode(root: File, file: File, resource: String, text: String): String {
+    val script = checkNotNull(Model::class.java.getResource(resource)).readText()
     val node = System.getenv("KJS_NODE")?.takeIf { it.isNotBlank() }
         ?: PathEnvironmentVariableUtil.findFirst("node")?.toString()
         ?: error("Set KJS_NODE to a local Node.js 22.14+ executable")
@@ -18,8 +31,7 @@ internal fun projectSource(root: File, file: File, text: String): Projection? {
         checkNotNull(handler.processInput).bufferedWriter().use { it.write(text) }
         val result = handler.runProcess(15000, true)
         check(!result.isTimeout && result.exitCode == 0) { result.stderr.takeLast(1200) }
-        val json = result.stdout.trim().ifEmpty { return null }
-        return Gson().fromJson(json, Model::class.java).project(text)
+        return result.stdout.trim()
     } finally {
         if (!handler.isProcessTerminated) handler.destroyProcess()
     }
