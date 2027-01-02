@@ -14,21 +14,30 @@ const execute = promisify(execFile)
 // 使用 JDK 参数文件传递完整参数，保持编译器自身的参数与校验不变。
 export function javaArgs(work: string, args: string[], java = "java"): string[] {
   if (process.platform !== "win32" || args.reduce((sum,arg)=>sum+arg.length+3,0)<28000) return args
+  return ["@"+writeJavaArgFile(work,args,java)]
+}
+
+export function writeJavaArgFile(work: string, args: string[], java: string): string {
   const file=join(work,"java.args")
   if (args.some(arg=>arg.includes("\0"))) throw Error("Java arguments cannot contain NUL")
   if (args.some(arg=>/[^\x00-\x7f]/.test(arg))) {
-    // 只在超长、非 ASCII 命令中使用目标 JDK 的本机编码。启动器按字节
-    // 解析转义，双字节字符中的 0x5c 也必须和普通反斜杠一样转义。
+    // Node 写入 UTF-8 前会替换孤立的代理项，不能等到 JVM 端才检查。
+    if (args.some(arg=>/[\uD800-\uDFFF]/u.test(arg))) throw Error("Invalid Unicode in Java argument")
     const encoder=fileURLToPath(new URL("../compiler/cli/ArgEncoding.java",import.meta.url))
-    const input=args.join("\0")
-    // latin1 在这里仅作字节与字符的一一映射，写出时仍为原始字节。
-    args=execFileSync(java,[encoder],{input,windowsHide:true,maxBuffer:Math.max(1024*1024,input.length*4)})
-      .toString("latin1").split("\0")
+    // JVM 日志可能写入 stdout。用独立目录和 ASCII 文件名传递原始字节。
+    const dir=mkdtempSync(join(work,"arg-"))
+    try {
+      execFileSync(java,[encoder,"encoded.bin"],{
+        cwd:dir,input:args.join("\0"),stdio:["pipe","ignore","pipe"],windowsHide:true
+      })
+      // 启动器按字节解析转义，双字节字符中的 0x5c 也要转义。
+      args=readFileSync(join(dir,"encoded.bin"),"latin1").split("\0")
+    } finally { rmSync(dir,{recursive:true,force:true,maxRetries:3}) }
   }
   const escaped=args.map(arg=>'"'+arg.replaceAll("\\","\\\\").replaceAll('"','\\"')
     .replaceAll("\r","\\r").replaceAll("\n","\\n").replaceAll("\t","\\t")+'"')
   writeFileSync(file,escaped.join("\n")+"\n","latin1")
-  return ["@"+file]
+  return file
 }
 
 export function suspendLambdaExports(tools: Toolchain) {
