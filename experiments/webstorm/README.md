@@ -12,7 +12,7 @@
 6. 在 `var query by ref("")` 或 `var selected by ref<String?>(null)` 的 `ref` 上执行 **Go to Declaration**。macOS 默认可用 **⌘ + 单击** 或 **⌘B**。目标是当前工程安装的 `@vue/reactivity/dist/reactivity.d.ts` 中的 `ref` 声明。首次启用时，TypeScript 声明位置会在 Kotlin 分析完成后异步加载。
 7. 打开 [Labels.vue](src/test/resources/Labels.vue)。模板里的 `titleCase(label.title)` 通过 `import npm.vue.capitalize as titleCase` 引用 Vue 函数。跳转应定位到 `@vue/shared/dist/shared.d.ts` 中的 `capitalize`。删除导入后，模板中的 `titleCase` 应报未解析引用。
 
-试用工程使用来自 kjs 的 `feature/embedded-kotlin-documents` 与 KVUE 的 `feature/kotlin-sfc-editor` 的本地 npm 包。Vue 支持依赖前者的 `tool/embedded.mjs` 和后者的 `embeddedKotlin` 提供者。确认项目已安装共享的 `@evil-kt/stdlib`，仅凭版本号 0.0.8 和 0.0.3 无法确认具备嵌入文档能力。
+试用工程使用本仓库构建的 kjs 与 KVUE 的 `feature/kotlin-sfc-editor` 本地 npm 包。Vue 编辑依赖 [嵌入文档接口](../../docs/embedded-kotlin.md) 和 KVUE 的 `embeddedKotlin` 提供者，构建使用 [虚拟 Kotlin 源文件](../../docs/binding-plugins.md#虚拟-kotlin-源文件)。确认项目已安装共享的 `@evil-kt/stdlib`，仅凭版本号 0.0.8 和 0.0.3 无法确认具备这些能力。
 
 ## 复用边界
 

@@ -20,6 +20,7 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileTypes.SyntaxHighlighterFactory
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.impl.source.tree.injected.InjectedLanguageEditorUtil
@@ -65,7 +66,10 @@ class WebStormTest : CodeInsightFixtureTestCase<EmptyModuleFixtureBuilder<*>>() 
         root.resolve("src/App.vue").writeText("""<script setup lang="ts">const title = "hello"</script>
             <template>{{ title }}</template>""")
         root.resolve("src/Book.kt").writeText("data class Book(val title: String, val author: String)\nfun label(book: Book) = book.")
-        val link = Files.createSymbolicLink(root.resolve("node_modules").toPath(), sample.resolve("node_modules").toPath())
+        // The JS resolver follows the fixture's symlink to the real .d.ts files.
+        val dependencies = sample.resolve("node_modules").toPath().toRealPath()
+        VfsRootAccess.allowRootAccess(testRootDisposable, dependencies.toString())
+        val link = Files.createSymbolicLink(root.resolve("node_modules").toPath(), dependencies)
         try {
             VfsUtil.markDirtyAndRefresh(false,true,true,dir)
             PsiTestUtil.addExcludedRoot(myModule, checkNotNull(dir.findChild("node_modules")))

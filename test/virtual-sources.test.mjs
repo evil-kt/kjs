@@ -60,6 +60,29 @@ test("a source-only host contributes Kotlin imports without writes or a prior bu
   assert.throws(()=>importSources(p),/No Kotlin sources/)
 })
 
+test("the editor and compiler can project the same host without leaking draft imports", t=>{
+  const {project:p,file} = fixture(t)
+  const plugin = join(p.root,"editor.cjs")
+  writeFileSync(plugin, `module.exports.default = {
+    name:"card-editor", embeddedKotlin:{version:1,extensions:[".card"],
+      project({text}) {
+        return {imports:["import npm.demo.editor"],regions:[{start:text.indexOf("fun"),end:text.length}]}
+      }
+    }
+  }`)
+  p.tools.packages[0].plugins.push(plugin)
+  const [unit] = importSources(p).kotlin
+  assert.deepEqual(p.imports.entries[0].exports,["title"])
+  const additions = new Map([[file,"import npm.demo.unsaved"]])
+  const editor = importSources(p,{idea:true,allowEmpty:true,embeddedKotlin:true,additions})
+  assert.deepEqual(editor.kotlin,[])
+  assert.deepEqual(p.imports.entries[0].exports,["editor","unsaved"])
+  assert.deepEqual(p.imports.embedded.documents.map(d=>d.file),[file])
+  assert.deepEqual(importSources(p).kotlin,[unit])
+  assert.deepEqual(p.imports.entries[0].exports,["title"])
+  assert.ok(!existsSync(p.cache))
+})
+
 test("native and virtual Kotlin respect exclusions, provider opt-out and editor isolation", t=>{
   const {project:p,src,file} = fixture(t)
   const regular = join(src,"Plain.kt")

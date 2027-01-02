@@ -232,10 +232,27 @@ export interface VirtualKotlinProvider {
   isLegacySource?(input:{file:string,relativePath:string}): boolean
 }
 
+/** Editor projection of Kotlin regions inside an existing document. */
+export interface EmbeddedKotlinProvider {
+  version: 1
+  /** File extensions including the dot. Runs in the trusted project Node process. */
+  extensions: readonly string[]
+  /** Offsets use UTF-16 code units and LF newlines. Regions must be ordered and disjoint. */
+  project(document: {file: string, text: string}): {
+    imports?: readonly string[]
+    /** Optional Kotlin wrapper around the complete document, outside the reordered regions. */
+    prefix?: string
+    suffix?: string
+    /** Analyze from this region, wrapping around to the preceding regions. Physical ranges stay ordered. */
+    analysisStart?: number
+    regions: ReadonlyArray<{start:number, end:number, prefix?:string, suffix?:string, replaceSyntax?:boolean}>
+  } | undefined
+}
 /** Synchronous binding hooks. Only editor.project can be asynchronous. */
 export interface BindingPlugin {
   name: string
   editor?:EditorPlugin
+  embeddedKotlin?:EmbeddedKotlinProvider
   virtualKotlin?:VirtualKotlinProvider
   resolveId?(request: {specifier:string,root:string,roots:readonly string[],environment:string,resolved?:string}):
     string | {file:string, runtime?: `virtual:${string}`} | undefined

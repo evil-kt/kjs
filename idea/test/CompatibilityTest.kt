@@ -9,7 +9,7 @@ import com.intellij.openapi.wm.StatusBarWidget
 // Exercise both upgrade directions without having to install another IDE
 // plugin. The live project test below also changes the actual npm manifest.
 internal fun checkCompatibilityRules(spec:JsonObject) {
-    val host=IdeaHost("0.0.9",setOf(LANGUAGE_FEATURE,LIVE_FEATURE,RENAME_FEATURE))
+    val host=IdeaHost("0.0.9",setOf(LANGUAGE_FEATURE,LIVE_FEATURE,RENAME_FEATURE,EMBEDDED_FEATURE))
     fun config(edit:JsonObject.()->Unit) = spec.deepCopy().apply { getAsJsonObject("kjsIdea").edit() }
     fun reject(pkg:JsonObject, message:String):Compatibility {
         val error = runCatching { negotiate(host,"0.0.12",pkg) }.exceptionOrNull()

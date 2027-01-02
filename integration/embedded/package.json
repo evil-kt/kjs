@@ -1,0 +1,7 @@
+{
+  "name":"embedded-host-test",
+  "private":true,
+  "type":"module",
+  "dependencies":{"sample-documents":"file:src/adaptor"},
+  "devDependencies":{"@evil-kt/kjs":"file:./cli.tgz","@evil-kt/stdlib":"file:./stdlib.tgz","typescript":"6.0.3"}
+}

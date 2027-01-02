@@ -273,3 +273,5 @@ IDEA 使用相同的按文件声明。若插件能处理未保存的 Kotlin 声�
 - `npm run test:bindings` 运行[集成测试](../integration/bindings.test.mjs)，涵盖普通 JS 插件、两个同形组件、实际 Vue 渲染、可选参数、乱序求值、K2 反例、增量恢复和独立 KLIB 消费。
 - `npm run test:idea:bindings` 在仓库外安装打包后的 kjs，用真实无界面 IDEA 检查参数、回调补全和无效调用。
 - `npm run pack:bindings` 生成 `release/vue-bindings-starter.tar.gz`。解压后进入 `vue-bindings` 目录，执行 `npm ci` 和 `npm run dev`。
+
+其他文档内的脚本和表达式可以使用实验性的[嵌入式 Kotlin 文档接口](embedded-kotlin.md)。
