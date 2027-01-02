@@ -77,8 +77,8 @@ export function sourceTracker(roots) {
       const {dev,ino,size,mtimeNs,ctimeNs}=statSync(file,{bigint:true})
       const stamp=[dev,ino,size,mtimeNs,ctimeNs].join("/")
       const prior=last.get(file)
-      // 新请求强校验内容，编译结束时只重读文件标识、长度或时间发生变化的输入。
-      const digest=!verify && prior?.stamp===stamp ? prior.digest :
+      // Windows 上同一时钟刻度内的等长写入不会改变文件标识或时间戳。
+      const digest=!verify && process.platform!=="win32" && prior?.stamp===stamp ? prior.digest :
         createHash("sha256").update(readFileSync(file)).digest("hex")
       current.set(file,{digest,stamp})
       hash.update(file).update("\0").update(digest)

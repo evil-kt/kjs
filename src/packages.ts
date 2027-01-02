@@ -55,9 +55,14 @@ function metadata(file: string) {
   const { ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true })
   const stamp = [ino, size, mtimeNs, ctimeNs].join(":")
   const hit = cache.get(file)
-  if (hit?.stamp === stamp) return hit
+  // Windows 上等长原地改写后，mtime 和 ctime 都可能与上次相同。
+  if (process.platform !== "win32" && hit?.stamp === stamp) return hit
   const bytes = readFileSync(file)
   const sha256 = createHash("sha256").update(bytes).digest("hex")
+  if (hit?.sha256 === sha256) {
+    hit.stamp = stamp
+    return hit
+  }
   const texts = new Map<string, string>()
   const wanted = new Set(file.endsWith(".klib") ? [manifest, projectionEntry] : [processor, registrar])
   const entries = unzipSync(bytes, { filter: entry => {

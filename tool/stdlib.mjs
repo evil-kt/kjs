@@ -12,6 +12,7 @@ const digest = data => createHash("sha256").update(data).digest("hex")
 export const splitStdlib = "kotlin-kotlin-stdlib.mjs"
 const hashes = new Map()
 function fileHash(file) {
+  if (process.platform === "win32") return digest(readFileSync(file))
   const {ino,size,mtimeNs,ctimeNs} = statSync(file,{bigint:true})
   const stamp = [ino,size,mtimeNs,ctimeNs].join(":")
   const hit = hashes.get(file)

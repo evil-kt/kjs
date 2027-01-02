@@ -178,10 +178,12 @@ const hashes=new Map<string,{stamp:string,sha:string}>()
 function valid(file:string,expected:string) {
   const stat=statSync(file,{bigint:true,throwIfNoEntry:false})
   if (!stat?.isFile() || lstatSync(file).isSymbolicLink()) return false
+  const hash=()=>createHash("sha256").update(readFileSync(file)).digest("hex")
+  if (process.platform==="win32") return hash()===expected
   const stamp=[stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(":")
   let hit=hashes.get(file)
   if (hit?.stamp!==stamp) {
-    hit={stamp,sha:createHash("sha256").update(readFileSync(file)).digest("hex")}
+    hit={stamp,sha:hash()}
     hashes.set(file,hit)
   }
   return hit.sha===expected
