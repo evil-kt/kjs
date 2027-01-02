@@ -78,12 +78,23 @@ export function packageManager(root:string, env:NodeJS.ProcessEnv=process.env) {
   return {id:selected,configs,declaration:declaration?.startsWith(selected+"@") ? declaration : undefined}
 }
 
+// 直接调用 node bin/kjs.mjs 时没有 npm_execpath。Windows 的 npm.cmd
+// 不能作为 execFile 的可执行文件，优先复用启动器或 Node 随附的 npm CLI。
+export function npmCli() {
+  const active=process.env.npm_execpath
+  if (active && basename(active)==="npm-cli.js" && existsSync(active)) return active
+  if (process.platform==="win32") {
+    const bundled=join(dirname(process.execPath),"node_modules/npm/bin/npm-cli.js")
+    if (existsSync(bundled)) return bundled
+  }
+}
+
 async function obtain(root:string, work:string, target:string, spec:RuntimePackage) {
   const {id,configs,declaration}=packageManager(root)
   const label=spec.name+"@"+spec.version
   const env: NodeJS.ProcessEnv = {...process.env, DENO_NO_UPDATE_CHECK:"1", COREPACK_ENABLE_AUTO_PIN:"0"}
   // Use the launching CLI when available, including project-pinned Yarn.
-  const cli=env.npm_execpath
+  const cli=id==="npm" ? npmCli() : env.npm_execpath
   const active=cli && (id==="npm" ? /^npm-cli\.js$/ : new RegExp("^"+id+"(?:-[\\d.]+)?\\.[cm]?js$")).test(basename(cli)) && existsSync(cli)
   async function execute(cwd:string,args:string[]) {
     try {
@@ -167,10 +178,12 @@ const hashes=new Map<string,{stamp:string,sha:string}>()
 function valid(file:string,expected:string) {
   const stat=statSync(file,{bigint:true,throwIfNoEntry:false})
   if (!stat?.isFile() || lstatSync(file).isSymbolicLink()) return false
+  const hash=()=>createHash("sha256").update(readFileSync(file)).digest("hex")
+  if (process.platform==="win32") return hash()===expected
   const stamp=[stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join(":")
   let hit=hashes.get(file)
   if (hit?.stamp!==stamp) {
-    hit={stamp,sha:createHash("sha256").update(readFileSync(file)).digest("hex")}
+    hit={stamp,sha:hash()}
     hashes.set(file,hit)
   }
   return hit.sha===expected
@@ -242,7 +255,8 @@ export function linkRuntime(root:string,dir:string,required=true) {
       if (!latest || identity(latest)!==record.id) continue
       unlinkSync(link)
     }
-    try { symlinkSync(target,link,"dir") }
+    // Windows 目录联接使用绝对路径，无需开启开发者模式或提升权限。
+    try { symlinkSync(target,link,process.platform==="win32" ? "junction" : "dir") }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code==="EEXIST") continue
       throw error

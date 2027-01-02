@@ -145,7 +145,7 @@ export function kotlinJs(options = {}) {
       if (!p.hmr || options.incremental === false) result = await compile(p.root, { force, dev: p.hmr, env: p.name, aliases, watchInputs: dev, standalone:false, checkOnly:true })
       else {
         if (!sessions.has(p.name)) sessions.set(p.name, developmentSession(p.root, p.name))
-        result = await sessions.get(p.name).build({ force, timestamp, aliases, recheck })
+        result = await sessions.get(p.name).build({ force, timestamp, aliases, recheck, startupCache: options.startupCache === true })
       }
       if (p.perFile && (!adapters.has(p) || result.graph || result.layout || (result.changed && !result.update))) {
         const manifest = JSON.parse(readFileSync(join(p.output,"kt-modules.json"),"utf8"))

@@ -111,10 +111,10 @@ export function scriptRoots(graph,source,previous,project,locals,timestamp) {
       if (visited.has(mod) || !mod.id || mod.id!==mod.file || graph.getModulesByFile(mod.file)?.size!==1 ||
           mod.isSelfAccepting || mod.acceptedHmrExports || !mod.importers.size) return false
       visited.add(mod)
-      const ids=new Set(bindings.filter(([,path])=>normalizePath(path)===mod.id).map(([id])=>id))
+      const ids=new Set(bindings.filter(([,path])=>normalizePath(path)===normalizePath(mod.id)).map(([id])=>id))
       for (const parent of mod.importers) {
         if (!parent.id || parent.file!==parent.id || parent.acceptedHmrDeps.has(mod)) return false
-        if (parent.id.startsWith(output) && parent.id.endsWith(".mjs")) {
+        if (normalizePath(parent.id).startsWith(output) && parent.id.endsWith(".mjs")) {
           const used=consumes(parent.id,ids,names)
           if (used===undefined) return false
           if (used) affected.add(parent)

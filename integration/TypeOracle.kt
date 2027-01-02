@@ -2,18 +2,21 @@ package dev.kjs.query
 
 import kotlin.system.measureNanoTime
 import java.io.File
+import java.net.InetSocketAddress
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.ServerSocketChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.CancellationException
 
 private fun serviceBoundaries(socket: String, signature: String) {
     val offline = File(socket).resolveSibling("detached")
     val ir = File("$offline.ir")
-    val snapshot = File("$socket.ir")
+    val snapshot = File("$socket.ir").toPath()
     val call = TypeCall(Binding("identity"), listOf(TsType("number")))
     try {
-        snapshot.copyTo(ir)
+        Files.copy(snapshot, ir.toPath())
         val client = Inference(offline.path, compare = false)
         check(client.resolve(call) == Outcome.Resolved(TsType("number")))
         val pair = TsType("pair", parts = listOf(TsType("text", "score"), TsType("int")))
@@ -27,10 +30,16 @@ private fun serviceBoundaries(socket: String, signature: String) {
         val broken = Inference(offline.path, compare = false)
         val error = broken.resolve(call)
         check(error is Outcome.Failure && "checksum" in error.message)
-        snapshot.copyTo(ir, overwrite = true)
+        Files.copy(snapshot, ir.toPath(), StandardCopyOption.REPLACE_EXISTING)
         check(broken.resolve(call) == Outcome.Resolved(TsType("number"))) // no negative cache
-        ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { hanging ->
-            hanging.bind(UnixDomainSocketAddress.of(offline.path))
+        val win = File.separatorChar == '\\'
+        val family = if (win) StandardProtocolFamily.INET else StandardProtocolFamily.UNIX
+        ServerSocketChannel.open(family).use { hanging ->
+            if (win) {
+                hanging.bind(InetSocketAddress("127.0.0.1", 0))
+                val port = (hanging.localAddress as InetSocketAddress).port
+                offline.writeText("$port " + "0".repeat(64))
+            } else hanging.bind(UnixDomainSocketAddress.of(offline.path))
             val timeout = runCatching { TypeTransport(offline.path, {}, 70).exchange("{}\n") }.exceptionOrNull()
             check(timeout is InferenceProblem && "timed out" in timeout.message.orEmpty())
             var polls = 0
@@ -240,7 +249,7 @@ fun main(args: Array<String>) {
         // No socket for local timings. A surprise fallback must fail the
         // run, not quietly mix IPC into the local numbers.
         val localEndpoint = File(socket).resolveSibling("benchmark")
-        File("$socket.ir").copyTo(File("$localEndpoint.ir"))
+        Files.copy(File("$socket.ir").toPath(), File("$localEndpoint.ir").toPath())
         val client = Inference(localEndpoint.path, compare = false)
         fun quantile(times: List<Long>, percentile: Int) = times.sorted()[times.size * percentile / 100] / 1000.0
         fun report(label: String, items: List<TypeCall>, client: Inference) {

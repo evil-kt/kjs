@@ -26,7 +26,8 @@ internal val localExport = FqName("dev.kjs.JsModuleExport")
 internal class PublicInterop(private val messages: MessageCollector) : IrGenerationExtension {
     override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
         val input = System.getenv("KJS_EXPORT_SOURCES")?.let(::File)?.takeIf { it.isFile } ?: return
-        val sources = input.readText().split('\u0000').toHashSet()
+        // JVM 与编译器可能用不同的分隔符表示同一个 Windows 源文件。
+        val sources = input.readText().split('\u0000').mapTo(hashSetOf(), ::File)
         val export = FqName("kotlin.js.JsExport")
         val ignore = FqName("kotlin.js.JsExport.Ignore")
         val hide = FqName("dev.kjs.JsIgnore")
@@ -89,7 +90,7 @@ internal class PublicInterop(private val messages: MessageCollector) : IrGenerat
         }
         val entry = mutableSetOf<String>()
         for (file in moduleFragment.files) {
-            if (file.fileEntry.name !in sources) continue
+            if (File(file.fileEntry.name) !in sources) continue
             val auto = !file.hasAnnotation(hide) && !file.hasAnnotation(export)
             file.declarations.forEach { handle(it,true,auto,entry) }
         }

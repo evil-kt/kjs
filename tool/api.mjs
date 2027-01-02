@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { join, basename, dirname, relative, sep, resolve } from "node:path"
+import { join, basename, dirname, relative, sep, resolve, normalize } from "node:path"
 import ts from "typescript"
 import { checkDiagnostics, packageName } from "../lib/bindings.js"
 import { typeContext, valueBinding, runtimeTargets, kotlinResolution } from "./typescript.mjs"
@@ -172,6 +172,7 @@ function cycleHeader(text,path,boundary,files,aliases,refs,locations) {
 export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals, vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], plugins = [], idea = false, owner = "", projection = true, watch, trackTypes=false } = {}) {
   if (!ts.version.startsWith("6.")) throw new Error("Expected TypeScript 6")
   const base = dirname(source)
+  source=normalize(source)
   const options = { ...(context?.options ?? defaultOptions) }
   // Prefer declarations. For a direct JS-only dependency also let TS read
   // its JS and JSDoc, without walking the entire installed dependency tree.
@@ -246,13 +247,14 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
     source = join(base, "__kjs_exports.d.ts")
   }
   host.getSourceFile = (path, ...args) => {
-    if (path === index) return ts.createSourceFile(index, imports.join("\n"), ts.ScriptTarget.ES2022, true)
-    if (cycles.has(path)) {
-      const file = ts.createSourceFile(path,staged.get(path),ts.ScriptTarget.ES2022,true,ts.ScriptKind.TS)
+    const key=normalize(path)
+    if (key === index) return ts.createSourceFile(path, imports.join("\n"), ts.ScriptTarget.ES2022, true)
+    if (cycles.has(key)) {
+      const file = ts.createSourceFile(path,staged.get(key),ts.ScriptTarget.ES2022,true,ts.ScriptKind.TS)
       file.isDeclarationFile = true
       return file
     }
-    if (path === source && (empty || cycle)) return ts.createSourceFile(source, header ?? input, ts.ScriptTarget.ES2022, true)
+    if (key === source && (empty || cycle)) return ts.createSourceFile(path, header ?? input, ts.ScriptTarget.ES2022, true)
     return load(path, ...args)
   }
   const program = ts.createProgram([source, index, ...(context?.roots ?? [])], options, host)
@@ -260,10 +262,10 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
   // A dependency can change a result without changing the entry's text.
   // Make it possible to fix that dependency even if this first build fails.
   const inputs = program.getSourceFiles().filter(f => !program.isSourceFileDefaultLibrary(f) &&
-    f.fileName !== source && f.fileName !== index && !localFiles.has(f.fileName)).map(f => f.fileName)
+    ![source,index].includes(normalize(f.fileName)) && !localFiles.has(normalize(f.fileName))).map(f => normalize(f.fileName))
   watch?.(inputs)
   watch?.(manifests)
-  for (const d of diagnostics) if (d.file?.fileName === index && d.start !== undefined) {
+  for (const d of diagnostics) if (d.file && normalize(d.file.fileName) === index && d.start !== undefined) {
     const statement = d.file.statements.find(s=>d.start>=s.getStart() && d.start<s.end)
     const entry = entries.get(statement?.importClause?.namedBindings?.name.text)
     if (entry) throw importError(entry.sites.values().next().value,ts.flattenDiagnosticMessageText(d.messageText," "))

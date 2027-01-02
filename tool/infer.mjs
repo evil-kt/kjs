@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { join } from "node:path"
+import { join, normalize } from "node:path"
 import ts from "typescript"
 import { kotlinResolution } from "./typescript.mjs"
 import { binaryNames, nativeBinary, containerNames, collectionNames, declarationPlan, nativeCollection, nativeContainer, node, readOnly } from "./type-ir.mjs"
@@ -599,12 +599,13 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
   const exactOptional = !!context?.options?.exactOptionalPropertyTypes
   const unchecked = !!context?.options?.noUncheckedIndexedAccess
   const projectionModule = context?.projectionModule
+  const directoryExists = dir => normalize(dir)===normalize(base) || ts.sys.directoryExists(dir)
   const service = ts.createLanguageService({
     ...kotlinResolution(context,api,context?.options,{
       ...ts.sys,
       fileExists:file=>scripts.fileExists(file),
       readFile:file=>scripts.readFile(file),
-      directoryExists:dir=>dir===base || ts.sys.directoryExists(dir)
+      directoryExists
     }),
     // The virtual .d.ts is the contract we are checking. skipLibCheck must
     // never suppress a missing platform global in this file.
@@ -614,7 +615,7 @@ export function createInference(header, base = join(process.cwd(), ".kjs-in-memo
     getScriptVersion: file=>scripts.getScriptVersion(file),
     getScriptSnapshot: file=>scripts.getScriptSnapshot(file),
     fileExists: file=>scripts.fileExists(file),
-    directoryExists: dir => dir === base || ts.sys.directoryExists(dir),
+    directoryExists,
     readFile: file=>scripts.readFile(file),
     getCurrentDirectory: () => base,
     getDefaultLibFileName: ts.getDefaultLibFilePath,

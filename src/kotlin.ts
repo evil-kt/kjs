@@ -1,14 +1,46 @@
-import { execFile, spawnSync } from "node:child_process"
+import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { promisify } from "node:util"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { delimiter, join } from "node:path"
+import { delimiter, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { cacheRoot, provision, versions, type Toolchain } from "./toolchain.js"
 import { inspectLibrary, requireRuntime } from "./packages.js"
 
 export const kotlinVersion = versions.kotlin
 const execute = promisify(execFile)
+
+// Windows 上共享源码路径可能同时出现在源文件列表与 -Xcommon-sources 中。
+// 使用 JDK 参数文件传递完整参数，保持编译器自身的参数与校验不变。
+export function javaArgs(work: string, args: string[], java = "java"): string[] {
+  if (process.platform !== "win32" || args.reduce((sum,arg)=>sum+arg.length+3,0)<28000) return args
+  return ["@"+writeJavaArgFile(work,args,java)]
+}
+
+export function writeJavaArgFile(work: string, args: string[], java: string): string {
+  const file=join(work,"java.args")
+  if (args.some(arg=>arg.includes("\0"))) throw Error("Java arguments cannot contain NUL")
+  if (args.some(arg=>/[^\x00-\x7f]/.test(arg))) {
+    // Node 写入 UTF-8 前会替换孤立的代理项，不能等到 JVM 端才检查。
+    if (args.some(arg=>/[\uD800-\uDFFF]/u.test(arg))) throw Error("Invalid Unicode in Java argument")
+    const encoder=fileURLToPath(new URL("../compiler/cli/ArgEncoding.java",import.meta.url))
+    // 通过 UTF-8 标准输入传递绝对路径，避开启动器的本机编码和 JVM 的 user.dir。
+    const dir=mkdtempSync(join(work,"arg-"))
+    try {
+      const output=resolve(dir,"encoded.bin")
+      // 保留调用方工作目录，确保 JDK_JAVA_OPTIONS 中的相对路径仍指向同一文件。
+      execFileSync(java,[encoder],{
+        input:output+"\0"+args.join("\0"),stdio:["pipe","ignore","pipe"],windowsHide:true
+      })
+      // 启动器按字节解析转义，双字节字符中的 0x5c 也要转义。
+      args=readFileSync(output,"latin1").split("\0")
+    } finally { rmSync(dir,{recursive:true,force:true,maxRetries:3}) }
+  }
+  const escaped=args.map(arg=>'"'+arg.replaceAll("\\","\\\\").replaceAll('"','\\"')
+    .replaceAll("\r","\\r").replaceAll("\n","\\n").replaceAll("\t","\\t")+'"')
+  writeFileSync(file,escaped.join("\n")+"\n","latin1")
+  return file
+}
 
 export function suspendLambdaExports(tools: Toolchain) {
   const c=tools.compilerOptions
@@ -109,7 +141,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
       KJS_KLIB_INDEX: phase === "frontend" ? inference.index : undefined } : process.env
     // A snapshot-only session can activate its checker on the first JVM
     // request. Keep the parent event loop available to serve that request.
-    const result = await execute(java, [
+    const result = await execute(java, javaArgs(work, [
       "--enable-native-access=ALL-UNNAMED",
       ...(phase==="frontend" && inference?.kmrOutput ? ["-Dkjs.kmrOutput="+inference.kmrOutput] : []),
       ...(phase === "link" ? ["-Dkjs.linkModule="+name,...jsBackendProperties(tools)] : []),
@@ -120,7 +152,7 @@ export async function compileKotlin(files: string[], name: string, work: string,
         phase==="frontend" && inference && pluginDir ? "dev.kjs.query.StandaloneKt" : "org.jetbrains.kotlin.cli.js.K2JSCompiler",
       ...(inputs ? ["-libraries", inputs] : []), ...flags.common,
       "-ir-output-name", name, ...args,
-    ], { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).catch(error => {
+    ],java), { env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }).catch(error => {
       if (typeof error.code === "string" && !error.stdout && !error.stderr)
         throw new Error(`Cannot start Java (Java ${versions.runtime}+): ${error.code}`)
       const details = ((error.stdout ?? "") + (error.stderr ?? "")).trim()

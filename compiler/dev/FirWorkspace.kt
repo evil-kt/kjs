@@ -1,10 +1,16 @@
 @file:OptIn(org.jetbrains.kotlin.fir.SessionConfiguration::class,
+    org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI::class,
     org.jetbrains.kotlin.config.MessageCollectorAccess::class,
     org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi::class)
 
 package dev.kjs.dev
 
 import java.io.File
+import org.jetbrains.kotlin.ir.IrElement
+import org.jetbrains.kotlin.ir.declarations.IrMutableAnnotationContainer
+import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
+import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
+import org.jetbrains.kotlin.ir.util.fqNameWhenAvailable
 import org.jetbrains.kotlin.KtIoFileSourceFile
 import org.jetbrains.kotlin.backend.common.phaser.then
 import org.jetbrains.kotlin.backend.common.serialization.IrSerializationSettings
@@ -53,7 +59,7 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
     override val serializedIrInlineFiles = mutableMapOf<File, IrTranslationResultValue>()
     private val views=dev.kjs.cli.Frontend.load()
     private lateinit var base: WebFrontendPipelineArtifact
-    private val seed get() = base.frontendOutput.outputs.single()
+    private val seed get() = base.frontendOutput.outputs.last()
     val sourceCount get() = current.size
     val libraryCount get() = seed.session.moduleData.dependencies.map { it.session }.distinct().size
     private var view: Pair<Set<File>, FirSymbolProvider>? = null
@@ -140,7 +146,8 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
         val code = pipeline.executeAndReturnPipeLineArtifact(args, services, diagnostics, disposable).exitCode
         check(code == ExitCode.OK && !messages.hasErrors()) { "Kotlin frontend failed: $code" }
         save(result)
-        for (file in seed.fir) file.sourceFile?.path?.let {
+        // 多平台编译按依赖顺序给出公共和平台源集。使用平台会话解析，索引须包含所有源文件。
+        for (output in base.frontendOutput.outputs) for (file in output.fir) file.sourceFile?.path?.let {
             current[File(it)] = file
             if (perFile) results[File(it)] = simpleResults(file)
         }
@@ -157,12 +164,11 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
     // Expose only the pristine FIR declarations outside the current edit.
     // Both the ordinary provider and the dependencies-only provider need the
     // same exclusion. Cache just the last view to bound memory on file switches.
-    private fun bindCleanSources(session: FirSession, dirty: Set<File>) {
-        val parent = seed.session
+    private fun bindCleanSources(session: FirSession, dirty: Set<File>, parent: FirSession, common: Boolean) {
         val source = parent.firProvider as FirProviderImpl
         val clean = view?.takeIf { it.first == dirty }?.second ?: run {
             val index = FirProviderImpl(parent, source.kotlinScopeProvider)
-            for ((path,file) in current) if (path !in dirty) index.recordFile(file)
+            for ((path,file) in current) if (path !in dirty && (!common || file.moduleData.isCommon)) index.recordFile(file)
             index.symbolProvider.also { view = dirty to it }
         }
         fun filtered(provider: FirSymbolProvider): FirSymbolProvider {
@@ -183,6 +189,14 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
         val dirty = if (memory) edits else (edits + pending).distinct()
         if (dirty.isEmpty() && plan != null && plan.removed.isNotEmpty())
             return Round(emptyList(),emptyList(),listOf(0L,0L,0L,0L),SourceLookups(),emptyList())
+        // 一轮增量只有一个 FIR 会话。混合源集（含追加的调用方）和归属未知的新文件
+        // 交给完整前端，避免公共源码获得 JS 可见性或丢失可选注解。
+        val sourceSets = base.frontendOutput.outputs
+        val common = dirty.firstOrNull()?.let { current[it]?.moduleData?.isCommon } == true
+        if (sourceSets.size > 1 && dirty.any { current[it]?.moduleData?.isCommon != common })
+            throw Rebuild("Mixed or unknown Kotlin source sets")
+        val parent = sourceSets.singleOrNull { it.session.moduleData.isCommon == common }?.session
+            ?: throw Rebuild("Ambiguous Kotlin source set")
         val result = IncrementalResultsConsumerImpl()
         val diagnostics = views.messages(messages)
         val collector = DiagnosticsCollectorImpl()
@@ -194,18 +208,17 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
             incrementalResultsConsumer = result
             incrementalDataProvider = this@FirWorkspace
         }
-        val parent = seed.session
         val old = parent.moduleData
         val friends = (old.friendDependencies + old).toMutableList()
-        val module = FirSourceModuleData(old.name, old.dependencies, old.dependsOnDependencies, friends, old.platform)
+        val module = FirSourceModuleData(old.name, old.dependencies, old.dependsOnDependencies, friends, old.platform, common)
         @Suppress("UNCHECKED_CAST")
         val plugins = config.extensionsStorage!![FirExtensionRegistrarAdapter] as List<FirExtensionRegistrar>
-        val session = FirJsSessionFactory.createSourceSession(module, plugins, config, KmpModuleKind.SingleModule) {
+        val session = FirJsSessionFactory.createSourceSession(module, plugins, config, if (common) KmpModuleKind.NonLeafRegularModule else KmpModuleKind.SingleModule) {
             registerComponent(FirBuiltinSyntheticFunctionInterfaceProvider::class, parent.syntheticFunctionInterfacesSymbolProvider)
             useCheckers(CliOnlyLanguageVersionSettingsCheckers)
         }
         val excluded = dirty.toSet() + plan?.removed.orEmpty()
-        bindCleanSources(session, excluded)
+        bindCleanSources(session, excluded, parent, common)
         // Only grant internal visibility after the provider graph is built.
         // Including an older edit session as a provider would bring all its
         // previous overloads back, even for files excluded from the view.
@@ -241,6 +254,23 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
             val converted = System.nanoTime()
             val lowered = WebKlibInliningPipelinePhase.executePhase(ir)
             val fragment = if (memory) {
+                // 公共源集已由 FIR 完成检查。内存增量序列化跳过了完整 KLIB 写入时的可选 JVM 注解清理。
+                if (common) {
+                    val jvmOnly = setOf("JvmName", "JvmStatic", "JvmField", "JvmOverloads", "JvmSynthetic",
+                        "JvmSuppressWildcards", "JvmWildcard", "Synchronized", "Volatile", "Transient")
+                    lowered.result.irModuleFragment.acceptChildrenVoid(object : IrVisitorVoid() {
+                        override fun visitElement(element: IrElement) {
+                            if (element is IrMutableAnnotationContainer && element.annotations.isNotEmpty()) {
+                                element.annotations = element.annotations.filterNot {
+                                    val name = it.classSymbol.owner.fqNameWhenAvailable?.asString().orEmpty()
+                                    name == "kotlin.concurrent.Volatile" ||
+                                        name.startsWith("kotlin.jvm.") && name.removePrefix("kotlin.jvm.") in jvmOnly
+                                }
+                            }
+                            element.acceptChildrenVoid(this)
+                        }
+                    })
+                }
                 val reporter = KtDiagnosticReporterWithImplicitIrBasedContext(collector, config.languageVersionSettings)
                 val serializer = JsIrModuleSerializer(IrSerializationSettings(config), reporter, lowered.result.irBuiltIns)
                 serializer.serializedIrModule(lowered.result.irModuleFragment).files.toList().also { files ->

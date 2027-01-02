@@ -1,12 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { execFileSync } from "node:child_process"
 import { cpSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,statSync,writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { developmentSession } from "../tool/index.mjs"
-import { stageShelf } from "../scripts/shelf-project.mjs"
+import { stageShelf, installShelf } from "../scripts/shelf-project.mjs"
 import { shelfAbiEdits } from "../scripts/shelf-abi.mjs"
 
 function project(t) {
@@ -45,6 +44,53 @@ function plainProject(t) {
   writeFileSync(join(fixture.root,"kotlin.json"),JSON.stringify({name:"plain",platform:"browser"}))
   return fixture
 }
+
+function multiPlatformProject(t) {
+  const fixture=plainProject(t)
+  const common=join(fixture.root,"src","Common.kt")
+  writeFileSync(join(fixture.root,"kotlin.json"),JSON.stringify({name:"plain",platform:"browser",
+    compilerOptions:{freeCompilerArgs:["-Xmulti-platform","-Xcommon-sources="+common]}}))
+  return fixture
+}
+
+test("同时编辑公共和 JS 源码时，公共文件仍不能引用 JS 专有函数",async t=>{
+  const {root,write,snapshot,current}=multiPlatformProject(t)
+  const js=n=>write("Js","package demo\nfun jsOnly(): Int = 5\nfun result(): Int = shared() + "+n)
+  write("Common","package demo\ninternal fun shared(): Int = 1")
+  js(1)
+  const session=developmentSession(root)
+  try {
+    await session.build()
+    const before=snapshot()
+    write("Common","package demo\ninternal fun shared(): Int = jsOnly()")
+    js(2)
+    await assert.rejects(session.build(),/Common\.kt.*unresolved reference.*jsOnly/i)
+    assert.deepEqual(snapshot(),before)
+    assert.equal((await current()).result(),2)
+    write("Common","package demo\ninternal fun shared(): Int = 3")
+    await session.build()
+    assert.equal((await current()).result(),5)
+  } finally {await session.close()}
+})
+
+test("公共源码的可选 JVM 注解在单独编辑和混合编辑后都有效",async t=>{
+  const {root,write,current}=multiPlatformProject(t)
+  const common=n=>write("Common",'package demo\n@kotlin.jvm.JvmName("sharedValue")\ninternal fun shared(): Int = '+n)
+  const js=n=>write("Js","package demo\nfun result(): Int = shared() + "+n)
+  common(1)
+  js(1)
+  const session=developmentSession(root)
+  try {
+    await session.build()
+    common(2)
+    compiled(await session.build(),["Common"])
+    assert.equal((await current()).result(),3)
+    common(3)
+    js(2)
+    await session.build()
+    assert.equal((await current()).result(),5)
+  } finally {await session.close()}
+})
 
 test("wildcard imports track newly applicable overloads, ambiguity, recovery and removal",async t=>{
   const {root,write,snapshot,current}=plainProject(t)
@@ -123,7 +169,7 @@ test("primary constructor defaults and property types recheck the class and its 
 test("shelf ABI edits, new JS exports and invalid callers are published as complete groups",async t=>{
   const {root,out,read,write,snapshot}=project(t)
   stageShelf(root,{direct:true})
-  execFileSync("npm",["install","--include=dev","--no-fund","--no-audit","--ignore-scripts"],{cwd:root})
+  installShelf(root)
   const session=developmentSession(root)
   try {
     const first=await session.build()
@@ -134,7 +180,7 @@ test("shelf ABI edits, new JS exports and invalid callers are published as compl
       write(edit.member,edit.code)
       const result=await session.build()
       compiled(result,edit.files)
-      const expected=edit.outputs.map(name=>"kotlin_shelf/shelf/"+name+".mjs").sort()
+      const expected=edit.outputs.map(name=>join("kotlin_shelf","shelf",name+".mjs")).sort()
       assert.deepEqual(result.changedModules.map(p=>p.slice(out.length+1)).sort(),expected)
       const next=snapshot()
       assert.equal(next.size,previous.size)

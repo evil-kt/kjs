@@ -78,7 +78,7 @@ shasum -a 256 -c *.sha256
 
 临时工程只声明一个精确版本的运行时包，禁用依赖的生命周期脚本。kjs 让管理器处理认证，不解析、复制或打印令牌。临时目录使用配置文件链接，取包后删除。CLI 只缓存通过文件校验的内容，不修改应用清单或锁文件。失败时检查当前管理器的安装、镜像同步和认证，kjs 不会改用其他管理器重试。
 
-`kjs setup`、编译、Vite 和 IDEA 导入共用缓存。`kjs setup --offline` 只接受已校验的 kjs 缓存。`KJS_CACHE` 默认是 `~/.cache/kjs/v1`。取得标准库后，kjs 将项目的 `node_modules/@evil-kt/stdlib` 软链接到已校验的包目录。共享输出直接从 `@evil-kt/stdlib` 导入。协程 KLIB 只在编译时链接。当前 CLI 仍要求 Node.js 和可写的常规 `node_modules` 布局，Yarn 项目请选择 `nodeLinker: node-modules`。Bun 和 Deno 在这里负责取包。
+`kjs setup`、编译、Vite 和 IDEA 导入共用缓存。`kjs setup --offline` 只接受已校验的 kjs 缓存。`KJS_CACHE` 默认是 `~/.cache/kjs/v1`。取得标准库后，kjs 将项目的 `node_modules/@evil-kt/stdlib` 链接到已校验的包目录（Windows 使用目录联接）。共享输出直接从 `@evil-kt/stdlib` 导入。协程 KLIB 只在编译时链接。当前 CLI 仍要求 Node.js 和可写的常规 `node_modules` 布局，Yarn 项目请选择 `nodeLinker: node-modules`。Bun 和 Deno 在这里负责取包。
 
 kjs 记录自己创建的链接和文件身份，并在包管理器清理链接后自动补建。升级 kjs 或更改 `KJS_CACHE` 时，只更新自己管理的链接。已有同名目录和其他工具创建的链接会保留，发生冲突时共享构建会报错。要显式使用项目自行安装的运行时，见[标准库说明](shared-stdlib.md)。
 

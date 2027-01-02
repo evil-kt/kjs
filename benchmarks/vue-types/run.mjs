@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
-import { delimiter, join, resolve } from "node:path"
+import { delimiter, join, normalize, resolve } from "node:path"
 import { rolldown } from "rolldown"
 import ts from "typescript"
 import { provision } from "../../lib/toolchain.js"
@@ -31,7 +31,7 @@ const opts = { ...context.options, noEmit: true }
 function checkedFile(code) {
   const host = ts.createCompilerHost(opts)
   const program = ts.createProgram([input], opts, {
-    ...host, getSourceFile: (f,...args) => f === input ?
+    ...host, getSourceFile: (f,...args) => normalize(f) === input ?
       ts.createSourceFile(f, code, ts.ScriptTarget.Latest, true) : host.getSourceFile(f, ...args)
   })
   const file = program.getSourceFile(input)

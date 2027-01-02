@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import {pathToFileURL} from "node:url"
 import {spawnSync} from "node:child_process"
 import {appendFileSync,cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,statSync,symlinkSync,writeFileSync} from "node:fs"
 import {join,resolve} from "node:path"
@@ -22,7 +23,11 @@ test("KMR builds from pinned sources, caches by bytes and accepts an explicit de
   const local=join(dir,"upstream")
   mkdirSync(home)
   mkdirSync(join(app,"lib"),{recursive:true})
-  symlinkSync(join(root,"lib/toolchain.js"),join(app,"lib/toolchain.js"))
+  const resolver=join(root,"lib/toolchain.js")
+  const entry=join(app,"lib/toolchain.js")
+  // Windows 普通用户可能无权创建文件符号链接。只转发工具链解析器，不复制已构建的模型。
+  if (process.platform==="win32") writeFileSync(entry,"export * from "+JSON.stringify(pathToFileURL(resolver).href))
+  else symlinkSync(resolver,entry)
   for(const file of ["scripts/kmr-sources.mjs","scripts/prepare-kmr.mjs","tool/kmr.mjs","toolchain.lock.json"])
     cpSync(join(root,file),join(app,file))
   cpSync(bundled,pin,{recursive:true})

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFileSync, realpathSync, statSync } from "node:fs"
 import { builtinModules, isBuiltin } from "node:module"
-import { join, relative, sep, dirname, resolve } from "node:path"
+import { join, relative, sep, dirname, resolve, normalize } from "node:path"
 import ts from "typescript"
 import { globSync } from "tinyglobby"
 import { locate } from "../lib/packages.js"
@@ -348,7 +348,7 @@ export function completeImport(context, pkg) {
     const host = ts.createCompilerHost(options)
     const load = host.getSourceFile
     const index = ts.createSourceFile(path,"export * from "+JSON.stringify(id),ts.ScriptTarget.Latest,true)
-    host.getSourceFile = (file,...args) => file===path ? index : load(file,...args)
+    host.getSourceFile = (file,...args) => normalize(file)===path ? index : load(file,...args)
     const program = ts.createProgram([path,...context.roots],options,host)
     const checker = program.getTypeChecker()
     const mod = checker.getSymbolAtLocation(index.statements[0].moduleSpecifier)
@@ -374,7 +374,7 @@ export function npmValues(context) {
   const load=host.getSourceFile
   const code=items.map(([,id],i)=>"import * as m"+i+" from "+JSON.stringify(id)).join("\n")
   const index=ts.createSourceFile(path,code,ts.ScriptTarget.Latest,true)
-  host.getSourceFile=(file,...args)=>file===path?index:load(file,...args)
+  host.getSourceFile=(file,...args)=>normalize(file)===path?index:load(file,...args)
   const program=ts.createProgram([path,...context.roots],options,host)
   const checker=program.getTypeChecker()
   return items.flatMap(([pkg,id],i)=>{

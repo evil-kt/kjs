@@ -102,6 +102,7 @@ fun main(args: Array<String>) {
     val bodyProperty = System.getProperty("kjs.bodyProperty")
     val bodyFactory = System.getProperty("kjs.bodyFactory")
     val contracts = mutableMapOf<File, List<String>>()
+    val lazyContracts = java.lang.Boolean.getBoolean("kjs.lazySourceAbi")
     var previous = emptyMap<File, String>()
     val changed = linkedSetOf<String>()
     var incremental = true
@@ -137,7 +138,12 @@ fun main(args: Array<String>) {
             var diagnostic = ""
             try {
                 val start = System.nanoTime()
-                val next = files.associateWith { it.readText().replace("\r\n", "\n").replace('\r', '\n') }
+                // 只有显式提供完整变更通知的宿主才能复用其他文件的内存快照。批量编辑仍走全量核对。
+                val tracked = java.lang.Boolean.getBoolean("kjs.trackedFocus") && focus != null &&
+                    focus in previous && files.size == previous.size && files.all { it in previous }
+                val next = if (tracked && focus != null) {
+                    previous + (focus to focus.readText().replace("\r\n", "\n").replace('\r', '\n'))
+                } else files.associateWith { it.readText().replace("\r\n", "\n").replace('\r', '\n') }
                 val removed = previous.keys - next.keys
                 val added = if (previous.isEmpty() && resident == null) emptySet() else next.keys - previous.keys
                 val tree = removed.isNotEmpty() || added.isNotEmpty()
@@ -145,7 +151,11 @@ fun main(args: Array<String>) {
                     throw Rebuild("Changed source set requires a fresh session")
                 val dirty = files.filter { previous[it] != next[it] }
                 val structural = if (contracts.isEmpty() && resident == null) emptySet() else
-                    dirty.filterTo(linkedSetOf()) { contracts[it] != contract(it,next.getValue(it)) }
+                    dirty.filterTo(linkedSetOf()) { file ->
+                        // 必须用上一轮成功的源码和 FIR 结果计算旧契约，不能用当前磁盘内容。
+                        val old = contracts[file] ?: if (lazyContracts) previous[file]?.let { contract(file,it) } else null
+                        old != contract(file,next.getValue(file))
+                    }
                 if (structural.isNotEmpty() && abi == null) throw Rebuild("Kotlin declaration contract changed")
                 val printer = PrintingMessageCollector(PrintStream(log), MessageRenderer.PLAIN_FULL_PATHS, false)
                 val messages = object : MessageCollector by printer {
@@ -190,7 +200,7 @@ fun main(args: Array<String>) {
                     changed.addAll(firRound.files.map { it.absolutePath })
                 }
                 check(!failed && !messages.hasErrors()) { "Kotlin frontend failed" }
-                if (contracts.isEmpty() && active == null) next.forEach { (f,text) -> contracts[f] = contract(f,text) }
+                if ((!lazyContracts || abi == null) && contracts.isEmpty() && active == null) next.forEach { (f,text) -> contracts[f] = contract(f,text) }
                 val linked = System.nanoTime()
                 fun backend(prefix: String = "", library: File = klib) = arguments("-Xir-produce-js",
                     *(if (perFile) emptyArray() else arrayOf("-Xir-per-module")), *linkFlags,
@@ -202,7 +212,7 @@ fun main(args: Array<String>) {
                 }
                 val edited = changed.singleOrNull()
                 val component = edited != null && index?.takeIf { it.isFile }?.useLines { rows ->
-                    rows.any { it.substringAfterLast('\t') == edited }
+                    rows.any { File(it.substringAfterLast('\t')) == File(edited) }
                 } == true
                 var backendMode = "standard"
                 var stages = emptyList<Long>()
@@ -211,7 +221,11 @@ fun main(args: Array<String>) {
                 var emitted = emptyList<String>()
                 if (active != null && incremental && (changed.isNotEmpty() || tree) && (perFile || component) && rounds < 128) {
                     try {
-                        stages = active.refresh(klib, changed, firRound?.fragments,plan?.exports.orEmpty(),removed.map { it.path }.toSet())
+                        // IR 文件名统一使用正斜杠，文件系统和前端仍保留本机路径。
+                        val dirtyPaths = changed.mapTo(mutableSetOf()) { File(it).invariantSeparatorsPath }
+                        val exportPaths = plan?.exports.orEmpty().mapTo(mutableSetOf()) { File(it).invariantSeparatorsPath }
+                        stages = active.refresh(klib, dirtyPaths, firRound?.fragments, exportPaths,
+                            removed.mapTo(mutableSetOf()) { it.invariantSeparatorsPath })
                         emitted = active.emitted
                         backendMode = "resident"
                         rounds++
@@ -219,6 +233,7 @@ fun main(args: Array<String>) {
                         // An absent signature or incompatible lowering must never
                         // publish a partial result or poison the next compilation.
                         reason = rebuildReason(e)
+                        if (System.getenv("KJS_DEBUG_REBUILD") == "1") e.printStackTrace()
                         if (e is MissingDependency && e.signature.isPubliclyVisible &&
                             e.signature.packageFqName().asString().substringBefore('.')=="kotlin" &&
                             linkLibraries != libraries && filesIndex != null && firRound?.fragments != null &&
@@ -289,12 +304,12 @@ fun main(args: Array<String>) {
                     val outputs = if (!tree && emitted.isNotEmpty() && dirty.any { it.absolutePath !in changed }) emitted
                     else if (perFile) File(root,"out").walkTopDown()
                         .filter { it.isFile && (it.name.endsWith(".mjs") || it.name.endsWith(".d.mts")) }
-                        .map { it.relativeTo(File(root,"out")).path }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toList()
+                        .map { it.relativeTo(File(root,"out")).invariantSeparatorsPath }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toList()
                     else listOf("$name.mjs", "$name.d.mts")
                     if (tree) {
                         val expected = File(root,"verify-out").walkTopDown()
                             .filter { it.isFile && (it.name.endsWith(".mjs") || it.name.endsWith(".d.mts")) }
-                            .map { it.relativeTo(File(root,"verify-out")).path }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toSet()
+                            .map { it.relativeTo(File(root,"verify-out")).invariantSeparatorsPath }.filterNot { it.startsWith("kotlin-kotlin-stdlib") }.toSet()
                         check(outputs.toSet() == expected) { "K2JS module mismatch: extra ${outputs-expected}, missing ${expected-outputs.toSet()}" }
                     }
                     for (path in outputs) {
@@ -343,7 +358,7 @@ fun main(args: Array<String>) {
             } catch (_: FirWorkspace.ResultChanged) {
                 println("KJS\treset\t" + encode("Inferred result type changed"))
             } catch (e: Throwable) {
-                val reason = log.toString().ifEmpty { e.stackTraceToString() }
+                val reason = if (log.toString().contains(": error:")) log.toString() else log.toString() + e.stackTraceToString()
                 println("KJS\terror\t" + encode(reason) + "\t" + diagnostic)
             }
         }

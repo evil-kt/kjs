@@ -31,6 +31,7 @@ test("initialization is idempotent and the implicit platform differs from genera
   assert.equal(initialize(root, { version: "2.5.0" }), false)
   const p = projectAt(root)
   assert.equal(p.tools.kotlin, "2.4.21")
+  assert.equal(p.tools.runtime, "auto")
   assert.deepEqual(p.tools.platforms, ["kotlin", "es"])
   assert.deepEqual(typeContext(p).options.lib, ["lib.es2022.d.ts"])
   for (const value of [{}, {platform:"none"}, {platform:[]}]) {
@@ -213,7 +214,7 @@ test("ESM links files to the standard library by default, leaving whole-program 
     assert.equal(p.perFile,true)
     assert.equal(p.tools.perFile,true)
     assert.equal(p.tools.sharedStdlib.name,"@evil-kt/stdlib")
-    assert.ok(p.tools.sharedStdlib.perFile.endsWith("/dist/per-file.mjs"))
+    assert.equal(p.tools.sharedStdlib.perFile,join(root,"node_modules/@evil-kt/stdlib/dist/per-file.mjs"))
   }
   config({platform:"browser",compilerOptions:{freeCompilerArgs:["-Xir-per-module"]}})
   const module=projectAt(root)

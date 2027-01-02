@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -9,8 +8,9 @@ import { extract } from "tar"
 import { build } from "vite"
 import { compileProject } from "../tool/compile.mjs"
 import { developmentSession } from "../tool/index.mjs"
+import { liveModules } from "../tool/live-modules.mjs"
 import { kotlinJs } from "../tool/vite.mjs"
-import { stageShelf } from "../scripts/shelf-project.mjs"
+import { stageShelf, installShelf } from "../scripts/shelf-project.mjs"
 
 const repo=resolve(import.meta.dirname,"..")
 const read=f=>readFileSync(f,"utf8")
@@ -24,7 +24,7 @@ function temporary(t) {
 function timestamps(out) {
   return new Map(readdirSync(out,{recursive:true}).filter(f=>/\.(mjs|d\.mts|d\.kt\.ts)$/.test(f)).map(f=>{
     const s=statSync(join(out,f),{bigint:true})
-    return [f,String(s.ino)+"/"+s.mtimeNs]
+    return [f.replaceAll("\\","/"),String(s.ino)+"/"+s.mtimeNs]
   }))
 }
 
@@ -152,6 +152,9 @@ package core
   try {
     const first=await session.build()
     assert.deepEqual(first.graph.components,{})
+    const live=liveModules()
+    const apply=result=>live.apply({...result.stats,entry:result.js})
+    apply(first)
     let snapshot=timestamps(out)
     async function change(file,text,expected) {
       write(file,text)
@@ -164,6 +167,9 @@ package core
       const path="kotlin_plain/core/"+expected+".mjs"
       assert.equal(result.stats.emitted,path)
       assert.deepEqual(result.changedModules,[join(out,path)])
+      const id=live.resolve("./"+path,live.entry)
+      assert.deepEqual(apply(result),[id])
+      assert.equal(live.load(id),read(join(out,path)))
       const after=timestamps(out)
       assert.equal(snapshot.size,after.size)
       assert.deepEqual([...after].filter(([f,time])=>time!==snapshot.get(f)).map(([f])=>f),[path])
@@ -195,7 +201,7 @@ package core
 test("ordinary Kotlin files on a direct-import shelf emit one implementation while retaining all adapters",async t=>{
   const root=temporary(t), out=join(root,".kjs/dev")
   stageShelf(root,{direct:true})
-  execFileSync("npm",["install","--include=dev","--ignore-scripts","--no-fund","--no-audit"],{cwd:root})
+  installShelf(root)
   const session=developmentSession(root)
   try {
     const first=await session.build()
@@ -244,7 +250,7 @@ test("ordinary Kotlin files on a direct-import shelf emit one implementation whi
 test("two interleaved component files update atomically and unsafe changes reset the graph",async t=>{
   const root=temporary(t)
   stageShelf(root)
-  execFileSync("npm",["install","--include=dev","--ignore-scripts","--no-fund","--no-audit"],{cwd:root})
+  installShelf(root)
   const s=developmentSession(root)
   const header=join(root,"src/ShelfHeader.kt"),cover=join(root,"src/BookCover.kt")
   const h=read(header),c=read(cover)

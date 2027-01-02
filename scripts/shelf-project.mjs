@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process"
 import { cpSync, readFileSync, writeFileSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 const repo = resolve(import.meta.dirname, "..")
 const json = path => JSON.parse(readFileSync(path,"utf8"))
@@ -22,6 +23,13 @@ export function addShelfImports(project,pkg) {
   Object.assign(tsconfig.compilerOptions, {allowArbitraryExtensions:true,
     rootDirs:[".",".kjs/dev/kt",".kjs/current/kt",".kjs-idea/kt"]})
   writeFileSync(path,JSON.stringify(tsconfig,null,2)+"\n")
+}
+
+export function installShelf(root) {
+  const cli=process.platform==="win32" ? process.env.npm_execpath ??
+    join(dirname(process.execPath),"node_modules/npm/bin/npm-cli.js") : undefined
+  const args=["install","--ignore-scripts","--include=dev","--no-fund","--no-audit"]
+  execFileSync(cli ? process.execPath : "npm",cli ? [cli,...args] : args,{cwd:root})
 }
 
 export function stageShelf(project, options = {}) {

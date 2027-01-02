@@ -3,7 +3,7 @@
 // crosses this boundary. An unrecognised node always survives as "unsupported".
 import ts from "typescript"
 import { createHash } from "node:crypto"
-import { dirname } from "node:path"
+import { dirname, normalize } from "node:path"
 import { declarationOrigin } from "./origin.mjs"
 import { attachFacts, resultPolicy } from "./declaration-facts.mjs"
 
@@ -14,7 +14,7 @@ export const node = (tag, name = "", ...parts) => [tag, String(name), ...parts]
 export const collectionNames = new Map([["jsMap","Map"],["readonlyMap","ReadonlyMap"],
   ["jsSet","Set"],["readonlySet","ReadonlySet"]])
 const collectionKinds = new Map(Array.from(collectionNames,([k,v])=>[v,k]))
-const libDir = dirname(ts.getDefaultLibFilePath({}))
+const libDir = normalize(dirname(ts.getDefaultLibFilePath({})))
 export const binaryNames = new Set(["ArrayBuffer","DataView","Int8Array","Uint8Array","Uint8ClampedArray",
   "Int16Array","Uint16Array","Int32Array","Uint32Array","Float32Array","Float64Array"])
 export function nativeBinary(symbol,program) {
@@ -22,7 +22,7 @@ export function nativeBinary(symbol,program) {
   if (symbol.declarations?.some(d=>{
     const source=d.getSourceFile()
     return ts.isInterfaceDeclaration(d) && (program ? program.isSourceFileDefaultLibrary(source) :
-      dirname(source.fileName)===libDir && /lib\.es5\.d\.ts$/.test(source.fileName))
+      normalize(dirname(source.fileName))===libDir && /lib\.es5\.d\.ts$/.test(source.fileName))
   })) return symbol.name
 }
 export const containerNames = new Map([["promise","Promise"],["promiseLike","PromiseLike"],["awaited","Awaited"],["asyncIterable","AsyncIterable"],
@@ -33,7 +33,7 @@ export function nativeContainer(symbol,program) {
   if (!kind || !symbol.declarations?.some(d=>{
     const file=d.getSourceFile()
     return program ? program.isSourceFileDefaultLibrary(file) :
-      dirname(file.fileName)===libDir && /lib\.(?:es5|es2015\.promise|es2015\.iterable|es2018\.asynciterable)\.d\.ts$/.test(file.fileName)
+      normalize(dirname(file.fileName))===libDir && /lib\.(?:es5|es2015\.promise|es2015\.iterable|es2018\.asynciterable)\.d\.ts$/.test(file.fileName)
   })) return
   return kind
 }
@@ -42,7 +42,7 @@ export function nativeCollection(symbol,program) {
   if (!kind || !symbol.declarations?.some(d => {
     const file=d.getSourceFile()
     return program ? program.isSourceFileDefaultLibrary(file) :
-      dirname(file.fileName)===libDir && file.fileName.endsWith("/lib.es2015.collection.d.ts")
+      normalize(dirname(file.fileName))===libDir && file.fileName.endsWith("/lib.es2015.collection.d.ts")
   })) return
   return kind
 }
@@ -94,7 +94,7 @@ export function declarationPlan(program, file, { npm, contract, fixed, apiSymbol
     if (imported.has(sym)) return sym
     const decl = sym.valueDeclaration ?? sym.declarations?.[0]
     const file = decl?.getSourceFile()
-    const symbols = file && sourceSymbols.get(file.fileName)
+    const symbols = file && sourceSymbols.get(normalize(file.fileName))
     return symbols?.get((decl.name ?? decl).getStart(file)) ?? sym
   }
   let namedDepth = 0
@@ -128,8 +128,8 @@ export function declarationPlan(program, file, { npm, contract, fixed, apiSymbol
         const target = original(byName.get(info.export))
         if (target && info.type) {
           imported.set(target,info)
-          if (!sourceSymbols.has(info.source.file)) sourceSymbols.set(info.source.file,new Map())
-          sourceSymbols.get(info.source.file).set(info.source.offset,target)
+          if (!sourceSymbols.has(normalize(info.source.file))) sourceSymbols.set(normalize(info.source.file),new Map())
+          sourceSymbols.get(normalize(info.source.file)).set(info.source.offset,target)
         }
       }
     }
@@ -326,7 +326,7 @@ export function declarationPlan(program, file, { npm, contract, fixed, apiSymbol
     if (!raw) return unsupported("unresolved reference")
     const sym = canonical(raw)
     const declFile=sym.declarations?.[0]?.getSourceFile()?.fileName
-    const scope=aliases[declFile]
+    const scope=declFile && (aliases[declFile] ?? aliases[normalize(declFile)])
     if (scope && Object.hasOwn(scope,sym.name)) return node("kotlin",scope[sym.name])
     if (sym.flags & ts.SymbolFlags.TypeParameter) return node("param", sym.name)
     const args = (n.typeArguments ?? []).map(lower)

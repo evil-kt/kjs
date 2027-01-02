@@ -1,10 +1,14 @@
 // Source offsets are UTF-16, as in Kotlin IR. All edits must be contained
 // in the compiler's plain-string ranges. Compare against the last real KLIB
 // snapshot, not the previous text update, so a revert clears every override.
+import { normalize, sep } from "node:path"
+
 export function ranges(tsv) {
   const files = new Map()
-  for (const line of tsv.split("\n").filter(Boolean)) {
-    const [id, from, to, file] = line.split("\t")
+  for (const line of tsv.split(/\r?\n/).filter(Boolean)) {
+    const [id, from, to, source] = line.split("\t")
+    // IR 使用正斜杠，索引按本机源文件路径与编辑快照对齐。
+    const file = normalize(source)
     if (!files.has(file)) files.set(file, [])
     files.get(file).push({ id, start: Number(from), end: Number(to) })
   }
@@ -37,7 +41,7 @@ export function updateText(snapshot, current) {
     }
     const shift = i => i + (offsets.findLast(o => o.end <= i)?.delta ?? 0)
     for (const { id, start, end } of snapshot.classes.get(file) ?? []) {
-      lines.push([id, shift(start), shift(end), file].join("\t"))
+      lines.push([id, shift(start), shift(end), file.split(sep).join("/")].join("\t"))
     }
   }
   return { values, index: lines.join("\n") }

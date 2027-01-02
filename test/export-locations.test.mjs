@@ -49,11 +49,14 @@ test("npm export navigation follows aliased barrels, retains overloads and uses 
 
 test("unusable declaration maps stay on the declaration, never outside the package",t=>{
   const {root,dir,put,map,code,inspect}=fixture(t)
-  const outside=join(root,"private.ts")
+  const outside=join(root,"outside/private.ts")
+  mkdirSync(join(root,"outside"))
   writeFileSync(outside,code)
-  symlinkSync(outside,join(dir,"src/link.ts"))
-  for (const value of ["{", {...map,sources:["missing.ts"]}, {...map,sources:["link.ts"]},
-    {...map,sourceRoot:"https://invalid.invalid/"}, {...map,sourceRoot:"../../../",sources:["private.ts"]}]) {
+  const windows=process.platform==="win32"
+  if (windows) symlinkSync(join(root,"outside"),join(dir,"src/link"),"junction")
+  else symlinkSync(outside,join(dir,"src/link.ts"))
+  for (const value of ["{", {...map,sources:["missing.ts"]}, {...map,sources:[windows?"link/private.ts":"link.ts"]},
+    {...map,sourceRoot:"https://invalid.invalid/"}, {...map,sourceRoot:"../../../",sources:["outside/private.ts"]}]) {
     put("dist/author.d.ts.map",value)
     const {caption,files}=inspect()
     assert.equal(caption.file,join(dir,"dist/author.d.ts"))

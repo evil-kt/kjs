@@ -60,12 +60,13 @@ test("managed links survive cache moves and pruning without replacing user insta
 
   // Even an identically targeted symlink that replaced our own is foreign.
   unlinkSync(link)
-  symlinkSync(b,link,"dir")
+  const directoryLink=process.platform==="win32" ? "junction" : "dir"
+  symlinkSync(b,link,directoryLink)
   mkdirSync(a)
   assert.throws(()=>linkRuntime(root,a),/Shared runtime conflict/)
   assert.equal(readlinkSync(link),b)
   unlinkSync(link)
-  symlinkSync(join(root,"missing"),link,"dir")
+  symlinkSync(join(root,"missing"),link,directoryLink)
   assert.throws(()=>linkRuntime(root,a),/Shared runtime conflict/)
   assert.equal(readlinkSync(link),join(root,"missing"))
   unlinkSync(link)

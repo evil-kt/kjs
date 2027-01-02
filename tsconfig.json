@@ -4,6 +4,7 @@
     "module": "NodeNext",
     "rootDir": "src",
     "outDir": "lib",
+    "newLine": "lf",
     "strict": true,
     "noEmitOnError": true,
     "noUnusedLocals": true,

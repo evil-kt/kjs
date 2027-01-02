@@ -1,6 +1,6 @@
 # @evil-kt/kjs
 
-通过 npm、TypeScript 6 和 Vite 构建 Kotlin/JS 应用与库。命令行使用 `kjs`。适用于 Node.js 22.14+、macOS 和 Linux。
+通过 npm、TypeScript 6 和 Vite 构建 Kotlin/JS 应用与库。命令行使用 `kjs`。适用于 Node.js 22.14+，Windows 下请使用系统 JDK 21。
 
 ## 安装
 

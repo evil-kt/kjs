@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
-import { dirname, join, posix, relative, sep } from "node:path"
+import { dirname, join, posix, relative, sep, normalize } from "node:path"
 import ts from "typescript"
 import { linkValues, applyValues } from "./export-values.mjs"
 import { publicModule } from "./declarations.mjs"
@@ -27,11 +27,12 @@ export function indexSources(work,out,root,sources,privateFiles = new Set(), pen
   }
   const manifest = join(out,"kt-modules.json")
   const mirrorOf = file=>"kt/"+file.slice(0,-3)+".d.kt.ts"
-  const inputs = new Set(sources)
+  const inputs = new Set(sources.map(normalize))
   const modules = new Map(), entries = new Map()
   if (existsSync(index)) for (const row of read(index).split(/\r?\n/)) {
     if (!row) continue
-    const [source,path] = row.split("\t")
+    const [filename,path] = row.split("\t")
+    const source = normalize(filename)
     if (!inputs.has(source) && !privateFiles.has(source)) continue
     if (!path?.endsWith(".mjs") || path.includes("\\") || path.startsWith("/") || path.split("/").includes(".."))
       throw Error("Invalid Kotlin module path for "+source)
@@ -133,7 +134,7 @@ export function fileModule(path, code, {runtime, names, api, text, templates} = 
 // collection which has no JS import in this file at all.
 export function declarationLinks(split,runtime,save,files) {
   const owners=new Map(), saved=new Set()
-  const declarations=(files ?? readdirSync(split,{recursive:true})).filter(f=>f.endsWith(".export.d.mts"))
+  const declarations=(files ?? moduleFiles(split)).filter(f=>f.endsWith(".export.d.mts"))
   for (const path of declarations) {
     if (path.startsWith("kotlin_stdlib_layout/")) continue
     for (const s of parse(path,read(join(split,path))).statements) {
@@ -210,10 +211,13 @@ export function valueLinks(split,name,values) {
   return linkValues(values,new Map(files.map(p=>[p,read(join(split,p))])))
 }
 
+// ESM 模块名与导入路径始终使用正斜杠。
+const moduleFiles = dir => readdirSync(dir,{recursive:true}).map(file=>file.split(sep).join("/"))
+
 export function emitFiles({split,out,name,runtime,index,libraries=[],types=true,api,dev=false,text,templates,
                            values,additions=valueLinks(split,name,values)}) {
   const names = runtime && exportedNames(runtime)
-  const files = readdirSync(split,{recursive:true})
+  const files = moduleFiles(split)
   const save = (relative,content) => {
     const path=join(out,relative)
     mkdirSync(dirname(path),{recursive:true})

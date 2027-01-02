@@ -10,7 +10,7 @@
 }
 ```
 
-在项目根目录运行 `kjs setup`。kjs 会把 `node_modules/@evil-kt/stdlib` 软链接到按版本和摘要校验的缓存目录。原生标准库支持 Kotlin 2.5.0 和 ES2015、ES2020 的 ESM 输出。生成的 ESM 和 TypeScript 声明从 `@evil-kt/stdlib` 导入，按文件编译还使用 `@evil-kt/stdlib/per-file`。旧入口 `@evil-kt/kjs/stdlib` 保留为转发模块。
+在项目根目录运行 `kjs setup`。kjs 会把 `node_modules/@evil-kt/stdlib` 链接到按版本和摘要校验的缓存目录（Windows 使用目录联接）。原生标准库支持 Kotlin 2.5.0 和 ES2015、ES2020 的 ESM 输出。生成的 ESM 和 TypeScript 声明从 `@evil-kt/stdlib` 导入，按文件编译还使用 `@evil-kt/stdlib/per-file`。旧入口 `@evil-kt/kjs/stdlib` 保留为转发模块。
 
 ```ts
 import { Pair } from "@evil-kt/stdlib"
@@ -26,7 +26,7 @@ kjs 默认按 Kotlin 源文件生成实现模块，公开导出通过适配器�
 
 当前公开类型声明包含 `Pair` 和列表、集合、映射的 Kotlin 接口。若希望 TypeScript 6 在首次输入 `new Pai` 时就提示导入，可在已有的 `tsconfig.json` 的 `compilerOptions.types` 列表中追加 `"@evil-kt/stdlib"`，或在项目已有的声明文件中引入该模块。已有业务声明引用 `Pair` 时通常无需额外配置。kjs 不改写项目的 tsconfig、npm 清单或锁文件。
 
-使用 Vite 打包时，kjs 可以只放在开发依赖中。如果直接用 Node 执行未打包的共享 ESM，部署环境也需要能解析同一份 `@evil-kt/stdlib`。软链接指向本机缓存，不能直接复制到另一台机器使用。依赖重装后可用 `kjs setup` 重建链接。
+使用 Vite 打包时，kjs 可以只放在开发依赖中。如果直接用 Node 执行未打包的共享 ESM，部署环境也需要能解析同一份 `@evil-kt/stdlib`。链接指向本机缓存，不能直接复制到另一台机器使用。依赖重装后可用 `kjs setup` 重建链接。
 
 如果项目已有同名包或自行管理的软链接，kjs 会保留它。共享构建遇到冲突会给出诊断。项目也可显式安装匹配的 `@evil-kt/stdlib`。kjs 会检查 ABI、摘要和物理模块路径。
 

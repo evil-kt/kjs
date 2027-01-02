@@ -343,6 +343,9 @@ export default defineConfig({ plugins: [kotlinJs({ env: "app" })] })
 
 - CLI 要求 Node.js 22.14 或更高版本。系统完全缺少 Node 时 shell 无法启动 CLI。运行 `node --version` 核对安装，IDEA 可通过 `KJS_NODE` 指定可执行文件。
 - `auto` 和 `system` 先运行 `$JAVA_HOME/bin/java -version`，启动失败、无法识别版本或低于锁文件中 `versions.runtime` 的要求时，再检查 `PATH` 中的 `java`。当前最低版本为 Java 21。两者均不合格时，`system` 报错，`auto` 使用托管 JRE。若希望在开发机与 CI 上固定使用同一版本，可显式配置 `"runtime": "managed"`。
+- Windows 下使用系统 JDK 21 和目录联接。类型推断服务只监听本机回环地址，连接信息和会话凭证保存在用户临时目录中，关闭时删除。请使用仅当前用户可写的临时目录。
+- Windows 长命令行会使用 JDK 参数文件。所选 JDK 会按本机编码转换非 ASCII 参数，并检查解码结果是否与原文一致。如果路径中的字符无法无损转换（例如 MS932 会把 `¥` 转成反斜杠），编译会在启动前报错。此时请改用该编码可原样表示的路径。
+- 从旧分支切换后，如果随仓的标准库报版本不兼容，用 `git ls-files --eol compiler/stdlib toolchain.lock.json` 检查换行。若出现 `w/crlf` 和 `eol=lf`，请在保留本地修改的前提下，用全新检出或编辑器将这些文件重新保存为 LF，再执行 `npm run build:cli` 和 `node scripts/prepare-stdlib.mjs`。标准库的源码摘要包含这些文件的原始字节。
 - Kotlin 2.5.0 最低语言与 API 级别为 2.2，2.4.21 最低为 2.0。优先使用当前编译器的稳定版本。API 级别不得高于语言级别。KSP 与编译器插件按包声明的版本校验，KLIB 还需满足 ABI 要求。
 - 缓存缺失或校验失败时，核对 `KJS_CACHE` 后用同一缓存联网执行 `kjs setup`。镜像拒绝认证时检查包管理器的 `@evil-kt` 作用域和读取权限。不要把认证信息贴入日志。恢复后执行 `kjs compile`，IDEA 中执行 `Tools → Sync kjs Project`。
 
