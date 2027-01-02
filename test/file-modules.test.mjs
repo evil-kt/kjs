@@ -141,6 +141,7 @@ test("source imports enforce environment ownership while leaving Vite asset quer
   const resolve=resolver()
   await assert.rejects(resolve("src/A.kt"),/Ambiguous Kotlin import.*web, alternate/)
   await assert.rejects(resolve("src/ignored/A.kt"),/outside the configured source sets/)
+  await assert.rejects(resolve("virtual:kjs-source/Unknown.kt"),/outside the configured source sets: virtual:kjs-source\/Unknown\.kt/)
   await assert.rejects(resolver({env:"web"})("src/A.kt"),/require per-file ESM output in web/)
   assert.equal(await resolve("src/A.kt?raw"),undefined)
 })

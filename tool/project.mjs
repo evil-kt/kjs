@@ -4,6 +4,8 @@ import { globSync } from "tinyglobby"
 import picomatch from "picomatch"
 import { typeContext, lockInputs } from "./typescript.mjs"
 import { discoverImports } from "./imports.mjs"
+import { bindingPlugins } from "./bindings.mjs"
+import { kotlinInputs } from "./virtual-sources.mjs"
 import { validateVersions, versions } from "../lib/toolchain.js"
 import { resolveKotlinPackages, uniqueLibraries } from "../lib/packages.js"
 import { resolveStdlib,verifyRuntimeGraph } from "./stdlib.mjs"
@@ -309,8 +311,11 @@ export function sources(p, { allowEmpty = false } = {}) {
 
 // Keep discovery out of setup, file watchers and diagnostics. In particular,
 // a broken import must not prevent the dev server from starting or recovering.
-export function importSources(p, options) {
-  const files = sources(p, options)
-  discoverImports(p,files.kotlin,files.scripts,options)
+export function importSources(p, options = {}) {
+  const files = sources(p, {allowEmpty:true})
+  const plugins = bindingPlugins(p)
+  files.kotlin = kotlinInputs(p, files.kotlin, plugins, options.idea)
+  if (!files.kotlin.length && !options.allowEmpty) throw Error("No Kotlin sources for " + p.name + " matching " + p.include.join(", "))
+  discoverImports(p,files.kotlin,files.scripts,options,plugins)
   return files
 }

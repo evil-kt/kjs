@@ -215,10 +215,28 @@ export interface EditorPlugin {
     invoke(owner:string, method:string, data:Record<string,unknown>):Promise<unknown>
   }):EditorResult|Promise<EditorResult>
 }
+/** One generated unit per host. Offsets count UTF-16 units in LF-normalized text. */
+export interface VirtualKotlinSource {
+  /** Stable, unique Kotlin basename within this environment. */
+  file: string
+  kotlin: string
+  /** Ordered, non-overlapping generated spans copied from the host. */
+  mappings?: readonly {generated:number, original:number, length:number}[]
+}
+export interface VirtualKotlinProvider {
+  version: 1
+  extensions: readonly string[]
+  compile(input:{file:string,relativePath:string,text:string,root:string,environment:string}):
+    VirtualKotlinSource | undefined
+  /** Ignore only artifacts from an older version of this provider, without deleting them. */
+  isLegacySource?(input:{file:string,relativePath:string}): boolean
+}
+
 /** Synchronous binding hooks. Only editor.project can be asynchronous. */
 export interface BindingPlugin {
   name: string
   editor?:EditorPlugin
+  virtualKotlin?:VirtualKotlinProvider
   resolveId?(request: {specifier:string,root:string,roots:readonly string[],environment:string,resolved?:string}):
     string | {file:string, runtime?: `virtual:${string}`} | undefined
   load?(ctx: BindingContext): {exports: Record<string, Pick<TsSymbol,"valueType"|"metadata">>}

@@ -9,6 +9,7 @@ import ts from "typescript"
 import { compilerClasspath, compilerFlags, hmrProperties, javaArgs, jsBackend, jsBackendProperties } from "../lib/kotlin.js"
 import { provision, provisionLibraries } from "../lib/toolchain.js"
 import { projectApi } from "./api.mjs"
+import { kotlinText, mapVirtualError, materializeVirtualSources } from "./virtual-sources.mjs"
 import { checkTS, compileEnvironment, dependencyProject, fingerprint, exportSources, prepareInputs, publish } from "./compile.mjs"
 import { pluginDir } from "./compiler.mjs"
 import { publicModule } from "./declarations.mjs"
@@ -23,7 +24,7 @@ import { KspSession } from "./ksp.mjs"
 
 const read = file => readFileSync(file, "utf8")
 const decode = data => Buffer.from(data, "base64").toString()
-const snapshot = kotlin => new Map(kotlin.map(f => [f, read(f).replace(/\r\n?/g, "\n")]))
+const snapshot = (p,kotlin) => new Map(kotlin.map(f => [f, kotlinText(p,f).replace(/\r\n?/g, "\n")]))
 const ms = start => Math.round(performance.now() - start)
 function memberImpact(data, modules, output) {
   if (!data || !modules) return
@@ -493,7 +494,7 @@ export function developmentCompiler(root, env, watch) {
         graph: p.perFile ? { components: {} } : undefined,
         warmKey: hostKey(), stats: { mode: "snapshot", files: [], total: ms(start) } }
     }
-    const input = snapshot(kotlin)
+    const input = snapshot(p,kotlin)
     const tree = s && JSON.stringify(kotlin) !== JSON.stringify(s.kotlin)
     if (s && (force || shared !== s.shared || (tree && !p.perFile))) {
       if (!force) return replace(s,timestamp,startupCache)
@@ -517,6 +518,7 @@ export function developmentCompiler(root, env, watch) {
     if (s?.key === key && !s.held && outputsIntact()) return { changed: false, js: p.js, types: p.types }
     if (s?.unknownProcessor && !s.processing?.stats.isolating) return replace(s,timestamp,startupCache)
     try {
+      materializeVirtualSources(p)
       if (!s) {
         mkdirSync(p.cache, { recursive: true })
         s = state = { p, quickHost, kotlin, scripts, scriptsHash, shared, api, work: mkdtempSync(join(p.cache, "ic-")) }
@@ -603,7 +605,7 @@ export function developmentCompiler(root, env, watch) {
       // A normal diagnostic can be fixed in the same JVM. Never reuse a
       // partially initialized compiler or a crashed linker.
       if (warmKey || !s?.compiled || s.processing || !error.diagnostic) await close()
-      throw error
+      throw mapVirtualError(p,error)
     }
   }
   return { build, async close() {

@@ -117,7 +117,7 @@ export function projectApi(p, previous, { idea = false, watch } = {}) {
       trackTypes:!idea && p.hmr && p.perFile && !p.imports.plugins.length,
       context: tsContext, globals: p.globals, suffix: p.multi ? "/" + p.name : "", sidecar: p.sidecar,
       previous:p.imports.plugins.length ? undefined : previous, modules, idea, watch, plugins:p.imports.plugins,
-      kotlin:p.imports.kotlin, usedGlobals:p.imports.globals, owner:(p.manifestData.name ?? "")+"/"+p.module, projection:p.tools.projection })
+      kotlin:p.imports.kotlin, virtual:p.virtualSources, usedGlobals:p.imports.globals, owner:(p.manifestData.name ?? "")+"/"+p.module, projection:p.tools.projection })
   try { return bindModules(p,api,idea) }
   finally { watch?.(api.inputs) } // includes plugin watchFile inputs, even on failure
 }
@@ -169,7 +169,7 @@ function cycleHeader(text,path,boundary,files,aliases,refs,locations) {
   return text
 }
 
-export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals, vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], plugins = [], idea = false, owner = "", projection = true, watch, trackTypes=false } = {}) {
+export function generate(source, packages = {}, { kotlin:ktFiles=[], virtual, usedGlobals, vite = false, empty = false, context, globals = [], suffix = "", sidecar, previous, modules = [], plugins = [], idea = false, owner = "", projection = true, watch, trackTypes=false } = {}) {
   if (!ts.version.startsWith("6.")) throw new Error("Expected TypeScript 6")
   const base = dirname(source)
   source=normalize(source)
@@ -195,7 +195,7 @@ export function generate(source, packages = {}, { kotlin:ktFiles=[], usedGlobals
   const localFiles = new Set()
   const mappings = idea ? new Map() : undefined
   let classes
-  const classNames=()=>classes ??= kotlinClasses(ktFiles)
+  const classNames=()=>classes ??= kotlinClasses(ktFiles,virtual)
   const aliases={}, refs=[], staged=new Map()
   const namespaces = Object.fromEntries(Object.entries(packages).map(([name,entry])=>[name,{...entry}]))
   for (const entry of modules) {

@@ -51,10 +51,10 @@ function header(text, declarations=false) {
 
 // Candidate classifier names only. The real FIR symbol and the linked TS
 // declaration are both required before a cycle can be published.
-export function kotlinClasses(files) {
+export function kotlinClasses(files, virtual) {
   const classes=[]
   for (const file of files) {
-    const source=readFileSync(file,"utf8")
+    const source=virtual?.get(file)?.kotlin ?? readFileSync(file,"utf8")
     const tokens=header(source,true)
     const name=i=>tokens[i]?.word.replace(/^`|`$/g,"")
     const pkg=[]
@@ -239,15 +239,14 @@ function resolveImport(p, parts, site, declared, plugins) {
   return entry
 }
 
-export function discoverImports(p, kotlin, scripts, { additions, idea } = {}) {
-  const plugins = bindingPlugins(p)
+export function discoverImports(p, kotlin, scripts, { additions, idea } = {}, plugins = bindingPlugins(p)) {
   const advice = new Map()
   const declared = dependencies(p.manifestData)
   const modules = new Map(), globals=new Set()
   for (const file of kotlin) {
     // The editor may request additional declarations before saving. Never
     // feed its working copy into KSP or the CLI's on-disk source graph.
-    const sites = kotlinImports(readFileSync(file,"utf8"),file,globals)
+    const sites = kotlinImports(p.virtualSources?.get(file)?.kotlin ?? readFileSync(file,"utf8"),file,globals)
     if (additions?.has(file)) sites.push(...kotlinImports(additions.get(file),file,globals))
     for (const site of sites) {
       const {parts,name} = site
