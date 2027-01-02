@@ -1,5 +1,5 @@
 <idea-plugin>
-    <id>dev.kjs.query</id>
+    <id>com.evil-kt.kjs.idea</id>
     <name>kjs Kotlin/JS</name>
     <vendor>kjs</vendor>
     <version>0.0.8</version>
@@ -9,6 +9,8 @@
     <depends>com.intellij.java</depends>
     <depends>org.jetbrains.kotlin</depends>
     <depends optional="true" config-file="kjs-typescript.xml">JavaScript</depends>
+    <incompatible-with>dev.kjs.query</incompatible-with>
+    <incompatible-with>com.evil-kt.kjs.webstorm</incompatible-with>
     <extensions defaultExtensionNs="com.intellij">
         <gotoDeclarationHandler implementation="dev.kjs.query.EmbeddedKotlinNavigation" order="first"/>
         <multiHostInjector order="first" implementation="dev.kjs.query.EmbeddedKotlinInjector"/>

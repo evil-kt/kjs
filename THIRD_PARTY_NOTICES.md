@@ -6,6 +6,10 @@ The kjs source is distributed under the [Apache License 2.0](LICENSE). Bundled c
 
 The CLI and IntelliJ plugin include classes compiled from selected [KMR](https://github.com/evil-kt/kmr) sources under the Apache License 2.0. The kjs source tree preserves the original license and the selected source digest under `vendor/kmr/`. Only the CLI editor import uses KMR's version-specific K2 bridge.
 
+## WebStorm plugin
+
+The WebStorm plugin includes selected Kotlin 2.5.0 compiler classes and editor code from JetBrains Kotlin and IntelliJ Community, adapted by KSharp. The [source inventory](experiments/webstorm/vendor/kotlin/README.md) identifies the upstream revisions. The plugin bundles the [Apache 2.0 license](experiments/webstorm/vendor/kotlin/licenses/Apache-2.0.txt) and [notices](experiments/webstorm/vendor/kotlin/licenses/NOTICE.txt) in `fir.jar`.
+
 ## Example packages
 
 The [KVUE example package](examples/kvue-vite/vendor) contains unmodified Maven artifacts. The [artifact lock](packages/kvue/artifacts.lock.json) records their versions and SHA-256 digests. The [packaging script](packages/kvue/pack.mjs) verifies each file.

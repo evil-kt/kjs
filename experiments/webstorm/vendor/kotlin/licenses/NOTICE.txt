@@ -1,0 +1,43 @@
+kjs for Vue (WebStorm preview)
+
+This distribution contains selected Kotlin frontend and editor sources
+adapted by KSharp and compiled by kjs against the WebStorm SDK. It includes
+the reachable Kotlin 2.5.0 classes from kotlin-analysis-api-surface and
+kotlin-analysis-api-implementation. The build tools and the Rider bridge
+are not included in the plugin.
+
+Source provenance and modifications:
+https://github.com/IceCream-QAQ/KSharp/tree/e68cda80b67c107350fb325223bf778516fd3996/KSharp
+https://github.com/evil-kt/kjs/tree/master/experiments/webstorm/vendor/kotlin
+
+Original KSharp notice
+----------------------
+KSharp for Rider
+
+This package contains selected Kotlin compiler 2.5.0 classes.
+Copyright 2010-2026 JetBrains s.r.o. and Kotlin Programming Language contributors.
+Licensed under the Apache License, Version 2.0.
+
+Modified for a CLR-only Rider frontend. Kotlin PSI uses Rider's language
+interfaces without Java file facades or Java debugger hooks. FIR uses a
+dedicated metadata session and the common checker / PSI pipeline.
+Source inputs and exact modifications are recorded by the accompanying
+KSharp build scripts. Original license headers are retained there.
+
+   =========================================================================
+   ==  NOTICE file corresponding to the section 4 d of                    ==
+   ==  the Apache License, Version 2.0,                                   ==
+   ==  in this case for the Kotlin Compiler distribution.                 ==
+   =========================================================================
+
+   Kotlin Compiler
+   Copyright 2010-2024 JetBrains s.r.o and respective authors and developers
+This software includes code from IntelliJ IDEA
+Copyright (C) JetBrains s.r.o.
+https://www.jetbrains.com/idea/
+
+KSharp includes selected, modified editor sources from JetBrains/intellij-community
+idea/262.10968.63 and Kotlin sources from JetBrains/kotlin. The adapted sources
+use Kotlin 2.5 PSI on Rider. See tools/editor.py and the upstream editor manifest.
+KSharp adapters load the user's separately installed DotKt.Toolchain package.
+No DotKt compiler, runtime or SDK assembly is included in this distribution.

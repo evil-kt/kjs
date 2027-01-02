@@ -4,6 +4,8 @@ import { dirname } from "node:path"
 import { unzipSync } from "fflate"
 import { checkKmrModel } from "../tool/kmr.mjs"
 
+const pluginId = "com.evil-kt.kjs.idea"
+
 // Validate the actual distribution rather than the build directory.
 export function verifyPlugin(archive, version, {requireJavaScript=false,kmrSource}={}) {
   const entries=unzipSync(archive)
@@ -13,7 +15,8 @@ export function verifyPlugin(archive, version, {requireJavaScript=false,kmrSourc
   checkKmrModel(files,kmrSource)
   assert.ok(!Object.keys(files).some(path=>path.startsWith("dev/evilkt/kmr/k2/")),"KMR compiler bridge in IDEA")
   const xml=Buffer.from(files["META-INF/plugin.xml"]).toString("utf8")
-  assert.ok(xml.includes("<id>dev.kjs.query</id>") && xml.includes("<version>"+version+"</version>"))
+  assert.ok(xml.includes("<id>"+pluginId+"</id>"), "Unexpected IDEA plugin ID")
+  assert.ok(xml.includes("<version>"+version+"</version>"), "IDEA plugin version mismatch")
   assert.doesNotMatch(xml,/appStarter|kjsImportTest/)
   assert.ok(!Object.keys(files).some(path=>path.startsWith("org/jetbrains/kotlin/") || path.includes("ShelfStarter")))
   const required=["PackageActivity","ProjectSync","ProjectRegistrar","EditorBridge"]
@@ -37,7 +40,7 @@ export function installPlugin(zip, jar, version) {
   writeFileSync(jar,bytes)
   return `<idea-plugin>
     <id>dev.kjs.installed.tests</id><name>kjs installed tests</name><version>1</version>
-    <depends>dev.kjs.query</depends>
+    <depends>${pluginId}</depends>
     <depends>com.intellij.java</depends>
     <depends>org.jetbrains.kotlin</depends>
     <extensions defaultExtensionNs="com.intellij">

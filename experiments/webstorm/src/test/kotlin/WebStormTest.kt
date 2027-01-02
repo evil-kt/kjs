@@ -38,6 +38,7 @@ class WebStormTest : CodeInsightFixtureTestCase<EmptyModuleFixtureBuilder<*>>() 
     fun testKotlinAndVue() {
         val build = ApplicationInfo.getInstance().build
         assertEquals("WS", build.productCode)
+        assertNotNull(PluginManagerCore.getPlugin(PluginId.getId("com.evil-kt.kjs.webstorm")))
         for (id in listOf("org.jetbrains.kotlin", "com.intellij.java", "dev.dotktr")) {
             assertNull(PluginManagerCore.getPlugin(PluginId.getId(id)))
         }

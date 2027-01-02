@@ -30,7 +30,7 @@ private fun atLeast(version:String, minimum:String):Boolean {
 internal data class IdeaHost(val version:String, val features:Set<String>) {
     companion object {
         fun installed(project:Project):IdeaHost {
-            val plugin=checkNotNull(PluginManagerCore.getPlugin(PluginId.getId("dev.kjs.query")))
+            val plugin=checkNotNull(PluginManagerCore.getPlugin(PluginId.getId("com.evil-kt.kjs.idea")))
             return IdeaHost(checkNotNull(plugin.version), buildSet {
                 add(LANGUAGE_FEATURE)
                 add(RENAME_FEATURE)

@@ -286,7 +286,7 @@ IDEA 保留原生编辑体验。TS 7 / ts-go、Volar 等提供者按能力接入
 
 先让前端开发者在 WebStorm 里打开含 `kotlin.json` 的 Vue 工程，在 `<script setup lang="kotlin">` 中声明 `User`，再从模板的 `{{ user. }}` 补全属性并跳回脚本中的声明。[IDE-12](TODO.md#插件与宿主) 以可安装的插件 ZIP 和真实编辑操作验收。
 
-[现有 IDEA 插件](idea/resources/META-INF/plugin.xml)依赖 Java 和官方 Kotlin 插件。WebStorm 2026.3 自带 [Vue 支持](https://www.jetbrains.com/help/webstorm/vue-js.html)，但未捆绑这两个依赖。[WebStorm 实验](experiments/webstorm/README.md)复用 KSharp 的独立 Kotlin PSI 和同进程 FIR，在 IDE 中读取 Kotlin/JS KLIB 元数据。用户在受信工程启用预览后，项目的 npm 适配器在 Node 中提取脚本和模板区间。分析结果按文档版本和 UTF-16 区间映射回原文。
+[现有 IDEA 插件](idea/resources/META-INF/plugin.xml)依赖 Java 和官方 Kotlin 插件。WebStorm 2026.3 自带 [Vue 支持](https://www.jetbrains.com/help/webstorm/vue-js.html)，但未捆绑这两个依赖。[WebStorm 预览版](experiments/webstorm/README.md)从[仓内源码](experiments/webstorm/vendor/kotlin/README.md)构建独立 Kotlin PSI 和同进程 FIR，在 IDE 中读取 Kotlin/JS KLIB 元数据。受信工程根据 Vue 脚本语言自动启用分析，项目的 npm 适配器在 Node 中提取脚本和模板区间。分析结果按文档版本和 UTF-16 区间映射回原文。
 
 平台测试已覆盖单文件补全、诊断、跳转和撤销。下一步用完整 kjs 前端对照 npm 类型和跨文件引用，再决定哪些语义需要独立 JVM。首版无需等待完整 LSP 或 JS/Wasm 语言服务。Kotlin PSI 的归属遵循[宿主与适配](docs/evil-kt-core.md#宿主与适配)。
 

@@ -22,7 +22,11 @@ internal fun jsDeclarations(root: File, source: File, signatures: List<String>):
 private fun runNode(root: File, file: File, resource: String, text: String): String {
     val script = checkNotNull(Model::class.java.getResource(resource)).readText()
     val node = System.getenv("KJS_NODE")?.takeIf { it.isNotBlank() }
-        ?: PathEnvironmentVariableUtil.findFirst("node")?.toString()
+        ?: PathEnvironmentVariableUtil.getPathVariableValue()?.let { path ->
+            val executable = if (File.separatorChar == '\\') "node.exe" else "node"
+            PathEnvironmentVariableUtil.getPathDirs(path).asSequence()
+                .map { File(it, executable) }.firstOrNull { it.isAbsolute && it.isFile && it.canExecute() }?.path
+        }
         ?: error("Set KJS_NODE to a local Node.js 22.14+ executable")
     val cmd = GeneralCommandLine(node, "--input-type=module", "-e", script, file.absolutePath)
         .withCharset(Charsets.UTF_8).withWorkDirectory(root)

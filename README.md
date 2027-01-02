@@ -10,6 +10,8 @@ Kotlin 2.5.0 的 ESM 工程默认按源文件生成 JS。Kotlin 和 JS 统一引
 
 从 0.0.4 起，CLI、Vite 和标准库制包使用[原版 Kotlin 编译器](docs/stock-compiler.md)。IDEA 2026.3（263 系列）可[从磁盘安装独立插件](idea/README.md#安装和使用)，直接打开包含 `package.json` 和 `kotlin.json` 的工程目录。从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 下载插件 ZIP 和 SHA-256 校验文件。CLI 与插件同版发布，已兼容的插件可继续使用。项目从 0.0.4 升至 0.0.5 时需要先升级一次插件以支持协议 2。也可运行 `npm run pack:idea:installed` 在本地生成插件和配套的 KVUE 书架。
 
+WebStorm 2026.3 可使用 [kjs for Vue 预览版](experiments/webstorm/README.md)。从提供该插件的 Release 选择 `kjs-webstorm-<版本>.zip`。IDEA 用户请选择 `kjs-idea-<版本>.zip`。
+
 ## 从 npm 安装
 
 ```sh

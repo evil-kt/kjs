@@ -27,6 +27,10 @@ function archive(edit=()=>{}) {
 
 test("the release plugin matches the CLI and contains JavaScript support",()=>{
   assert.ok(verifyPlugin(archive(),version,release).length)
+  const oldId=archive(files=>{
+    files["META-INF/plugin.xml"]=strToU8(xml.toString().replace("<id>com.evil-kt.kjs.idea</id>","<id>dev.kjs.query</id>"))
+  })
+  assert.throws(()=>verifyPlugin(oldId,version,release),/Unexpected IDEA plugin ID/)
   assert.throws(()=>verifyPlugin(archive(),version+"-wrong",release))
   const noJavaScript=archive(files=>delete files["META-INF/kjs-typescript.xml"])
   assert.throws(()=>verifyPlugin(noJavaScript,version,release),/JavaScript/)

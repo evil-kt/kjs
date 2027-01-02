@@ -1,19 +1,22 @@
 <idea-plugin>
-    <id>dev.kjs.webstorm</id>
-    <name>kjs for WebStorm (local preview)</name>
+    <id>com.evil-kt.kjs.webstorm</id>
+    <name>kjs for Vue (Preview)</name>
     <vendor>kjs</vendor>
-    <description>Local Kotlin syntax and editor experiment using the standalone KSharp PSI library.</description>
+    <description>Kotlin editing and Vue single-file component support for kjs projects in WebStorm. Preview build with an integrated Kotlin frontend.</description>
     <idea-version since-build="263" until-build="263.*"/>
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.modules.lang</depends>
-    <depends>com.intellij.modules.xml</depends>
+    <depends>com.intellij.xml</depends>
     <depends>JavaScript</depends>
     <depends>org.jetbrains.plugins.vue</depends>
     <incompatible-with>org.jetbrains.kotlin</incompatible-with>
     <incompatible-with>org.jetbrains.kotlin.basic</incompatible-with>
     <incompatible-with>dev.dotktr</incompatible-with>
     <incompatible-with>dev.evilkt.kotlin</incompatible-with>
+    <incompatible-with>com.evil-kt.kjs.idea</incompatible-with>
     <incompatible-with>dev.kjs.query</incompatible-with>
+    <incompatible-with>dev.kjs.vue</incompatible-with>
+    <incompatible-with>dev.kjs.webstorm</incompatible-with>
     <extensions defaultExtensionNs="com.intellij">
         <postStartupActivity implementation="dev.kjs.webstorm.VueStartup"/>
         <fileType name="Kotlin" language="kotlin" implementationClass="org.jetbrains.kotlin.idea.KotlinFileType" fieldName="INSTANCE" extensions="kt"/>

@@ -4,6 +4,8 @@
 
 使用 IntelliJ IDEA 2026.3（263 系列）及自带的 Kotlin、Java 插件。TypeScript 编辑体验和项目 Node 解释器选择需要启用 JavaScript 插件。要求本地 Node.js 22.14+。
 
+插件 ID 为 `com.evil-kt.kjs.idea`。如果已安装旧 ID `dev.kjs.query` 的版本，先卸载旧版再从磁盘安装新 ZIP。IDE 会把两个 ID 识别为不同的插件。
+
 1. 从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 下载 ZIP 和同名的 `.sha256` 校验文件。在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `kjs-idea-0.0.8.zip`，按提示重启。开发者可以在仓库中运行 `npm run build:idea` 生成 ZIP。
 2. 在工程安装依赖。示例可执行 `npm ci`，若跳过安装脚本或没有工具链缓存，再执行 `npm run setup`。
 3. **File → Open** 直接选择包含 `package.json` 和 `kotlin.json` 的目录。仅信任你认可的工程。无需启动 Vite、Gradle 或 `kjs idea`。
