@@ -2,8 +2,8 @@ import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { createInterface } from "node:readline"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { join, delimiter, resolve } from "node:path"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { join, delimiter, dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { compilePlugin } from "../lib/kotlin.js"
 import { provision } from "../lib/toolchain.js"
@@ -83,6 +83,16 @@ export async function buildKlibs({ root, modules, targets, java, runtime = "auto
   }
   targets.forEach(id => visit(id))
   mkdirSync(root, { recursive: true })
+  // 按缓存所在卷的实际大小写规则判定冲突，在任何任务写入 KLIB 前完成检查。
+  const owners = new Map()
+  for (const {name, output} of plans.values()) {
+    const dir = dirname(output)
+    mkdirSync(dir, { recursive: true })
+    const {dev, ino} = statSync(dir, { bigint: true })
+    const id = dev + ":" + ino
+    if (owners.has(id)) throw Error("模块输出目录冲突 " + owners.get(id) + " / " + name)
+    owners.set(id, name)
+  }
   const tools = await provision({ java, runtime, platforms: ["kotlin", "dom"], projection: false })
   if (tools.kotlinVersion !== "2.5.0") throw Error("需要 Kotlin 2.5.0")
   const identity = key([tools.java, tools.stdlibAbi, ...[import.meta.filename, ...driver, ...tools.compiler, tools.stdlib, ...tools.libraries].map(digest)])
@@ -104,8 +114,6 @@ export async function buildKlibs({ root, modules, targets, java, runtime = "auto
       console.log("[kjs] " + name + " KLIB cache hit")
       return
     }
-    const dir = join(root, "modules", name, "current")
-    mkdirSync(dir, { recursive: true })
     const staging = mkdtempSync(join(root,"klib-"))
     try {
       const proc = idle.pop() ?? worker(tools, await (prepared ??= prepareWorker(root, tools, identity)), Math.floor(processors/workers))

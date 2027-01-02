@@ -1,5 +1,5 @@
 import { buildKlibs } from "../tool/klib-graph.mjs"
-import { mkdtempSync,readFileSync,writeFileSync,rmSync,mkdirSync } from "node:fs"
+import { existsSync,mkdtempSync,readFileSync,writeFileSync,rmSync,mkdirSync } from "node:fs"
 import { join,resolve } from "node:path"
 import assert from "node:assert/strict"
 import test from "node:test"
@@ -36,6 +36,30 @@ test("复用编译器时保留跨模块接口、内联、常量和默认参数�
   put("invalid Kotlin")
   await assert.rejects(build,/error/i)
   assert.deepEqual(readFileSync(target),before)
+})
+
+test("按实际文件系统检查仅大小写不同的模块，冲突时保留原产物", async t=>{
+  const base=resolve(".kjs")
+  mkdirSync(base,{recursive:true})
+  const root=mkdtempSync(join(base,"case-test-"))
+  t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:3}))
+  const modules=["Core","core"].map((name,i)=>{
+    const file=join(root,"Source"+i+".kt")
+    writeFileSync(file,"fun value"+i+"(): Int = "+i)
+    return {name,files:[file]}
+  })
+  const output=name=>join(root,"modules",name,"current",name+".klib")
+  mkdirSync(join(root,"modules","Core","current"),{recursive:true})
+  writeFileSync(output("Core"),"previous")
+  const build=()=>buildKlibs({root,modules,targets:["Core","core"]})
+  if (existsSync(output("core"))) {
+    await assert.rejects(build,/目录冲突.*Core.*core/)
+    assert.equal(readFileSync(output("Core"),"utf8"),"previous")
+  } else {
+    const states=await build()
+    assert.notEqual(states.get("Core").hash,states.get("core").hash)
+    assert.deepEqual(await build(),states)
+  }
 })
 
 test("不允许循环依赖、重复模块和依赖编译插件的环境使用纯模块入口", async () => {
