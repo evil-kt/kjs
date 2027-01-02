@@ -11,6 +11,15 @@ import { runtimeDir, runtimePackage } from "../lib/runtime-packages.js"
 import { sourceTracker } from "../tool/live-modules.mjs"
 import { splitStdlib, verifyImports } from "../tool/stdlib.mjs"
 
+test("标准库内容摘要的输入在分支切换后仍须使用 LF", () => {
+  const repo = join(import.meta.dirname, "..")
+  const dir = join(repo, "compiler/stdlib")
+  const files = fs.readdirSync(dir).filter(name => name.endsWith(".kt") || name === "sources.json")
+  for (const file of [...files.map(name => join(dir, name)), join(repo, "toolchain.lock.json")]) {
+    assert.ok(!fs.readFileSync(file).includes("\r\n"), file + " 含有 CRLF，请按 .gitattributes 重新检出为 LF")
+  }
+})
+
 // Windows 可以在同一个时钟刻度内完成多次等长写入。固定一次 stat 结果，
 // 让测试无需依赖机器负载、磁盘速度或人为延迟。
 function fixture(t) {
