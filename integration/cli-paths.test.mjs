@@ -42,12 +42,12 @@ test("本机编码拒绝不可表示的字符和会变成路径分隔符的 MS93
   writeFileSync(probe,[
     'class Probe { public static void main(String[] args) throws Exception {',
     '  System.setProperty("native.encoding", args[0]);',
-    '  ArgEncoding.main(new String[] { "out.bin" });',
+    '  ArgEncoding.main(new String[0]);',
     '} }'
   ].join("\n"))
   execFileSync(jdk("javac"),["-d",root,resolve(import.meta.dirname,"../compiler/cli/ArgEncoding.java"),probe])
-  const encode=(charset,input)=>spawnSync(java,["-cp",root,"Probe",charset],{cwd:root,input,encoding:"utf8"})
   const output=join(root,"out.bin")
+  const encode=(charset,input)=>spawnSync(java,["-cp",root,"Probe",charset],{cwd:root,input:output+"\0"+input,encoding:"utf8"})
   const path="C:\\src\\a\\b.kt"
   const ok=encode("MS932",path)
   assert.equal(ok.status,0,ok.stderr)
@@ -71,6 +71,37 @@ test("编码失败会清理临时文件并保留已有参数文件", t=>{
   assert.throws(()=>writeJavaArgFile(root,["路径"],missing),{code:"ENOENT"})
   assert.deepEqual(readdirSync(root),["java.args"])
   assert.equal(readFileSync(file,"ascii"),'"-version"\n')
+})
+
+function encoderProject(t) {
+  const root=mkdtempSync(join(tmpdir(),"kjs encoder options "))
+  t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:3}))
+  // 工作目录用相对路径，包含本机代码页未必能表示的字符。只给子进程设置 JVM 选项。
+  const work="参数 📁"
+  mkdirSync(join(root,work))
+  const script=`
+    import {writeJavaArgFile} from ${JSON.stringify(new URL("../lib/kotlin.js",import.meta.url).href)}
+    writeJavaArgFile(process.argv[1],["§",...Array(350).fill("x".repeat(100)),"end"],process.argv[2])
+  `
+  function encode(options) {
+    const result=spawnSync(process.execPath,["--input-type=module","-e",script,work,java],{
+      cwd:root,env:{...process.env,...options},windowsHide:true,encoding:"utf8"
+    })
+    assert.ifError(result.error)
+    assert.equal(result.status,0,result.stderr)
+    assert.deepEqual(readdirSync(join(root,work)),["java.args"])
+    assert.ok(readFileSync(join(root,work,"java.args"),"latin1").endsWith('"end"\n'))
+  }
+  return {root,encode}
+}
+
+test("覆盖 user.dir 不会把编码结果写到私有工作目录之外", t=>{
+  const {root,encode}=encoderProject(t)
+  const other=join(root,"other dir")
+  mkdirSync(other)
+  encode({JAVA_TOOL_OPTIONS:'-Duser.dir="'+other+'"'})
+  assert.deepEqual(readdirSync(other),[])
+  assert.equal(existsSync(join(root,"encoded.bin")),false)
 })
 
 test("辅助 JVM 的 GC 日志不会写入参数文件，非 ASCII 参数能完整回显", t=>{

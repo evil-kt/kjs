@@ -2,7 +2,7 @@ import { execFile, execFileSync, spawnSync } from "node:child_process"
 import { promisify } from "node:util"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { delimiter, join } from "node:path"
+import { delimiter, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { cacheRoot, provision, versions, type Toolchain } from "./toolchain.js"
 import { inspectLibrary, requireRuntime } from "./packages.js"
@@ -24,14 +24,15 @@ export function writeJavaArgFile(work: string, args: string[], java: string): st
     // Node 写入 UTF-8 前会替换孤立的代理项，不能等到 JVM 端才检查。
     if (args.some(arg=>/[\uD800-\uDFFF]/u.test(arg))) throw Error("Invalid Unicode in Java argument")
     const encoder=fileURLToPath(new URL("../compiler/cli/ArgEncoding.java",import.meta.url))
-    // JVM 日志可能写入 stdout。用独立目录和 ASCII 文件名传递原始字节。
+    // 通过 UTF-8 标准输入传递绝对路径，避开启动器的本机编码和 JVM 的 user.dir。
     const dir=mkdtempSync(join(work,"arg-"))
     try {
-      execFileSync(java,[encoder,"encoded.bin"],{
-        cwd:dir,input:args.join("\0"),stdio:["pipe","ignore","pipe"],windowsHide:true
+      const output=resolve(dir,"encoded.bin")
+      execFileSync(java,[encoder],{
+        cwd:dir,input:output+"\0"+args.join("\0"),stdio:["pipe","ignore","pipe"],windowsHide:true
       })
       // 启动器按字节解析转义，双字节字符中的 0x5c 也要转义。
-      args=readFileSync(join(dir,"encoded.bin"),"latin1").split("\0")
+      args=readFileSync(output,"latin1").split("\0")
     } finally { rmSync(dir,{recursive:true,force:true,maxRetries:3}) }
   }
   const escaped=args.map(arg=>'"'+arg.replaceAll("\\","\\\\").replaceAll('"','\\"')
