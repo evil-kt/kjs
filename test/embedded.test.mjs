@@ -60,3 +60,28 @@ test("invalid source ranges and duplicate claims fail before injection",()=>{
   }
   assert.equal(embeddedSources(project,[{name:"plain"}]),undefined)
 })
+
+test("analysis may start in a later region without reordering physical ranges",()=>{
+  const file="Embedded.note"
+  const regions=[{start:0,end:1},{start:2,end:3}]
+  const evaluate=analysisStart=>embeddedProjection({project:()=>({regions,analysisStart})},file,"x y")
+  assert.equal(evaluate(undefined).analysisStart,0)
+  assert.equal(evaluate(1).analysisStart,1)
+  assert.deepEqual(evaluate(1).regions.map(p=>p.start),[0,2])
+  for (const index of [-1,0.5,2,"1"]) assert.throws(()=>evaluate(index),/analysis start/)
+})
+
+test("editor replies carry draft imports and analysis order, including removal",()=>{
+  const bus=new EventEmitter(), replies=[]
+  const file="src/Example.note", module="app"
+  const adapter={project:({text})=>({
+    imports:text.includes("new")?["import npm.example.newField as field"]:[],
+    regions:[{start:0,end:1},{start:2,end:3}],analysisStart:1
+  })}
+  const channel=embeddedChannel(bus,r=>replies.push(r),new Map([[module,{owned:new Map([[file,adapter]])}]]))
+  for (const [revision,text] of ["old","new","old"].entries())
+    bus.emit("line",JSON.stringify({event:"embedded",file,module,text,revision}))
+  assert.deepEqual(replies.map(r=>r.imports),[[],["import npm.example.newField as field"],[]])
+  assert.ok(replies.every(r=>r.analysisStart===1))
+  channel.close()
+})

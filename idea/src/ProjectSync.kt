@@ -230,6 +230,10 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     }
                 })
             EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
+                override fun beforeDocumentChange(event: DocumentEvent) {
+                    val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
+                    embedded.beforeEdit(file.path,event)
+                }
                 override fun documentChanged(event: DocumentEvent) {
                     val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
                     references.edited(file.path)
@@ -272,7 +276,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
     // already resolve against K2's live document. A save replaces the model
     // with the exact on-disk set. No editor contents go to the Vite process.
     private suspend fun additions(): Map<String,String> {
-        val inputs = bindingInputs
+        val inputs = bindingInputs.filterNotTo(mutableSetOf(),embedded::owns)
         val files = (models.flatMap { it.kotlinFiles } + inputs.map(::File)).associateBy { it.path }
         val buffers = readAction {
             val manager = FileDocumentManager.getInstance()
@@ -281,7 +285,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                 file to doc.immutableCharSequence.toString()
             }
         }
-        val result = mutableMapOf<String,String>()
+        val result = embedded.additions().toMutableMap()
         for ((file,text) in buffers) {
             if (!file.isFile || file.path !in inputs && "import" !in text) continue
             val saved = file.readText().replace("\r\n","\n")
@@ -594,7 +598,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                             "referencesReady" -> references.start(child)
                             "references" -> references.accept(child,event)
                             "editor" -> projections.accept(child,event)
-                            "embedded" -> embedded.accept(child,event)
+                            "embedded" -> embedded.accept(child,event) { schedule(root,180,editorOnly=true) }
                             "navigate" -> {
                                 try { navigate(child,event) }
                                 catch (e: CancellationException) { throw e }
@@ -624,7 +628,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         }
                     }
                 } finally {
-                    if (process === child && !project.isDisposed) {
+                    if (isActive && process === child && !project.isDisposed) {
                         references.disconnected(child,"kjs reference service stopped. Use Tools → Sync kjs Project.")
                         live.disconnected(child)
                         hints = emptyMap()

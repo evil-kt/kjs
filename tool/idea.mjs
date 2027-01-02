@@ -128,7 +128,7 @@ export async function openIdeaProject(root, send, additions, messages) {
       const reverse = ["library","application"].includes(p.kind) && p.tools.compilerOptions.generateDts &&
         [...new Set([...scripts,...candidates])].some(f => /virtual:kotlin|\.kt["']/.test(readFileSync(f, "utf8")))
       const bindingInputs=p.imports.entries.filter(e=>e.loader).map(e=>e.source)
-      if (additions) p.bindingBuffers=new Map(bindingInputs.filter(f=>additions.has(f)).map(f=>[f,additions.get(f)]))
+      if (additions) p.bindingBuffers=new Map(bindingInputs.filter(f=>additions.has(f) && !p.imports.embedded?.owned.has(f)).map(f=>[f,additions.get(f)]))
       const api = projectApi(p, undefined, {idea:true})
       const scratch = join(work, p.name + "-build")
       mkdirSync(scratch)
@@ -141,10 +141,10 @@ export async function openIdeaProject(root, send, additions, messages) {
       const docs = p.imports.embedded
       if (docs) {
         embedded.set(p.name,docs)
-        // A real expression in this source module supplies K2 with the
-        // correct platform, imports and dependency graph. No user body here.
+        // Only the module context is persistent. Imports belong to the live
+        // fragment so an alias or removal never resolves against stale imports.
         for (const doc of docs.documents) writeFileSync(join(generated,doc.anchor),
-          ["package dev.kjs.embedded",...doc.imports,"private fun context_"+doc.anchor.slice(0,-3)+"() { Unit }",""].join("\n"))
+          ["package dev.kjs.embedded","private fun context_"+doc.anchor.slice(0,-3)+"() { Unit }",""].join("\n"))
       }
       const typeNames=api.typeNames ?? {}
       for (const [file,text] of api.editorBindings ?? []) writeFileSync(join(generated,"bindings",file),text)

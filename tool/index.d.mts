@@ -223,6 +223,11 @@ export interface EmbeddedKotlinProvider {
   /** Offsets use UTF-16 code units and LF newlines. Regions must be ordered and disjoint. */
   project(document: {file: string, text: string}): {
     imports?: readonly string[]
+    /** Optional Kotlin wrapper around the complete document, outside the reordered regions. */
+    prefix?: string
+    suffix?: string
+    /** Analyze from this region, wrapping around to the preceding regions. Physical ranges stay ordered. */
+    analysisStart?: number
     regions: ReadonlyArray<{start:number, end:number, prefix?:string, suffix?:string, replaceSyntax?:boolean}>
   } | undefined
 }

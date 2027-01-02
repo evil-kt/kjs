@@ -9,9 +9,11 @@ import picomatch from "picomatch"
 export function embeddedProjection(provider, file, text) {
   const result = provider.project({file,text})
   if (result == null) return
-  const {regions, imports = []} = result
+  const {regions, imports = [], analysisStart = 0, prefix = "", suffix = ""} = result
   if (!Array.isArray(imports) || imports.some(s=>typeof s !== "string" || !/^import[ \t]+[^;\r\n]+$/u.test(s)) ||
       !Array.isArray(regions) || !regions.length) throw Error("Invalid embedded Kotlin document: "+file)
+  if (typeof prefix !== "string" || typeof suffix !== "string" || !Number.isSafeInteger(analysisStart) || analysisStart < 0 || analysisStart >= regions.length)
+    throw Error("Invalid embedded Kotlin analysis start: "+file)
   let last = 0
   const parts = regions.map(({start,end,prefix="",suffix="",replaceSyntax=false})=>{
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < last ||
@@ -21,7 +23,7 @@ export function embeddedProjection(provider, file, text) {
     last = end
     return {start,end,prefix,suffix,replaceSyntax}
   })
-  return {regions:parts,imports}
+  return {regions:parts,imports,analysisStart,prefix,suffix}
 }
 
 export function embeddedSources(project, plugins) {
@@ -76,7 +78,8 @@ export function embeddedChannel(messages,send,providers) {
     const reply={event:"embedded",module,file,revision}
     try {
       const view=embeddedProjection(provider,file,text)
-      send({...reply,regions:view?.regions ?? [],imports:view?.imports ?? []})
+      send({...reply,regions:view?.regions ?? [],imports:view?.imports ?? [],analysisStart:view?.analysisStart ?? 0,
+        prefix:view?.prefix ?? "",suffix:view?.suffix ?? ""})
     } catch(error) {
       send({...reply,error:String(error.message ?? error)})
     }

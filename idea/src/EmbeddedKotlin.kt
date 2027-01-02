@@ -15,6 +15,7 @@ import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.lang.injection.InjectedLanguageManager
 import com.intellij.lang.injection.MultiHostInjector
 import com.intellij.lang.injection.MultiHostRegistrar
+import com.intellij.injected.editor.DocumentWindow
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.*
@@ -43,22 +44,69 @@ class EmbeddedKotlinInjector : MultiHostInjector {
         }
         if (places.none { it.first === context }) return
         registrar.startInjecting(KotlinLanguage.INSTANCE)
-        for ((host,range,part) in places) registrar.addPlace(part.prefix,part.suffix,host,range)
+        places.forEachIndexed { index,(host,range,part) ->
+            val prefix = if (index==0) view.prefix+part.prefix else part.prefix
+            val suffix = if (index==places.lastIndex) part.suffix+view.suffix else part.suffix
+            registrar.addPlace(prefix,suffix,host,range)
+        }
         registrar.doneInjecting()
     }
 }
 
-// K2 normally gives foreign injected fragments a synthetic context with no
-// JS dependencies. Bind to the private expression generated for this module.
-private fun contextualFragment(fragment:KtCodeFragment, original:PsiFile = fragment):KtBlockCodeFragment? {
+// The host keeps its physical order. Only the K2 copy exchanges the
+// two spans within the provider's optional outer Kotlin wrapper.
+internal data class EmbeddedOffsets(val start:Int,val split:Int,val end:Int) {
+    init { require(start in 0..split && split<=end) }
+    private val join = start+(end-split)
+    fun toAnalysis(offset:Int) = when (offset) {
+        in start until split -> offset+(end-split)
+        in split until end -> offset-(split-start)
+        else -> offset
+    }
+    fun toInjected(offset:Int) = when (offset) {
+        in start until join -> offset+(split-start)
+        in join until end -> offset-(end-split)
+        else -> offset
+    }
+    fun toInjected(range:TextRange):TextRange? {
+        if (range.startOffset<start || range.endOffset>end ||
+            range.startOffset<join && range.endOffset>join) return null
+        return TextRange.from(toInjected(range.startOffset),range.length)
+    }
+    fun arrange(text:String):String = if (start==split) text else buildString(text.length) {
+        append(text,0,start)
+        append(text,split,end)
+        append(text,start,split)
+        append(text,end,text.length)
+    }
+}
+
+private data class AnalysisFragment(val file:KtBlockCodeFragment, val offsets:EmbeddedOffsets)
+
+private fun contextualFragment(fragment:KtCodeFragment, original:PsiFile = fragment, caret:Int? = null):AnalysisFragment? {
     val project = fragment.project
-    val host = InjectedLanguageManager.getInstance(project).getTopLevelFile(original)
+    val manager = InjectedLanguageManager.getInstance(project)
+    val host = manager.getTopLevelFile(original)
     val view = host.embedded() ?: return null
     val vf = LocalFileSystem.getInstance().findFileByPath(view.anchor) ?: return null
     val file = PsiManager.getInstance(project).findFile(vf) as? KtFile ?: return null
     val anchor = file.declarations.filterIsInstance<KtNamedFunction>().singleOrNull()
         ?.bodyBlockExpression?.statements?.singleOrNull() ?: return null
-    return KtPsiFactory(project).createBlockCodeFragment(fragment.text,anchor)
+    val text = fragment.text
+    val start = view.prefix.length
+    val end = text.length - view.suffix.length
+    val split = if (view.analysisStart==0) start else {
+        val part = view.regions[view.analysisStart]
+        val window = original.viewProvider.document as? DocumentWindow ?: return null
+        if (!window.isValid) return null
+        val boundary = window.hostToInjected(part.start) - part.prefix.length
+        // Completion inserts a dummy identifier into a nonphysical PSI copy.
+        if (caret!=null && caret<boundary) boundary + text.length-original.textLength else boundary
+    }
+    if (split !in start..end) return null
+    val offsets = EmbeddedOffsets(start,split,end)
+    val copy = KtBlockCodeFragment(project,"embedded.kt",offsets.arrange(text),view.imports.joinToString(","),anchor)
+    return AnalysisFragment(copy,offsets)
 }
 
 // Resolve against the module, then navigate to the matching declaration
@@ -66,13 +114,13 @@ private fun contextualFragment(fragment:KtCodeFragment, original:PsiFile = fragm
 class EmbeddedKotlinNavigation : GotoDeclarationHandler {
     override fun getGotoDeclarationTargets(sourceElement:PsiElement?,offset:Int,editor:Editor):Array<PsiElement>? {
         val original = sourceElement?.containingFile as? KtCodeFragment ?: return null
-        val copy = contextualFragment(original) ?: return null
-        val ref = PsiTreeUtil.getParentOfType(copy.findElementAt(offset),KtNameReferenceExpression::class.java,false) ?: return null
+        val (copy,offsets) = contextualFragment(original) ?: return null
+        val ref = PsiTreeUtil.getParentOfType(copy.findElementAt(offsets.toAnalysis(offset)),KtNameReferenceExpression::class.java,false) ?: return null
         val target = ref.mainReference.resolve() as? KtNamedDeclaration ?: return null
         if (target.containingFile !== copy) return arrayOf(target)
-        val origin = PsiTreeUtil.getParentOfType(original.findElementAt(target.textOffset),KtNamedDeclaration::class.java,false)
+        val origin = PsiTreeUtil.getParentOfType(original.findElementAt(offsets.toInjected(target.textOffset)),KtNamedDeclaration::class.java,false)
             ?: return null
-        return if (origin.textRange == target.textRange) arrayOf(origin) else null
+        return if (origin.textRange == offsets.toInjected(target.textRange)) arrayOf(origin) else null
     }
 }
 
@@ -81,9 +129,9 @@ class EmbeddedKotlinCompletion : CompletionContributor() {
         val copy = parameters.position.containingFile as? KtCodeFragment ?: return
         // Keep the dummy identifier, offsets and original editor. K2 needs a
         // real copy for its completion-specific dangling file resolution.
-        val contextual = contextualFragment(copy,parameters.originalFile)?.copy() ?: return
-        val position = contextual.findElementAt(parameters.position.textRange.startOffset) ?: return
-        val updated = parameters.withPosition(position,parameters.offset)
+        val (contextual,offsets) = contextualFragment(copy,parameters.originalFile,parameters.offset) ?: return
+        val position = contextual.copy().findElementAt(offsets.toAnalysis(parameters.position.textRange.startOffset)) ?: return
+        val updated = parameters.withPosition(position,offsets.toAnalysis(parameters.offset))
         result.runRemainingContributors(updated) { result.passResult(it) }
     }
 }
@@ -96,12 +144,12 @@ class EmbeddedKotlinAnnotator : Annotator {
         val offset = view.regions.first().start
         val manager = InjectedLanguageManager.getInstance(host.project)
         val fragment = manager.findInjectedElementAt(host,offset)?.containingFile as? KtCodeFragment ?: return
-        val copy = contextualFragment(fragment) ?: return
+        val (copy,offsets) = contextualFragment(fragment) ?: return
         analyze(copy) {
             for (problem in copy.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS)) {
                 if (problem.severity != KaSeverity.ERROR) continue
                 for (range in problem.textRanges) {
-                    val mapped = manager.injectedToHost(fragment,range)
+                    val mapped = manager.injectedToHost(fragment,offsets.toInjected(range) ?: continue)
                     if (!mapped.isEmpty && view.regions.any { mapped.startOffset >= it.start && mapped.endOffset <= it.end })
                         holder.newAnnotation(HighlightSeverity.ERROR,problem.defaultMessage).range(mapped).create()
                 }
