@@ -130,6 +130,7 @@ class SyncAction : AnAction() {
 internal class ProjectSync(private val project: Project, private val scope: CoroutineScope) : Disposable {
     val references = SourceReferences(project,scope)
     val projections = EditorProjections(project,scope)
+    val embedded = EmbeddedDocuments(project,scope)
     val live = LiveDeclarations(project,scope,references)
     private val lock = Mutex()
     private val log = logger<ProjectSync>()
@@ -233,6 +234,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
                     references.edited(file.path)
                     projections.edited(file.path)
+                    if (embedded.edited(file.path,event.document)) return
                     if (file.path in bindingInputs) {
                         schedule(root,650,editorOnly=true)
                         return
@@ -257,7 +259,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                         val relative = it.path.removePrefix(root.path + "/")
                         relative in configFiles ||
                             cliInputs.any { input -> input.path == it.path || input.parent == it.path } || (it.path.startsWith(root.path + "/") &&
-                            (relative.substringAfterLast('.') in sourceKinds || failure != null && relative.endsWith(".json")) && relative.split('/').none { dir -> dir in ignored }) ||
+                            (relative.substringAfterLast('.') in sourceKinds || relative.substringAfterLast('.') in embedded.extensions || failure != null && relative.endsWith(".json")) && relative.split('/').none { dir -> dir in ignored }) ||
                             models.any { m -> (m.npmFiles + m.inputs).any { f -> f.path == it.path } }
                     }) schedule(root, 750)
                 }
@@ -380,7 +382,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         }
         val files = configFiles.map { root.resolve(it) }.filter { it.isFile } + root.walkTopDown()
             .onEnter { it.name !in ignored && !isOutput(it.path) && !java.nio.file.Files.isSymbolicLink(it.toPath()) }
-            .filter { it.isFile && it.extension in sourceKinds }.sorted().toList()
+            .filter { it.isFile && (it.extension in sourceKinds || it.extension in embedded.extensions) }.sorted().toList()
         for (file in files) {
             val model = models.find { file in it.kotlinFiles }
             hash.update(file.path.toByteArray())
@@ -561,6 +563,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                     val enabled=activeRuntime.compatibility.enabled
                     references.install(child,records,RENAME_FEATURE in enabled)
                     projections.install(child,records)
+                    if (EMBEDDED_FEATURE in enabled) embedded.install(child,records) else embedded.clear()
                     if (LIVE_FEATURE !in enabled) live.reset()
                     else live.reset(child,records.filter { it["reverse"]?.asBoolean==true }.flatMapTo(linkedSetOf()) { r ->
                         listOf("files","consumers").flatMap { key -> r.getAsJsonArray(key).map { it.asString } }
@@ -591,6 +594,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
                             "referencesReady" -> references.start(child)
                             "references" -> references.accept(child,event)
                             "editor" -> projections.accept(child,event)
+                            "embedded" -> embedded.accept(child,event)
                             "navigate" -> {
                                 try { navigate(child,event) }
                                 catch (e: CancellationException) { throw e }
@@ -671,6 +675,7 @@ internal class ProjectSync(private val project: Project, private val scope: Coro
         dependencyNotice=null
         live.reset()
         projections.clear()
+        embedded.clear()
         references.reset()
         editorImports = emptyMap()
         bindingInputs = emptySet()

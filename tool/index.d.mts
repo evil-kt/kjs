@@ -216,7 +216,18 @@ export interface EditorPlugin {
   }):EditorResult|Promise<EditorResult>
 }
 /** Synchronous binding hooks. Only editor.project can be asynchronous. */
+export interface EmbeddedKotlinProvider {
+  version: 1
+  /** File extensions including the dot. Runs in the trusted project Node process. */
+  extensions: readonly string[]
+  /** Offsets use UTF-16 code units and LF newlines. Regions must be ordered and disjoint. */
+  project(document: {file: string, text: string}): {
+    imports?: readonly string[]
+    regions: ReadonlyArray<{start:number, end:number, prefix?:string, suffix?:string, replaceSyntax?:boolean}>
+  } | undefined
+}
 export interface BindingPlugin {
+  embeddedKotlin?: EmbeddedKotlinProvider
   name: string
   editor?:EditorPlugin
   resolveId?(request: {specifier:string,root:string,roots:readonly string[],environment:string,resolved?:string}):

@@ -20,6 +20,7 @@ import { startInference } from "./service.mjs"
 import { startNavigation } from "./idea-navigation.mjs"
 import { documentAdapters, sourceProvider } from "./idea-references.mjs"
 import { referenceChannel } from "./idea-queries.mjs"
+import { embeddedChannel } from "./embedded.mjs"
 import { editorPlugins, editorChannel } from "./editor-plugins.mjs"
 import { packageName } from "../lib/bindings.js"
 import { negotiateIdea } from "./idea-compatibility.mjs"
@@ -104,6 +105,9 @@ export async function openIdeaProject(root, send, additions, messages) {
   const generation = randomUUID()
   const services = [], models = [], declarations = []
   const providers = []
+  const embedded = new Map()
+  const embeddedKotlin = !!messages && cli.capabilities?.includes("embedded-kotlin")
+  if (embeddedKotlin) services.push(embeddedChannel(messages,send,embedded))
   const editors = new Map()
   if (messages) services.push(editorChannel(messages,send,editors))
   const cache = join(root, ".kjs")
@@ -119,7 +123,7 @@ export async function openIdeaProject(root, send, additions, messages) {
     for (const dep of graph) if (required.has(dep)) await compileEnvironment({ ...dep, outputDir: undefined })
     for (const p of active) {
       const tools = await provision(p.tools).catch(error=>{error.environment=p.name;throw error})
-      const { kotlin, scripts } = importSources(p, { allowEmpty: true, idea:true, additions })
+      const { kotlin, scripts } = importSources(p, { allowEmpty: true, idea:true, additions, embeddedKotlin })
       const candidates = messages ? referenceSources(p,scripts) : []
       const reverse = ["library","application"].includes(p.kind) && p.tools.compilerOptions.generateDts &&
         [...new Set([...scripts,...candidates])].some(f => /virtual:kotlin|\.kt["']/.test(readFileSync(f, "utf8")))
@@ -134,6 +138,14 @@ export async function openIdeaProject(root, send, additions, messages) {
       const generated = join(next, sub, "kotlin")
       mkdirSync(generated, { recursive: true })
       cpSync(join(scratch, "bindings"), join(generated, "bindings"), { recursive: true })
+      const docs = p.imports.embedded
+      if (docs) {
+        embedded.set(p.name,docs)
+        // A real expression in this source module supplies K2 with the
+        // correct platform, imports and dependency graph. No user body here.
+        for (const doc of docs.documents) writeFileSync(join(generated,doc.anchor),
+          ["package dev.kjs.embedded",...doc.imports,"private fun context_"+doc.anchor.slice(0,-3)+"() { Unit }",""].join("\n"))
+      }
       const typeNames=api.typeNames ?? {}
       for (const [file,text] of api.editorBindings ?? []) writeFileSync(join(generated,"bindings",file),text)
       // A stock K2 session refines return types at calls, but cannot
@@ -185,7 +197,7 @@ export async function openIdeaProject(root, send, additions, messages) {
         other !== p && other.roots.some(source => file.startsWith(source + sep))))
       const editor=messages && editorPlugins(p,tools,process.env.KJS_EDITOR_BRIDGE)
       if (editor) editors.set(p.name,editor)
-      models.push({ typeNames, editor:editor?.config, advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
+      models.push({ typeNames, embedded:docs && {documents:docs.documents,extensions:docs.extensions}, editor:editor?.config, advice:p.imports.advice, callHints:api.hints, npmValues: tools.projection ? npmValues(api.context) : [], environment:environmentSettings(p), module: p.name, socket: service?.endpoint, source: p.src, roots: p.roots, files: kotlin, scripts,
         excluded, consumers, bridges, reverse, bindingInputs,
         generated: join(output, sub, "kotlin"), libraries: tools.classpath.filter(lib => !modules.some(dep => dep.klib === lib)),
         options: {...tools.compilerOptions,suspendLambdas:suspendLambdaExports(tools)},

@@ -27,6 +27,7 @@ const kotlinHome = join(home, "plugins/Kotlin/kotlinc")
 if (!["idea", "build", "run", "run-jso", "run-types", "run-klib", "test"].includes(mode)) throw new Error("Invalid IDEA mode " + mode)
 const test = mode === "test"
 const installed = test && process.argv.includes("--installed")
+const embeddedFixture = test && process.env.KJS_TEST_EMBEDDED_PROJECT
 const languageTest = installed && process.env.KJS_TEST_LANGUAGE==="1"
 const editorDemo = test && process.env.KJS_TEST_EDITOR==="1"
 const overlay = test && process.env.KJS_TEST_OVERLAY === "1"
@@ -149,7 +150,16 @@ if (mode === "build") {
     if (diagnostics) project = join(temp,"shelf-diagnostics")
     if (coroutines) project = join(temp,"shelf-coroutines")
     if (collections) project = join(temp,"shelf-collections")
-    if (languageTest) {
+    if (embeddedFixture) {
+      project = join(temp,"shelf-embedded")
+      mkdirSync(project)
+      for (const name of ["src","kotlin.json","package.json","embedded-test.json"])
+        cpSync(join(embeddedFixture,name),join(project,name),{recursive:true})
+      if (installed) writeFileSync(join(project,"tsconfig.json"),'{"compilerOptions":{"target":"ES2022","module":"esnext","moduleResolution":"bundler","skipLibCheck":true}}')
+      cpSync(join(root,"release/npm/evil-kt-kjs-"+pkg.version+".tgz"),join(project,"cli.tgz"))
+      cpSync(join(root,"release/npm/evil-kt-stdlib-"+pkg.version+"-2.5.0.tgz"),join(project,"stdlib.tgz"))
+      invoke("npm",["install","--ignore-scripts","--no-audit","--no-fund"],{cwd:project})
+    } else if (languageTest) {
       const {stageLanguageProjects}=await import("../scripts/idea-language.mjs")
       project=await stageLanguageProjects(temp,process.env.KJS_TEST_CLI_ARCHIVE ?? join(root,"release/npm/evil-kt-kjs-"+pkg.version+".tgz"))
     } else if (overlay) {
@@ -404,7 +414,7 @@ fun invalid() = choose(false)
       if (log.some(([,route]) => !["local", "cache"].includes(route))) throw Error("Unexpected KLIB route " + JSON.stringify(log))
       console.log("[idea] KLIB calls resolved locally, no TS queries")
     }
-    if (!languageTest && !diagnostics && !store && !collections && !coroutines && !references && !bindings && !overlay && !query && !environments && !jso && !typeSystem && !klib) {
+    if (!embeddedFixture && !languageTest && !diagnostics && !store && !collections && !coroutines && !references && !bindings && !overlay && !query && !environments && !jso && !typeSystem && !klib) {
       if (!installed) cpSync(join(demo,"tsconfig.json"),join(project,"tsconfig.json"))
       invoke(process.execPath, [join(project,"node_modules/typescript/bin/tsc"), "--noEmit"], {cwd:project})
       console.log("[idea] standalone package and reverse TS imports passed")

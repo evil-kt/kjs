@@ -10,6 +10,7 @@ import { moduleSegment as segment, validModulePath, validFilePackage } from "./m
 import { typeContext } from "./typescript.mjs"
 import { importable, symbolLabel, symbolSpaces } from "./symbols.mjs"
 import { dependencyAdvice } from "./dependency-advice.mjs"
+import { embeddedSources } from "./embedded.mjs"
 import { bindingPlugins, resolveBindingSource } from "./bindings.mjs"
 
 const roots = new Set(["local","npm","node"])
@@ -239,15 +240,17 @@ function resolveImport(p, parts, site, declared, plugins) {
   return entry
 }
 
-export function discoverImports(p, kotlin, scripts, { additions, idea } = {}) {
+export function discoverImports(p, kotlin, scripts, { additions, idea, embeddedKotlin } = {}) {
   const plugins = bindingPlugins(p)
   const advice = new Map()
   const declared = dependencies(p.manifestData)
   const modules = new Map(), globals=new Set()
-  for (const file of kotlin) {
+  const embedded = idea && embeddedKotlin ? embeddedSources(p,plugins) : undefined
+  const headers = new Map(embedded?.documents.map(d=>[d.file,d.imports.join("\n")]))
+  for (const file of [...kotlin,...headers.keys()]) {
     // The editor may request additional declarations before saving. Never
     // feed its working copy into KSP or the CLI's on-disk source graph.
-    const sites = kotlinImports(readFileSync(file,"utf8"),file,globals)
+    const sites = kotlinImports(headers.get(file) ?? readFileSync(file,"utf8"),file,globals)
     if (additions?.has(file)) sites.push(...kotlinImports(additions.get(file),file,globals))
     for (const site of sites) {
       const {parts,name} = site
@@ -283,7 +286,7 @@ export function discoverImports(p, kotlin, scripts, { additions, idea } = {}) {
   }
   const key = JSON.stringify([entries.map(e=>[e.pkg,e.source,e.module,e.exports]),[...globals].sort()])
   const resources = entries.filter(e=>e.loader).map(e=>e.source)
-  return p.imports = { advice:[...advice.values()], entries, locals, sidecars, key, plugins, resources, kotlin, globals }
+  return p.imports = { advice:[...advice.values()], entries, locals, sidecars, key, plugins, resources, kotlin, globals, embedded }
 }
 
 // Index paths, not every export in node_modules. Only an explicit request

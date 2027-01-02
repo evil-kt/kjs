@@ -10,6 +10,12 @@
     <depends>org.jetbrains.kotlin</depends>
     <depends optional="true" config-file="kjs-typescript.xml">JavaScript</depends>
     <extensions defaultExtensionNs="com.intellij">
+        <gotoDeclarationHandler implementation="dev.kjs.query.EmbeddedKotlinNavigation" order="first"/>
+        <multiHostInjector order="first" implementation="dev.kjs.query.EmbeddedKotlinInjector"/>
+        <completion.contributor language="kotlin" order="first, before KotlinCompletionContributor"
+                                implementationClass="dev.kjs.query.EmbeddedKotlinCompletion"/>
+        <annotator language="" order="first" implementationClass="dev.kjs.query.EmbeddedKotlinAnnotator"/>
+        <highlightErrorFilter implementation="dev.kjs.query.EmbeddedSyntaxFilter"/>
         <projectOpenProcessor implementation="dev.kjs.query.PackageOpen"/>
         <postStartupActivity implementation="dev.kjs.query.PackageActivity"/>
         <editorNotificationProvider implementation="dev.kjs.query.LiveStatus"/>
