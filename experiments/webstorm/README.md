@@ -1,0 +1,43 @@
+# WebStorm 本地试验
+
+目标是在保留 WebStorm 原生 Vue 支持的同时，为 `.kt` 和 Vue 单文件组件里的 Kotlin 提供编辑辅助。当前 ZIP 用于本地验证。它包含 KSharp 本地构建的 Kotlin 2.5.0 精简库，源码仓库不收录该二进制。
+
+## 试用
+
+1. 在 WebStorm 2026.3 的 **Settings → Plugins → Install Plugin from Disk** 选择 `build/distributions/kjs-webstorm-0.1.0-local.zip`，按提示重启。保留内置 JavaScript 和 Vue.js 插件。这个实验独占 Kotlin PSI，不能和官方 Kotlin、KSharp、独立 evil-kt 宿主或 kjs IDEA 插件同时加载。
+2. 打开已安装依赖并包含 `kotlin.json` 的工程。只在信任其 npm 依赖时启用。需要 Node.js 22.14+，可用 `KJS_NODE` 指定可执行文件。
+3. 打开目标文件，执行 **Tools → Enable kjs Preview for This File**。首次分析会读取项目本地 kjs 和标准库。当前文件后续编辑自动刷新，关闭文件后需重新开启。
+4. 在 [Users.vue](src/test/resources/Users.vue) 的 `{{ user.name }}` 中删除 `name`，等草稿分析完成后，在点号后按 **Control + Space**。选择 `nickname`，检查模板其余部分保持不变。用 **Go to Declaration** 跳到脚本中的属性。把字段改成 `unknown` 后应只标出错误的字段，撤销后错误消失。
+
+试用工程使用来自 kjs 的 `feature/embedded-kotlin-documents` 与 KVUE 的 `feature/kotlin-sfc-editor` 的本地 npm 包。Vue 支持依赖前者的 `tool/embedded.mjs` 和后者的 `embeddedKotlin` 提供者。确认项目已安装共享的 `@evil-kt/stdlib`，仅凭版本号 0.0.8 和 0.0.3 无法确认具备嵌入文档能力。
+
+## 复用边界
+
+| 部分 | 本次做法 |
+| --- | --- |
+| WebStorm | 用[独立入口](src/main/resources/META-INF/plugin.xml)注册 Kotlin 语法、高亮和编辑扩展。保留 [Vue 插件](https://www.jetbrains.com/help/webstorm/vue-js.html)的文件类型和解析器。 |
+| KSharp | 直接使用 `standalone/build/fir.jar`。参考 `standalone/front/ClrSessions.kt`、`Session.kt`、`Members.kt` 和 `Insight.kt`，在[元数据会话](src/main/kotlin/MetadataFrontend.kt)中加载 Kotlin/JS KLIB，按 FIR 接收者类型查公开属性，按解析后的符号找同文件声明。没有引入 CLR 符号、MSBuild、RD、ReSharper 或 .NET 运行库。 |
+| kjs 和 KVUE | [Node 入口](src/main/resources/project.mjs)调用项目本地的工程解析器和适配器。[区间映射](src/main/kotlin/Projection.kt)保持编辑器内的原始顺序，只在分析副本中把脚本放到模板表达式前。生成的前后缀不参与跳转和诊断定位。 |
+| 编辑事务 | [文档监听](src/main/kotlin/Documents.kt)只跟踪手动启用的文件。草稿通过标准输入给 Node，旧版本结果失效。[补全和导航](src/main/kotlin/Editor.kt)读取快照，候选插入、撤销由 WebStorm 执行。 |
+
+这是单文件、公开属性范围的实验。每次停顿约 200 毫秒后再启动 Node 和新建 FIR 会话，分析完成前可能暂时没有候选。这一版使用通用元数据检查器，尚未接入完整 JS 平台检查、TS Checker、npm 动态投影、KSP 生成声明、跨文件引用或重构。包含这些用法的工程可能误报或漏报。以 kjs CLI 的构建结果为准。
+
+## 构建与验证
+
+从 kjs 仓库根目录运行，示例使用 macOS、Gradle 9.7.1、JDK 25、JDK 21 工具链和 WebStorm 2026.3。可使用同版本 Gradle Wrapper 并保留 `-p`。测试夹具复制所选工程的两个清单，在临时目录链接已安装的 `node_modules`，仅使用仓内测试源码。选择一个受信任的单环境浏览器工程作为 `SAMPLE`，使其包含上述本地包。
+
+```sh
+WS="$HOME/Applications/WebStorm.app/Contents"
+KS="$HOME/RiderProjects/KSharp/KSharp"
+SAMPLE="$HOME/IdeaProjects/KDTK/KVUE-SFC-Playground"
+gradle -p experiments/webstorm \
+  -PwebstormHome="$WS" -PksharpHome="$KS" -PkjsSample="$SAMPLE" \
+  clean test buildPlugin
+```
+
+构建前需要本地 KSharp 工作树中的两个产物。
+
+- `spikes/rider-kotlin-source/build/clr/fir.jar` 提供顶层 Kotlin 函数的模块索引，仅用于编译。
+- `standalone/build/fir.jar` 是运行时库。此次实测 SHA-256 为 `cf8feb6fff6741a7e5bb785008053ffc230281a5f8edf9a3ed00ef785e61f787`。保留库内的 Apache 2.0 许可和 NOTICE。正式分发前需要固定可复现的依赖来源，复核类依赖与许可，并完成 Plugin Verifier 检查。
+
+[WebStorm 平台测试](src/test/kotlin/WebStormTest.kt)在 WS-263.7307.202 上通过，使用 263.7307.200 平台测试框架。验证了 Kotlin PSI 和高亮、独立 `.kt` 属性补全、Vue 脚本与模板共用同一 Kotlin 注入、从插值跳转、未保存改名后的补全和精确写回、错误定位、编辑器撤销及普通 TS Vue 文件保留原有处理。尚未完成桌面版从磁盘安装后的人工验收。
