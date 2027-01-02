@@ -1,7 +1,8 @@
 package dev.kjs.query
 
-import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
@@ -106,7 +107,8 @@ internal class InferenceProblem(message: String, cause: Throwable? = null) : IOE
 
 internal class TypeSnapshot(endpoint: String) {
     private val data = try {
-        val input = File("$endpoint.ir").readText()
+        // Windows 上的临时快照要求读取方允许共享删除。
+        val input = Files.readString(Path.of("$endpoint.ir"))
         val text = input.substringAfter('\n', "")
         val hash = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
         require(java.util.HexFormat.of().formatHex(hash) == input.substringBefore('\n')) { "declaration checksum mismatch" }

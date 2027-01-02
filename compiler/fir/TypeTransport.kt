@@ -10,6 +10,8 @@ import java.nio.ByteBuffer
 import java.nio.channels.SelectionKey
 import java.nio.channels.Selector
 import java.nio.channels.SocketChannel
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CancellationException
 
 // Bound the entire exchange (including connect and write), and yield to IDEA
@@ -24,7 +26,7 @@ internal class TypeTransport(private val endpoint: String?, private val checkCan
     private val connection by lazy {
         val path = endpoint ?: throw InferenceProblem("Missing TS service endpoint")
         if (File.separatorChar == '\\') {
-            val match = Regex("([0-9]{1,5}) ([a-f0-9]{64})").matchEntire(File(path).readText())
+            val match = Regex("([0-9]{1,5}) ([a-f0-9]{64})").matchEntire(Files.readString(Path.of(path)))
                 ?: throw InferenceProblem("Invalid TS service endpoint")
             val port = match.groupValues[1].toInt()
             if (port !in 1..65535) throw InferenceProblem("Invalid TS service port")

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import {spawnSync} from "node:child_process"
 import test from "node:test"
 import {createConnection} from "node:net"
 import {once} from "node:events"
@@ -129,6 +130,31 @@ test("推断服务只响应当前会话的请求，关闭会话时清理连接�
   await close()
   assert.throws(()=>statSync(endpoint+".ir"),{code:"ENOENT"})
   assert.throws(()=>statSync(endpoint),{code:"ENOENT"})
+})
+
+test("Windows 推断宿主异常退出后不留下连接凭证和类型快照",{skip:process.platform!=="win32"},t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),"kjs inference exit ")))
+  t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:3}))
+  // 分别覆盖宿主本地监听和检查器线程监听。只结束这个专用子进程，不执行 close 或退出回调。
+  const program=`
+    import {inferenceHost} from ${JSON.stringify(new URL("../tool/service.mjs",import.meta.url).href)}
+    import {statSync,writeFileSync} from "node:fs"
+    const host=inferenceHost()
+    const local=await host.open("",process.cwd(),{projectionModule:"local"})
+    const remote=await host.open("",process.cwd(),{environment:"web"})
+    const files=[local,remote].flatMap(s=>[s.endpoint,s.endpoint+".ir"])
+    for(const file of files) if(!statSync(file).size) throw Error("Missing session data")
+    writeFileSync("paths.json",JSON.stringify(files))
+    process.kill(process.pid,"SIGKILL")
+  `
+  const result=spawnSync(process.execPath,["--input-type=module","-e",program],{
+    cwd:root,env:{...process.env,TEMP:root,TMP:root},windowsHide:true,encoding:"utf8",timeout:30000
+  })
+  assert.ifError(result.error)
+  assert.notEqual(result.status,0)
+  const files=JSON.parse(readFileSync(join(root,"paths.json"),"utf8"))
+  assert.equal(new Set(files).size,4)
+  assert.deepEqual(files.filter(file=>statSync(file,{throwIfNoEntry:false})),[])
 })
 
 function project(t) {
