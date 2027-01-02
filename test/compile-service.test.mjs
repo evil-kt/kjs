@@ -33,6 +33,27 @@ test("服务串行化多个客户端，断开重连不重启，显式结束释�
   c.close()
 })
 
+test("临时目录过长时服务端和客户端使用同一个短套接字路径", {skip:process.platform==="win32"}, async t=>{
+  const dir=scratch(t), id=serviceKey(dir,[import.meta.filename])
+  const long=join(dir,"长路径".repeat(16))
+  mkdirSync(long)
+  const previous=process.env.TMPDIR
+  let service
+  try {
+    process.env.TMPDIR=long
+    service=await import("../tool/compile-service.mjs?long-tmpdir")
+  } finally {
+    if (previous===undefined) delete process.env.TMPDIR
+    else process.env.TMPDIR=previous
+  }
+  service.serveCompiler(id,async()=>42,async()=>{},1500)
+  const client=await service.compilerClient(id)
+  t.after(()=>client.close())
+  assert.equal(await client.sync(),42)
+  await client.stop()
+  assert.equal(await service.compilerClient(id),undefined)
+})
+
 test("源文件和快照内容必须同时匹配；缺损快照不得交给开发服务器",t=>{
   const dir=scratch(t),scan=sourceTracker([{dir}]),file=join(dir,"input.kt")
   const id=serviceKey(dir,[import.meta.filename])
@@ -69,9 +90,16 @@ test("开发模块只替换变化文件，损坏的增量不能覆盖上一轮",
   assert.equal(modules.load(id),"export const x=1")
   assert.deepEqual(modules.apply({entry,emitted:["child.mjs"]}),[id])
   assert.equal(modules.load(id),"export const x=2")
+  writeFileSync(file,"export const x=3")
+  writeFileSync(entry,'export { x } from "./child.mjs"')
+  const delta={entry,mode:"incremental",emitted:"child.mjs",outputs:["child.mjs","main.mjs"]}
+  assert.deepEqual(modules.apply(delta),[id,modules.entry])
+  assert.equal(modules.load(modules.entry),readFileSync(entry,"utf8"))
+  writeFileSync(file,"export const x=4")
+  assert.deepEqual(modules.apply({entry,emitted:"child.mjs"}),[id])
   const fresh=liveModules()
   fresh.restore(modules.serialize())
-  assert.equal(fresh.load(id),"export const x=2")
+  assert.equal(fresh.load(id),"export const x=4")
   rmSync(file)
   writeFileSync(entry,"export const x=3")
   assert.ok(fresh.apply({entry,emitted:["main.mjs"],deleted:["child.mjs"]}).includes(id))

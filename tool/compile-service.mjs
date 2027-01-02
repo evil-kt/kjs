@@ -1,13 +1,27 @@
 import { createHash, randomUUID } from "node:crypto"
 import { createServer, createConnection } from "node:net"
 import { spawn } from "node:child_process"
-import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync, openSync, closeSync } from "node:fs"
+import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync, openSync, closeSync, lstatSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { tmpdir, userInfo } from "node:os"
 import { setTimeout as sleep } from "node:timers/promises"
 
 const digest = value => createHash("sha256").update(value).digest("hex")
-const directory = join(tmpdir(), "kjs-" + digest(userInfo().username).slice(0, 16))
+const folder = "kjs-" + digest(userInfo().username).slice(0, 16)
+const preferred = join(tmpdir(), folder)
+// macOS 的 sun_path 只有 104 字节，结尾的 NUL 也要占一个字节。
+const directory = Buffer.byteLength(join(preferred, "0".repeat(32) + ".sock")) < 104
+  ? preferred : join("/tmp", folder)
+
+function prepareSocketDirectory() {
+  if (process.platform === "win32") return
+  mkdirSync(directory, { recursive:true, mode:0o700 })
+  // 回退到共享临时目录时，服务端和客户端都只能使用当前用户的私有目录。
+  const stat = lstatSync(directory)
+  if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0)
+    throw Error("编译服务需要私有目录 " + directory)
+}
+
 function address(id) {
   if (!/^[a-f0-9]{32}$/.test(id)) throw Error("非法会话名")
   return process.platform === "win32" ? "\\\\.\\pipe\\kjs-" + id : join(directory, id + ".sock")
@@ -19,7 +33,7 @@ export function serviceKey(root, files) {
 
 // 命名管道只接受同步和退出命令。文件路径、编译参数与可执行程序完全由服务端项目配置决定。
 export function serveCompiler(id, sync, close, ttl = 600000) {
-  mkdirSync(directory, { recursive:true, mode:0o700 })
+  prepareSocketDirectory()
   const clients = new Set()
   let queue = Promise.resolve(), timer, stopping = false
   const schedule = () => {
@@ -76,6 +90,7 @@ async function connect(id) {
 }
 
 export async function compilerClient(id, script, log) {
+  prepareSocketDirectory()
   let socket
   for(let i=0;i<150;i++){
     try { socket=await connect(id); break }

@@ -8,6 +8,7 @@ import { extract } from "tar"
 import { build } from "vite"
 import { compileProject } from "../tool/compile.mjs"
 import { developmentSession } from "../tool/index.mjs"
+import { liveModules } from "../tool/live-modules.mjs"
 import { kotlinJs } from "../tool/vite.mjs"
 import { stageShelf, installShelf } from "../scripts/shelf-project.mjs"
 
@@ -151,6 +152,9 @@ package core
   try {
     const first=await session.build()
     assert.deepEqual(first.graph.components,{})
+    const live=liveModules()
+    const apply=result=>live.apply({...result.stats,entry:result.js})
+    apply(first)
     let snapshot=timestamps(out)
     async function change(file,text,expected) {
       write(file,text)
@@ -163,6 +167,9 @@ package core
       const path="kotlin_plain/core/"+expected+".mjs"
       assert.equal(result.stats.emitted,path)
       assert.deepEqual(result.changedModules,[join(out,path)])
+      const id=live.resolve("./"+path,live.entry)
+      assert.deepEqual(apply(result),[id])
+      assert.equal(live.load(id),read(join(out,path)))
       const after=timestamps(out)
       assert.equal(snapshot.size,after.size)
       assert.deepEqual([...after].filter(([f,time])=>time!==snapshot.get(f)).map(([f])=>f),[path])

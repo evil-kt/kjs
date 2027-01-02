@@ -11,8 +11,10 @@ export function liveModules() {
   let files = new Map(), entry
   function apply(stats) {
     const dir = dirname(stats.entry)
-    const full = !files.size || stats.mode === "cold" || stats.resync || stats.deleted?.length > 0
-    const changed = full ? globSync("**/*.mjs", {cwd:dir}) : stats.emitted
+    // 编译器的 emitted 只表示首个路径，outputs 才包含本轮重新链接的所有模块。
+    const outputs = stats.outputs ?? stats.emitted
+    const full = !files.size || stats.mode === "cold" || stats.resync || stats.deleted?.length > 0 || outputs == null
+    const changed = full ? globSync("**/*.mjs", {cwd:dir}) : typeof outputs === "string" ? [outputs] : outputs
     const next = full ? new Map() : new Map(files)
     const dirty = []
     for(const file of changed){
