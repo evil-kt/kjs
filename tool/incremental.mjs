@@ -341,8 +341,11 @@ function commitFiles(s, key, revision, stats, timestamp) {
     publish(next,p.output,rollback)
     s.values=values
     s.valueLinks=additions
+    s.held = undefined
+    s.checkScripts = false
     s.fileRevision = revision
     s.key = key
+    if (stats.mode !== "cold") stats.resync = true
     return {changed:true,js:p.js,types:p.types,stats,changedModules:[],graph}
   } finally {
     rmSync(next,{recursive:true,force:true})
@@ -435,10 +438,10 @@ export function developmentCompiler(root, env, watch) {
   // A syntax error can temporarily change the PSI declaration contract.
   // The JVM checks that contract before touching the resident state. Keep
   // the last good session until the replacement actually compiled.
-  async function replace(previous,timestamp) {
+  async function replace(previous,timestamp,startupCache) {
     state = null
     let result
-    try { result = await build({force:true,timestamp}) }
+    try { result = await build({force:true,timestamp,startupCache}) }
     catch (error) {
       await close()
       // A failed replacement cannot restore the previous source-to-output
@@ -460,7 +463,8 @@ export function developmentCompiler(root, env, watch) {
     for (const dep of p.dependencies) await compileEnvironment(dependencyProject(dep),false,watch)
     if (!p.hmr) return compileEnvironment(p, force, watch)
     await provisionLibraries(p.tools)
-    const { kotlin, scripts } = importSources(p,{allowEmpty:!!state && p.perFile})
+    const scan = () => importSources(p,{allowEmpty:!!state && p.perFile})
+    const { kotlin, scripts } = scan()
     const scriptsHash = scriptKey([...scripts,...p.imports.resources])
     let s = state
     const sameImports = s && s.p.api === p.api && s.p.imports.key === p.imports.key && !force
@@ -475,7 +479,7 @@ export function developmentCompiler(root, env, watch) {
     const quickHost = startupCache && !p.dependencies.length && !p.tools.packages.length &&
       !p.tools.libraries && !p.tools.ksp && !p.tools.coroutines && kotlin.length <= 8
     const hostKey = () => {
-      const current = importSources(p)
+      const current = scan()
       return fingerprint(p, current.kotlin, api).key + scriptKey([...current.scripts, ...p.imports.resources, ...p.configInputs.filter(existsSync), join(import.meta.dirname, "build-record.mjs")])
     }
     if (warmKey && (!quickHost || warmKey !== hostKey())) return
@@ -492,7 +496,7 @@ export function developmentCompiler(root, env, watch) {
     const input = snapshot(kotlin)
     const tree = s && JSON.stringify(kotlin) !== JSON.stringify(s.kotlin)
     if (s && (force || shared !== s.shared || (tree && !p.perFile))) {
-      if (!force) return replace(s,timestamp)
+      if (!force) return replace(s,timestamp,startupCache)
       await close()
       s = null
     }
@@ -508,8 +512,10 @@ export function developmentCompiler(root, env, watch) {
       api.context.libraries = s.api.context.libraries
       Object.assign(s, { scripts, scriptsHash, api })
     }
-    if (s?.key === key && !s.held) return { changed: false, js: p.js, types: p.types }
-    if (s?.unknownProcessor && !s.processing?.stats.isolating) return replace(s,timestamp)
+    // 用上一轮成功发布时的输入摘要核验磁盘上的整组产物，不能用本轮的新输入校验。
+    const outputsIntact = () => !record || s.hostRecord?.matches()
+    if (s?.key === key && !s.held && outputsIntact()) return { changed: false, js: p.js, types: p.types }
+    if (s?.unknownProcessor && !s.processing?.stats.isolating) return replace(s,timestamp,startupCache)
     try {
       if (!s) {
         mkdirSync(p.cache, { recursive: true })
@@ -522,7 +528,7 @@ export function developmentCompiler(root, env, watch) {
         const modified=kotlin.filter(file=>input.get(file)!==s.published.get(file))
         const removed=[...s.published.keys()].filter(file=>!input.has(file))
         const generated=s.processing.run(kotlin,null,{modified,removed})
-        if (!s.processing.stats.isolating) return replace(s,timestamp)
+        if (!s.processing.stats.isolating) return replace(s,timestamp,startupCache)
         s.retired=s.generated.filter(file=>!generated.includes(file))
         s.generated=generated
       }
@@ -538,9 +544,9 @@ export function developmentCompiler(root, env, watch) {
         stats = await s.compiler.run(focus,kotlin)
         if (stats.reset) {
           if (!s.compiled) throw new Error("Incremental compiler could not initialize")
-          if (stats.clean) return replace(s,timestamp)
+          if (stats.clean) return replace(s,timestamp,startupCache)
           await close()
-          return build({ force: true, timestamp })
+          return build({ force: true, timestamp, startupCache })
         }
         const compiled = !tree && stats.emitted ? new Map(s.compiled.sources) : input
         if (stats.emitted) for (const file of stats.files) if (input.has(file)) compiled.set(file,input.get(file))
@@ -552,12 +558,15 @@ export function developmentCompiler(root, env, watch) {
         componentRevision(p, s.bridge.entries, kotlin, patch.index, shared)
       s.canPatch = !!revision
       if (revision && Object.keys(patch.values).length) revision.text = patch.values
-      const latest = importSources(p,{allowEmpty:p.perFile})
+      const latest = scan()
       if (fingerprint(p, latest.kotlin, api).key !== key || scriptKey([...latest.scripts,...p.imports.resources]) !== scriptsHash) {
         throw new Error("Sources changed during compilation")
       }
+      // JVM 编译期间旧产物也可能被改动。此时从私有输出完整发布，避免把缺件写入新记录。
+      if (s.fileRevision && !outputsIntact()) s.fileRevision = undefined
       const result = commit(s, key, revision, stats, timestamp)
-      if (record) record.publish()
+      record?.publish()
+      s.hostRecord = record
       if (stats.mode==="cold" && s.service.snapshots) stats.snapshots=s.service.snapshots
       if (s.processing) {
         s.processing.pending=false
@@ -593,7 +602,7 @@ export function developmentCompiler(root, env, watch) {
     } catch (error) {
       // A normal diagnostic can be fixed in the same JVM. Never reuse a
       // partially initialized compiler or a crashed linker.
-      if (!s?.compiled || s.processing || !error.diagnostic) await close()
+      if (warmKey || !s?.compiled || s.processing || !error.diagnostic) await close()
       throw error
     }
   }

@@ -35,8 +35,8 @@ if (workerData.live) {
         // 消息队列保持串行。预热失败时下一个编辑重新检查，不能向客户端发送第二次回执。
         try { await session.build({ ...options, warmKey }) }
         catch (error) {
+          // build 已释放失败的编译器。保留宿主，排队的编辑还需要打开新的推断会话。
           console.warn("[kjs] 预热失败，下次编辑将重试", error.message)
-          await session.close()
         }
       }
     })
