@@ -189,6 +189,14 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
         val dirty = if (memory) edits else (edits + pending).distinct()
         if (dirty.isEmpty() && plan != null && plan.removed.isNotEmpty())
             return Round(emptyList(),emptyList(),listOf(0L,0L,0L,0L),SourceLookups(),emptyList())
+        // 一轮增量只有一个 FIR 会话。混合源集（含追加的调用方）和归属未知的新文件
+        // 交给完整前端，避免公共源码获得 JS 可见性或丢失可选注解。
+        val sourceSets = base.frontendOutput.outputs
+        val common = dirty.firstOrNull()?.let { current[it]?.moduleData?.isCommon } == true
+        if (sourceSets.size > 1 && dirty.any { current[it]?.moduleData?.isCommon != common })
+            throw Rebuild("Mixed or unknown Kotlin source sets")
+        val parent = sourceSets.singleOrNull { it.session.moduleData.isCommon == common }?.session
+            ?: throw Rebuild("Ambiguous Kotlin source set")
         val result = IncrementalResultsConsumerImpl()
         val diagnostics = views.messages(messages)
         val collector = DiagnosticsCollectorImpl()
@@ -200,9 +208,6 @@ internal class FirWorkspace(private val perFile: Boolean) : IncrementalDataProvi
             incrementalResultsConsumer = result
             incrementalDataProvider = this@FirWorkspace
         }
-        // 增量文件沿用初编时所属的公共或 JS 源集，保留可选注解与平台声明的检查边界。
-        val common = dirty.all { current[it]?.moduleData?.isCommon == true }
-        val parent = base.frontendOutput.outputs.last { it.session.moduleData.isCommon == common }.session
         val old = parent.moduleData
         val friends = (old.friendDependencies + old).toMutableList()
         val module = FirSourceModuleData(old.name, old.dependencies, old.dependsOnDependencies, friends, old.platform, common)
