@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
-  realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+  realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { extract } from "tar"
@@ -248,7 +248,7 @@ suspend fun answer(): Int {
   assert.ok(!existsSync(join(app,"node_modules/@evil-kt/coroutines")))
   assert.match(read(join(app,"dist/records/records.mjs")),/from ["']@evil-kt\/stdlib["']/)
   assert.match(read(join(app,"dist/records/records.d.mts")),/from ["']@evil-kt\/stdlib["']/)
-  rmSync(link)
+  unlinkSync(link)
   assert.match(cli("compile","--offline"),/cache hit/)
   assert.ok(lstatSync(link).isSymbolicLink())
   assert.deepEqual(hashes(),before,"managed runtime resolution modified npm inputs")

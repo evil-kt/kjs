@@ -1,6 +1,6 @@
 # kjs 开发 TODO
 
-[技术路线](ROADMAP.md)说明取舍。当前目标版本为 **kjs 0.0.8 与 kjs-annotations 0.0.8**，见[发版准备 #175](https://github.com/evil-kt/kjs/issues/175)。组件投影和四向往返见 [kjs #153](https://github.com/evil-kt/kjs/issues/153) 与 [KVUE #44](https://github.com/IceCream-QAQ/KVUE/issues/44)。KVUE 0.0.3 独立发版。[0.0.4 验收基线](#004-验收基线)和[历史专题](#已验收能力与专题索引)保留原编号、用例和测量条件。
+[技术路线](ROADMAP.md)说明取舍。当前目标版本为 **kjs 0.0.9 与 kjs-annotations 0.0.9**，见[发版说明](docs/npm-release.md)。组件投影和四向往返见 [kjs #153](https://github.com/evil-kt/kjs/issues/153) 与 [KVUE #44](https://github.com/IceCream-QAQ/KVUE/issues/44)。KVUE 0.0.3 独立发版。[0.0.4 验收基线](#004-验收基线)和[历史专题](#已验收能力与专题索引)保留原编号、用例和测量条件。
 
 ## 从哪里开始
 

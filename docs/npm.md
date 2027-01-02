@@ -11,7 +11,7 @@ npx kjs --version
 
 首次直接安装时，kjs 会尝试在项目根目录创建 `kotlin.json` 并预取工具链，已有配置会保留。若禁用了安装脚本，可以执行 `npx kjs init` 和 `npx kjs setup`。默认先检查 `JAVA_HOME`，再检查 `PATH` 中的 `java`。找不到能启动的 Java 21 或更高版本时，才会复用缓存或下载托管 JRE。首次构建仍需准备 Kotlin 编译器和项目依赖。
 
-在 IDEA 中使用 CLI 0.0.8 时，需要 0.0.8 或更高的兼容插件。新插件支持跨 Kotlin、JS、TS 和 Vue 追踪属性来源，并在首次打开 TS 文件和 TS 服务重启时恢复 Kotlin 草稿。更新 npm 依赖后请单独升级插件。
+CLI 0.0.9 保留对 IDEA 插件 0.0.8 的兼容性。编辑嵌入文档中的 Kotlin 请使用 0.0.9 或更高版本的插件，并安装提供 `embeddedKotlin` 的项目适配器。WebStorm 2026.3 用户可以安装 [WebStorm 预览版](https://github.com/evil-kt/kjs/blob/v0.0.9/experiments/webstorm/README.md)。插件 ID 已更改，升级时请先卸载旧 ID 的插件。
 
 使用 IntelliJ IDEA 2026.3 时，从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 获取兼容的 kjs 插件 ZIP。在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 安装，重启后直接打开工程目录。支持项目语言包的宿主会在工程受信任后，从本地 CLI 加载 JVM 类型推断和投影实现。状态栏可查看版本和摘要。仅信任你认可的项目及其依赖。详见[兼容性和宿主职责](https://github.com/evil-kt/kjs/blob/master/idea/README.md)。
 

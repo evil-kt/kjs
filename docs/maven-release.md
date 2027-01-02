@@ -4,8 +4,8 @@
 
 | 用途 | 标识 |
 | --- | --- |
-| KMP 的 `jsMain` 依赖 | `com.evil-kt.kjs:kjs-annotations:0.0.8` |
-| Kotlin/JS 变体 | `com.evil-kt.kjs:kjs-annotations-js:0.0.8` |
+| KMP 的 `jsMain` 依赖 | `com.evil-kt.kjs:kjs-annotations:0.0.9` |
+| Kotlin/JS 变体 | `com.evil-kt.kjs:kjs-annotations-js:0.0.9` |
 | KLIB 模块名 | `dev.kjs:kjs-annotations`，供已有 kjs 识别和去重 |
 | Kotlin 包名 | `dev.kjs` |
 
@@ -40,7 +40,7 @@ npm run test:maven
 
 手动运行 [kjs release](../.github/workflows/npm-release.yml)。默认只做验证，包含临时密钥签名和模拟上传。正式发布只需输入一次新的 kjs 版本并勾选 `publish`，详见[统一发版流程](npm-release.md#github-actions)。
 
-当三个 npm 包和带 IDEA 插件的 GitHub Release 均已发布后，`central` 校验标签提交和 Maven 构件摘要，用正式密钥签名并上传至 [Central API](https://central.sonatype.org/publish/publish-portal-api/)。工作流使用自动发布模式。`central-status` 用回传的部署 ID 查询，收到 `PUBLISHED` 才成功。
+当三个 npm 包和带 IDEA、WebStorm 插件的 GitHub Release 均已发布后，`central` 校验标签提交和 Maven 构件摘要，用正式密钥签名并上传至 [Central API](https://central.sonatype.org/publish/publish-portal-api/)。工作流使用自动发布模式。`central-status` 用回传的部署 ID 查询，收到 `PUBLISHED` 才成功。
 
 ## 中断后继续
 

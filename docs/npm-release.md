@@ -1,14 +1,20 @@
 # kjs 的 npm 发布
 
-一次发版包含三个 npm 包、GitHub Release 上的 IDEA 插件 ZIP 和 [Maven Central 注解库](maven-release.md)。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
+一次发版包含三个 npm 包、GitHub Release 上的 IDEA 和 WebStorm 插件 ZIP，以及 [Maven Central 注解库](maven-release.md)。应用只把 `@evil-kt/kjs` 加入依赖，编译器根据 `kotlin.json` 选择另外两个包。
 
-| npm 包 | 0.0.8 版本 | 内容 |
+| npm 包 | 0.0.9 版本 | 内容 |
 | --- | --- | --- |
-| `@evil-kt/stdlib` | `0.0.8-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
-| `@evil-kt/coroutines` | `0.0.8-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
-| `@evil-kt/kjs` | `0.0.8` | CLI、Vite 插件、IDEA 支持和两个运行时包的版本及校验清单 |
+| `@evil-kt/stdlib` | `0.0.9-2.5.0` | kjs 标准库 KLIB、共享 ESM、按文件适配器、类型声明和链接布局 |
+| `@evil-kt/coroutines` | `0.0.9-1.10.2` | kotlinx.coroutines、atomicfu、DOM 兼容库和 kjs 适配层的四个 JS KLIB |
+| `@evil-kt/kjs` | `0.0.9` | CLI、Vite 插件、编辑器支持和两个运行时包的版本及校验清单 |
 
 [制包脚本](../scripts/runtime-release.mjs)按 `kjs 版本-上游版本` 生成实际的 npm 版本。库版本在 SemVer 中属于预发布版本，发布时显式指定 `--tag latest`。CLI 使用精确版本，不依赖标签和范围解析。每个库的 tarball SHA-512 和文件 SHA-256 都写入 CLI 的 `lib/runtime.lock.json`。发布后如需更换任一库的内容，需要重新确定版本并生成对应的 CLI。
+
+## 0.0.9 虚拟源码与 WebStorm 预览版
+
+- 绑定插件可分别提供 [`virtualKotlin` 构建输入](binding-plugins.md#虚拟-kotlin-源文件) 和 [`embeddedKotlin` 编辑区间](embedded-kotlin.md)。CLI 和 Vite 支持直接从宿主文档编译，不再要求适配器在源码目录写入临时文件。
+- [IDEA](../idea/README.md) 与 [WebStorm](../experiments/webstorm/README.md) 使用各自的 ZIP。安装新 ID 前先卸载旧 ID 的插件。IDEA 的最低兼容版本仍为 0.0.8，嵌入文档编辑需要 0.0.9。Vue SFC 还需要提供上述接口的 KVUE 适配器。
+- 改进 Windows 编译和类型查询、KLIB 编译进程复用及增量预热。Maven 注解库与 CLI 同步升级到 0.0.9。
 
 ## 0.0.8 工具链与编辑器
 

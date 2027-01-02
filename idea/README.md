@@ -6,7 +6,7 @@
 
 插件 ID 为 `com.evil-kt.kjs.idea`。如果已安装旧 ID `dev.kjs.query` 的版本，先卸载旧版再从磁盘安装新 ZIP。IDE 会把两个 ID 识别为不同的插件。
 
-1. 从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 下载 ZIP 和同名的 `.sha256` 校验文件。在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `kjs-idea-0.0.8.zip`，按提示重启。开发者可以在仓库中运行 `npm run build:idea` 生成 ZIP。
+1. 从 [GitHub Releases](https://github.com/evil-kt/kjs/releases) 下载 ZIP 和同名的 `.sha256` 校验文件。在 **Settings → Plugins → ⚙ → Install Plugin from Disk** 选择 `kjs-idea-0.0.9.zip`，按提示重启。开发者可以在仓库中运行 `npm run build:idea` 生成 ZIP。
 2. 在工程安装依赖。示例可执行 `npm ci`，若跳过安装脚本或没有工具链缓存，再执行 `npm run setup`。
 3. **File → Open** 直接选择包含 `package.json` 和 `kotlin.json` 的目录。仅信任你认可的工程。无需启动 Vite、Gradle 或 `kjs idea`。
 4. 检查状态栏的 `kjs 版本 · 环境`。悬停查看 Kotlin 版本、库和处理器数量。单环境工程点击可看 CLI 安装目录和 Node 路径。重叠环境点击可切换分析环境。
@@ -16,6 +16,8 @@
 ### 版本与兼容性
 
 **同版发布，按兼容性使用。** 发布流程要求 CLI 和插件 ZIP 的版本号一致。工程导入时允许版本号不同。兼容时不弹更新提示，也不会自动安装插件、降级 CLI 或改写工程依赖。
+
+0.0.9 新增可选的 [`embedded-kotlin` 能力](../docs/embedded-kotlin.md)。旧工程仍可使用兼容的 0.0.8 插件。使用嵌入文档时，请将 CLI 和插件都升级到 0.0.9 或更高的兼容版本，并安装对应的项目适配器。
 
 0.0.8 的 CLI 需要 0.0.8 或更高版本的兼容插件。KMR 的符号来源追踪、改名预检和 TS 重启后的草稿恢复都依赖新版宿主。桥协议 2、语言 ABI 1 和类型 IR `kjs-ts-3` 保持不变。
 
@@ -48,7 +50,8 @@
       ],
       "optional": [
         "live-typescript",
-        "cross-language-rename"
+        "cross-language-rename",
+        "embedded-kotlin"
       ]
     }
   }
@@ -80,7 +83,7 @@
 
 `npm run test:idea:language` 在隔离实例中同时打开两个真实 npm 工程。测试临时编译一份过滤下划线字段的变体，验证同一 Kotlin 源码的补全、未保存诊断、同版本替换、跨版本替换、损坏及不兼容恢复和项目关闭。测试变体仅用于验证加载路径。还可用 `npm run test:idea:installed` 检查书架、生成声明和导航。
 
-仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.8.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。该示例额外携带匹配的本地标准库，方便离线验证。
+仓库运行 `npm run pack:idea:installed` 生成 `release/kjs-idea-0.0.9.zip` 和 `release/kvue-idea-starter.tar.gz`。见[书架验证步骤](../examples/kvue-editor/README.md)。常规应用由 kjs 管理标准库。该示例额外携带匹配的本地标准库，方便离线验证。
 
 仍可运行 `npx kjs idea` 启动隔离实例。此方式默认读取 `~/Applications/IntelliJ IDEA.app/Contents`，可通过 `IDEA_HOME` 指定其他目录。旧参数 `--stock` 仍可用。独立 ZIP 安装无需指定 IDEA 路径。
 

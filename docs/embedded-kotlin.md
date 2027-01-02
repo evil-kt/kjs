@@ -1,6 +1,6 @@
 # 在其他格式的文档里编辑 Kotlin
 
-需要支持 `embedded-kotlin` 的 npm CLI 和 IDEA 插件。本地开发包的版本字段仍是 0.0.8。适配器放在工程依赖的 npm 包中，通过原来的 `kjs.plugins` 注册。IDEA 只负责 Kotlin 注入与分析，宿主语言由它自己的文件类型插件提供。
+从 0.0.9 起，npm CLI 和 IDEA 插件支持 `embedded-kotlin`。适配器放在工程依赖的 npm 包中，通过原来的 `kjs.plugins` 注册。IDEA 只负责 Kotlin 注入与分析，宿主语言由它自己的文件类型插件提供。
 
 ## 给 npm 绑定插件增加文档投影
 

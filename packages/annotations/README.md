@@ -20,7 +20,7 @@ repositories {
 }
 kotlin {
     sourceSets.jsMain.dependencies {
-        api("com.evil-kt.kjs:kjs-annotations:0.0.8")
+        api("com.evil-kt.kjs:kjs-annotations:0.0.9")
     }
 }
 ```
